@@ -1,5 +1,5 @@
-using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Services;
+using PKForge.Domain;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -28,6 +28,7 @@ public sealed class MainShellPage : ContentPage
     [
         "menu_close_button", "rotom_menu_body", "menu_home_compteur", "menu_home_shiny", "menu_home_equipe",
         "menu_home_camera", "menu_home_carte", "menu_home_pokewalker", "menu_home_parametres",
+        "shell_tabbar_background",
     ];
 
     private readonly Grid _host = new() { IsClippedToBounds = true };
@@ -36,6 +37,10 @@ public sealed class MainShellPage : ContentPage
     private readonly Grid _bar = new();
     private readonly Label[] _tabLabels = new Label[3];
     private readonly BoxView _underline = new() { Color = TabRed };
+    private readonly SKCanvasView _barBack = new();
+    private readonly HomeTopView _homeTop;
+    private IDispatcherTimer? _timer;
+    private double _panTotal;
     private readonly SKCanvasView _button;
     private readonly SKCanvasView _menu;
     private readonly MenuButton[] _homeButtons;
@@ -47,7 +52,7 @@ public sealed class MainShellPage : ContentPage
     private float _progress;
     private double _lastPosition = -1;
 
-    public MainShellPage()
+    public MainShellPage(IBankService bank, TrainerProfileStore profiles)
     {
         BackgroundColor = Color.FromArgb("#9ADDDA");
         NavigationPage.SetHasNavigationBar(this, false);
@@ -58,7 +63,7 @@ public sealed class MainShellPage : ContentPage
             new("menu_home_shiny", "Shiny", 329f, 1776f, false, () => OpenShinyAsync(1)),
             new("menu_home_equipe", "Équipe", 609f, 1776f, false, () => SoonAsync("Équipe")),
             new("menu_home_camera", "Caméra", 832f, 1919f, false, () => SoonAsync("Caméra")),
-            new("menu_home_pokewalker", "Pokéwalker", 469f, 1461f, true, () => SoonAsync("Pokéwalker")),
+            new("menu_home_pokewalker", "Pokéwalker", 469f, 1461f, false, () => SoonAsync("Pokéwalker")),
             new("menu_home_parametres", "Paramètres", 789f, 1531f, false, OpenSettingsAsync),
             new("menu_home_carte", "Cartes", 149f, 1531f, false, () => SoonAsync("Cartes")),
         ];
@@ -66,7 +71,10 @@ public sealed class MainShellPage : ContentPage
         // The three screens, side by side in one strip.
         for (var i = 0; i < 3; i++) _strip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         AddPane(Pokedex, BuildPane("#7FB6D9", "Pokédex", "En construction.", null, null));
-        AddPane(Home, BuildPane("#9ADDDA", "Accueil", "En construction.", "Ancien accueil (temporaire)", () => OpenAsync<RotomHomePage>()));
+        _homeTop = new HomeTopView(bank, profiles) { VerticalOptions = LayoutOptions.Start };
+        var homePane = (Grid)BuildPane("#9ADDDA", "Accueil", "", "Ancien accueil (temporaire)", () => OpenAsync<RotomHomePage>());
+        homePane.Add(_homeTop);
+        AddPane(Home, homePane);
         AddPane(Pokemon, BuildPane("#8FD0B5", "Pokémon", "En construction.", "Ouvrir la Banque (temporaire)", () => OpenAsync<BankPage>()));
         _host.Add(_strip);
         var pan = new PanGestureRecognizer();
@@ -75,14 +83,9 @@ public sealed class MainShellPage : ContentPage
         _host.SizeChanged += (_, _) => Relayout(_host.Width);
 
         // The tab bar at the top.
-        var back = new Border
-        {
-            BackgroundColor = Color.FromArgb("#D98CC8E6"),
-            StrokeThickness = 0,
-            StrokeShape = new RoundRectangle { CornerRadius = new CornerRadius(0, 0, 28, 28) },
-        };
+        _barBack.PaintSurface += OnPaintBar;
         _bar.VerticalOptions = LayoutOptions.Start;
-        _bar.Add(back);
+        _bar.Add(_barBack);
         _bar.Add(_tabLayer);
         for (var i = 0; i < 3; i++)
         {
@@ -123,7 +126,7 @@ public sealed class MainShellPage : ContentPage
         root.Add(_menu);
         Content = root;
 
-        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
+        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath).Concat(HomeTopView.AssetNames)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
         _ = RotomFont.WarmAsync().ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
     }
 
@@ -137,11 +140,33 @@ public sealed class MainShellPage : ContentPage
         _strip.Add(pane);
     }
 
+    /// <summary>The glass strip behind the tab names: the picture shell_tabbar_background.png when it exists, otherwise a plain blue band.</summary>
+    private void OnPaintBar(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        var canvas = e.Surface.Canvas;
+        canvas.Clear(SKColors.Transparent);
+        var w = (float)e.Info.Width;
+        var h = (float)e.Info.Height;
+        var image = RotomAssets.Get(AssetPath("shell_tabbar_background"));
+        if (image is null)
+        {
+            using var fill = new SKPaint { Color = SKColor.Parse("#D98CC8E6"), IsAntialias = true };
+            var radius = 28f * (h / (float)Math.Max(1, _bar.Height));
+            canvas.DrawRoundRect(new SKRect(0f, -radius, w, h), radius, radius, fill);
+            return;
+        }
+        var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
+        var barPx = w * 105f / DesignW;
+        // The picture sits under the status bar area; above it the picture's top row is stretched upward.
+        canvas.DrawImage(image, new SKRect(0f, 0f, image.Width, 2f), new SKRect(0f, 0f, w, Math.Max(0f, h - barPx)), sampling);
+        canvas.DrawImage(image, new SKRect(0f, h - barPx, w, h), sampling);
+    }
+
     private static View BuildPane(string colour, string title, string note, string? buttonText, Func<Task>? action)
     {
         var stack = new VerticalStackLayout { Spacing = 14, VerticalOptions = LayoutOptions.Center, HorizontalOptions = LayoutOptions.Center };
         stack.Add(ShinyUi.Txt(title, 30, bold: true, align: TextAlignment.Center));
-        stack.Add(ShinyUi.Txt(note, 16, align: TextAlignment.Center));
+        if (note.Length > 0) stack.Add(ShinyUi.Txt(note, 16, align: TextAlignment.Center));
         if (buttonText is not null && action is not null)
         {
             var button = ShinyUi.Wide(buttonText);
@@ -153,6 +178,7 @@ public sealed class MainShellPage : ContentPage
             };
             stack.Add(button);
         }
+        if (title == "Accueil") { stack.VerticalOptions = LayoutOptions.End; stack.Margin = new Thickness(0, 0, 0, 170); stack.Children.RemoveAt(0); }
         return new Grid { BackgroundColor = Color.FromArgb(colour), Children = { stack } };
     }
 
@@ -177,6 +203,8 @@ public sealed class MainShellPage : ContentPage
         _underline.HeightRequest = Math.Max(2, 4 * k);
         _underline.WidthRequest = 192 * k;
 
+        _homeTop.HeightRequest = HomeTopView.DesignHeight * k;
+        _homeTop.Margin = new Thickness(0, inset, 0, 0);
         _button.WidthRequest = 300 * k;
         _button.HeightRequest = 360 * k;
 
@@ -217,18 +245,39 @@ public sealed class MainShellPage : ContentPage
                 this.AbortAnimation("shellPager");
                 break;
             case GestureStatus.Running:
-                SetOffset(Math.Clamp(-_index * _width + e.TotalX, -2 * _width, 0));
+                // The finishing event reports no distance on Android, so the last running value is kept.
+                _panTotal = e.TotalX;
+                var raw = -_index * _width + e.TotalX;
+                // Past the first or last screen the strip resists (those swipes wrap around).
+                if (raw > 0) raw *= 0.3;
+                else if (raw < -2 * _width) raw = -2 * _width + (raw + 2 * _width) * 0.3;
+                SetOffset(raw);
                 break;
             case GestureStatus.Completed:
+                var dx = _panTotal;
+                _panTotal = 0;
                 var target = _index;
-                if (e.TotalX < -_width * 0.2) target++;
-                else if (e.TotalX > _width * 0.2) target--;
-                GoTo(Math.Clamp(target, 0, 2));
+                if (dx < -_width * 0.2) target++;
+                else if (dx > _width * 0.2) target--;
+                if (target < 0) _ = WrapToAsync(Pokemon);
+                else if (target > 2) _ = WrapToAsync(Pokedex);
+                else GoTo(target);
                 break;
             case GestureStatus.Canceled:
+                _panTotal = 0;
                 GoTo(_index);
                 break;
         }
+    }
+
+    /// <summary>Pokédex and Pokémon are neighbours: swiping past one lands on the other, with a quick fade.</summary>
+    private async Task WrapToAsync(int index)
+    {
+        await _strip.FadeToAsync(0, 90, Easing.CubicIn);
+        _index = index;
+        this.AbortAnimation("shellPager");
+        SetOffset(-index * _width);
+        await _strip.FadeToAsync(1, 130, Easing.CubicOut);
     }
 
     private void GoTo(int index)
@@ -410,6 +459,29 @@ public sealed class MainShellPage : ContentPage
         {
             _busy = false;
         }
+    }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        _homeTop.Refresh();
+        _timer ??= Dispatcher.CreateTimer();
+        _timer.Interval = TimeSpan.FromMilliseconds(100);
+        _timer.Tick -= OnTick;
+        _timer.Tick += OnTick;
+        _timer.Start();
+    }
+
+    protected override void OnDisappearing()
+    {
+        _timer?.Stop();
+        base.OnDisappearing();
+    }
+
+    // Only the screen in view is animated.
+    private void OnTick(object? sender, EventArgs e)
+    {
+        if (_index == Home && !_menuOpen) _homeTop.Tick();
     }
 
     protected override bool OnBackButtonPressed()
