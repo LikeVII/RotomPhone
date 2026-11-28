@@ -155,11 +155,7 @@ public sealed class MainShellPage : ContentPage
             canvas.DrawRoundRect(new SKRect(0f, -radius, w, h), radius, radius, fill);
             return;
         }
-        var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
-        var barPx = w * 105f / DesignW;
-        // The picture sits under the status bar area; above it the picture's top row is stretched upward.
-        canvas.DrawImage(image, new SKRect(0f, 0f, image.Width, 2f), new SKRect(0f, 0f, w, Math.Max(0f, h - barPx)), sampling);
-        canvas.DrawImage(image, new SKRect(0f, h - barPx, w, h), sampling);
+        canvas.DrawImage(image, new SKRect(0f, 0f, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
     }
 
     private static View BuildPane(string colour, string title, string note, string? buttonText, Func<Task>? action)
@@ -191,8 +187,9 @@ public sealed class MainShellPage : ContentPage
         foreach (var child in _strip.Children)
             if (child is VisualElement pane) pane.WidthRequest = width;
 
-        const double inset = 30; // room for the phone's status bar
-        _bar.HeightRequest = DesignBar(k) + inset;
+        // The glass strip is 2160 x 226 pixels: 1080 x 113 design units, starting at the very top of the screen.
+        const double inset = 0;
+        _bar.HeightRequest = DesignBar(k);
         _bar.Padding = 0;
         _tabLayer.Margin = new Thickness(0, inset, 0, 0);
         for (var i = 0; i < 3; i++)
@@ -213,7 +210,7 @@ public sealed class MainShellPage : ContentPage
         Redraw();
     }
 
-    private static double DesignBar(double k) => 105 * k;
+    private static double DesignBar(double k) => 113 * k;
 
     private void UpdateTabs(double position)
     {
