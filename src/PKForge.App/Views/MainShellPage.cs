@@ -319,7 +319,7 @@ public sealed class MainShellPage : ContentPage
         }
 
         // The buttons, each with its name above it.
-        using var font = new SKFont(RotomFont.Face, 40f) { Edging = SKFontEdging.SubpixelAntialiasing };
+        using var font = new SKFont(RotomFont.Face, 40f) { Edging = SKFontEdging.Antialias };
         using var shadow = new SKPaint
         {
             Color = SKColor.Parse("#1B3A5C").WithAlpha((byte)(fade * 150)), IsAntialias = true,
