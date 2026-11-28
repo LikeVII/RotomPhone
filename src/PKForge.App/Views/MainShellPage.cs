@@ -1,0 +1,448 @@
+using Microsoft.Maui.Controls.Shapes;
+using PKForge.App.Services;
+using SkiaSharp;
+using SkiaSharp.Views.Maui;
+using SkiaSharp.Views.Maui.Controls;
+
+namespace PKForge.App.Views;
+
+/// <summary>
+/// The new main screen of Rotom Phone: three screens side by side (Pokédex, Accueil, Pokémon) that you swipe between,
+/// a tab indicator at the top, and one Rotom button at the bottom that opens a circular menu.
+/// Positions come from the Figma frame "01 Accueil" (1080 x 2400 design units), scaled to the phone width
+/// and anchored to the bottom. For now only the shell is real; the three screens are placeholders.
+/// </summary>
+public sealed class MainShellPage : ContentPage
+{
+    private const float DesignW = 1080f, DesignH = 2400f;
+    private const int Pokedex = 0, Home = 1, Pokemon = 2;
+
+    // Centres of the three tab names in the design (x, in design units).
+    private static readonly float[] TabCentres = [126.5f, 532.5f, 941f];
+    private static readonly string[] TabNames = ["Pokédex", "Accueil", "Pokémon"];
+    private static readonly Color TabRed = Color.FromArgb("#D9291C");
+
+    private sealed record MenuButton(string Asset, string Label, float X, float Y, bool Dim, Func<Task> Action);
+
+    private static readonly string[] AssetNames =
+    [
+        "menu_close_button", "rotom_menu_body", "menu_home_compteur", "menu_home_shiny", "menu_home_equipe",
+        "menu_home_camera", "menu_home_carte", "menu_home_pokewalker", "menu_home_parametres",
+    ];
+
+    private readonly Grid _host = new() { IsClippedToBounds = true };
+    private readonly Grid _strip = new() { HorizontalOptions = LayoutOptions.Start };
+    private readonly AbsoluteLayout _tabLayer = new();
+    private readonly Grid _bar = new();
+    private readonly Label[] _tabLabels = new Label[3];
+    private readonly BoxView _underline = new() { Color = TabRed };
+    private readonly SKCanvasView _button;
+    private readonly SKCanvasView _menu;
+    private readonly MenuButton[] _homeButtons;
+
+    private double _width;
+    private int _index = Home;
+    private bool _menuOpen;
+    private bool _busy;
+    private float _progress;
+    private double _lastPosition = -1;
+
+    public MainShellPage()
+    {
+        BackgroundColor = Color.FromArgb("#9ADDDA");
+        NavigationPage.SetHasNavigationBar(this, false);
+
+        _homeButtons =
+        [
+            new("menu_home_compteur", "Compteur", 104f, 1919f, false, () => OpenShinyAsync(0)),
+            new("menu_home_shiny", "Shiny", 329f, 1776f, false, () => OpenShinyAsync(1)),
+            new("menu_home_equipe", "Équipe", 609f, 1776f, false, () => SoonAsync("Équipe")),
+            new("menu_home_camera", "Caméra", 832f, 1919f, false, () => SoonAsync("Caméra")),
+            new("menu_home_pokewalker", "Pokéwalker", 469f, 1461f, true, () => SoonAsync("Pokéwalker")),
+            new("menu_home_parametres", "Paramètres", 789f, 1531f, false, OpenSettingsAsync),
+            new("menu_home_carte", "Cartes", 149f, 1531f, false, () => SoonAsync("Cartes")),
+        ];
+
+        // The three screens, side by side in one strip.
+        for (var i = 0; i < 3; i++) _strip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        AddPane(Pokedex, BuildPane("#7FB6D9", "Pokédex", "En construction.", null, null));
+        AddPane(Home, BuildPane("#9ADDDA", "Accueil", "En construction.", "Ancien accueil (temporaire)", () => OpenAsync<RotomHomePage>()));
+        AddPane(Pokemon, BuildPane("#8FD0B5", "Pokémon", "En construction.", "Ouvrir la Banque (temporaire)", () => OpenAsync<BankPage>()));
+        _host.Add(_strip);
+        var pan = new PanGestureRecognizer();
+        pan.PanUpdated += OnPan;
+        _host.GestureRecognizers.Add(pan);
+        _host.SizeChanged += (_, _) => Relayout(_host.Width);
+
+        // The tab bar at the top.
+        var back = new Border
+        {
+            BackgroundColor = Color.FromArgb("#D98CC8E6"),
+            StrokeThickness = 0,
+            StrokeShape = new RoundRectangle { CornerRadius = new CornerRadius(0, 0, 28, 28) },
+        };
+        _bar.VerticalOptions = LayoutOptions.Start;
+        _bar.Add(back);
+        _bar.Add(_tabLayer);
+        for (var i = 0; i < 3; i++)
+        {
+            var index = i;
+            var label = new Label
+            {
+                Text = TabNames[i],
+                FontFamily = ShinyUi.FontName,
+                TextColor = Colors.White,
+                HorizontalTextAlignment = TextAlignment.Center,
+                VerticalTextAlignment = TextAlignment.Center,
+            };
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += (_, _) => { if (!_menuOpen) GoTo(index); };
+            label.GestureRecognizers.Add(tap);
+            _tabLabels[i] = label;
+            _tabLayer.Add(label);
+        }
+        _tabLayer.Add(_underline);
+
+        // The Rotom button (always there, above the three screens) and the menu it opens.
+        _button = new SKCanvasView
+        {
+            EnableTouchEvents = true,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.End,
+        };
+        _button.PaintSurface += OnPaintButton;
+        _button.Touch += OnButtonTouch;
+        _menu = new SKCanvasView { EnableTouchEvents = true, IsVisible = false };
+        _menu.PaintSurface += OnPaintMenu;
+        _menu.Touch += OnMenuTouch;
+
+        var root = new Grid();
+        root.Add(_host);
+        root.Add(_bar);
+        root.Add(_button);
+        root.Add(_menu);
+        Content = root;
+
+        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
+        _ = RotomFont.WarmAsync().ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
+    }
+
+    private static string AssetPath(string name) => $"rotomphone/shell/{name}.png";
+
+    // ── Layout ───────────────────────────────────────────────────────────────
+
+    private void AddPane(int column, View pane)
+    {
+        Grid.SetColumn(pane, column);
+        _strip.Add(pane);
+    }
+
+    private static View BuildPane(string colour, string title, string note, string? buttonText, Func<Task>? action)
+    {
+        var stack = new VerticalStackLayout { Spacing = 14, VerticalOptions = LayoutOptions.Center, HorizontalOptions = LayoutOptions.Center };
+        stack.Add(ShinyUi.Txt(title, 30, bold: true, align: TextAlignment.Center));
+        stack.Add(ShinyUi.Txt(note, 16, align: TextAlignment.Center));
+        if (buttonText is not null && action is not null)
+        {
+            var button = ShinyUi.Wide(buttonText);
+            button.Padding = new Thickness(18, 0);
+            button.Clicked += async (_, _) =>
+            {
+                try { await action(); }
+                catch (Exception error) { AppLog.Warn("shell", $"Opening a page failed: {error.Message}"); }
+            };
+            stack.Add(button);
+        }
+        return new Grid { BackgroundColor = Color.FromArgb(colour), Children = { stack } };
+    }
+
+    private void Relayout(double width)
+    {
+        if (width <= 0 || Math.Abs(width - _width) < 0.5) return;
+        _width = width;
+        var k = width / DesignW;
+        _strip.WidthRequest = width * 3;
+        foreach (var child in _strip.Children)
+            if (child is VisualElement pane) pane.WidthRequest = width;
+
+        const double inset = 30; // room for the phone's status bar
+        _bar.HeightRequest = DesignBar(k) + inset;
+        _bar.Padding = 0;
+        _tabLayer.Margin = new Thickness(0, inset, 0, 0);
+        for (var i = 0; i < 3; i++)
+        {
+            _tabLabels[i].FontSize = 34 * k;
+            AbsoluteLayout.SetLayoutBounds(_tabLabels[i], new Rect(TabCentres[i] * k - 110 * k, 0, 220 * k, 70 * k));
+        }
+        _underline.HeightRequest = Math.Max(2, 4 * k);
+        _underline.WidthRequest = 192 * k;
+
+        _button.WidthRequest = 300 * k;
+        _button.HeightRequest = 360 * k;
+
+        _lastPosition = -1;
+        SetOffset(-_index * _width);
+        Redraw();
+    }
+
+    private static double DesignBar(double k) => 105 * k;
+
+    private void UpdateTabs(double position)
+    {
+        if (Math.Abs(position - _lastPosition) < 0.001) return;
+        _lastPosition = position;
+        var k = _width / DesignW;
+        var low = Math.Clamp((int)Math.Floor(position), 0, 1);
+        var t = position - low;
+        var centre = TabCentres[low] + (TabCentres[low + 1] - TabCentres[low]) * t;
+        AbsoluteLayout.SetLayoutBounds(_underline, new Rect((centre - 96) * k, 68 * k, 192 * k, Math.Max(2, 4 * k)));
+        var near = (int)Math.Round(Math.Clamp(position, 0, 2));
+        for (var i = 0; i < 3; i++) _tabLabels[i].TextColor = i == near ? TabRed : Colors.White;
+    }
+
+    // ── Swiping between the three screens ────────────────────────────────────
+
+    private void SetOffset(double x)
+    {
+        _strip.TranslationX = x;
+        UpdateTabs(_width > 0 ? -x / _width : _index);
+    }
+
+    private void OnPan(object? sender, PanUpdatedEventArgs e)
+    {
+        if (_menuOpen || _width <= 0) return;
+        switch (e.StatusType)
+        {
+            case GestureStatus.Started:
+                this.AbortAnimation("shellPager");
+                break;
+            case GestureStatus.Running:
+                SetOffset(Math.Clamp(-_index * _width + e.TotalX, -2 * _width, 0));
+                break;
+            case GestureStatus.Completed:
+                var target = _index;
+                if (e.TotalX < -_width * 0.2) target++;
+                else if (e.TotalX > _width * 0.2) target--;
+                GoTo(Math.Clamp(target, 0, 2));
+                break;
+            case GestureStatus.Canceled:
+                GoTo(_index);
+                break;
+        }
+    }
+
+    private void GoTo(int index)
+    {
+        _index = index;
+        this.AbortAnimation("shellPager");
+        var from = _strip.TranslationX;
+        var to = -index * _width;
+        if (Math.Abs(from - to) < 0.5) { SetOffset(to); return; }
+        new Animation(v => SetOffset(v), from, to, Easing.CubicOut).Commit(this, "shellPager", 16, 220);
+    }
+
+    // ── The Rotom button and the circular menu ───────────────────────────────
+
+    private MenuButton[] CurrentButtons => _index == Home ? _homeButtons : Array.Empty<MenuButton>();
+
+    private void Redraw()
+    {
+        _button.InvalidateSurface();
+        _menu.InvalidateSurface();
+    }
+
+    private static void DrawPicture(SKCanvas canvas, string name, SKRect dest, float alpha)
+    {
+        var image = RotomAssets.Get(AssetPath(name));
+        if (image is null || alpha <= 0.001f) return;
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(Math.Clamp(alpha, 0f, 1f) * 255)) };
+        canvas.DrawImage(image, dest, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None), paint);
+    }
+
+    /// <summary>The closed Rotom: a small canvas at the bottom centre (design x 390..690, y 2040..2400).</summary>
+    private void OnPaintButton(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        var canvas = e.Surface.Canvas;
+        canvas.Clear(SKColors.Transparent);
+        var k = e.Info.Width / 300f;
+        DrawPicture(canvas, "rotom_menu_body", new SKRect(85f * k, 15f * k, 215f * k, 332f * k), 1f);
+    }
+
+    private void OnButtonTouch(object? sender, SKTouchEventArgs e)
+    {
+        e.Handled = true;
+        if (e.ActionType == SKTouchAction.Released) _ = OpenMenuAsync();
+    }
+
+    private void OnPaintMenu(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        var canvas = e.Surface.Canvas;
+        canvas.Clear(SKColors.Transparent);
+        var p = _progress;
+        if (p <= 0.001f) return;
+        var info = e.Info;
+        var k = info.Width / DesignW;
+        var top = info.Height - DesignH * k;
+        var slide = (1f - p) * 700f;
+        var fade = Math.Clamp(p * 1.4f, 0f, 1f);
+
+        canvas.Save();
+        canvas.Translate(0, top);
+        canvas.Scale(k);
+
+        // The Rotom of the closed state fades out as the menu comes in.
+        DrawPicture(canvas, "rotom_menu_body", new SKRect(475f, 2055f, 605f, 2372f), 1f - p);
+
+        canvas.Save();
+        canvas.Translate(0, slide);
+
+        // The white disc that fades in from the top (from menu_panel.svg).
+        using (var disc = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(fade * 255)) })
+        {
+            using var shader = SKShader.CreateLinearGradient(
+                new SKPoint(540f, 1206f), new SKPoint(540f, 2396f),
+                new SKColor[] { SKColors.White.WithAlpha(0), SKColors.White.WithAlpha(153), SKColors.White },
+                new float[] { 0.142841f, 0.291158f, 1f }, SKShaderTileMode.Clamp);
+            disc.Shader = shader;
+            canvas.DrawCircle(540f, 2109f, 903f, disc);
+        }
+
+        // The two red rings (from menu_rings.svg).
+        using (var ring = new SKPaint
+        {
+            IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5f,
+            Color = SKColor.Parse("#FF5437").WithAlpha((byte)(fade * 255)),
+        })
+        {
+            canvas.DrawCircle(539f, 2294f, 462.5f, ring);
+            canvas.DrawCircle(538.5f, 2282.5f, 747f, ring);
+        }
+
+        // The buttons, each with its name above it.
+        using var font = new SKFont(RotomFont.Face, 40f) { Edging = SKFontEdging.SubpixelAntialiasing };
+        using var shadow = new SKPaint
+        {
+            Color = SKColor.Parse("#1B3A5C").WithAlpha((byte)(fade * 150)), IsAntialias = true,
+            Style = SKPaintStyle.Stroke, StrokeWidth = 7f, StrokeJoin = SKStrokeJoin.Round,
+        };
+        using var text = new SKPaint { Color = SKColors.White.WithAlpha((byte)(fade * 255)), IsAntialias = true };
+        foreach (var b in CurrentButtons)
+        {
+            var alpha = fade * (b.Dim ? 0.45f : 1f);
+            DrawPicture(canvas, b.Asset, new SKRect(b.X, b.Y, b.X + 140f, b.Y + 140f), alpha);
+            var x = b.X + 70f;
+            var y = b.Y - 16f;
+            canvas.DrawText(b.Label, x, y, SKTextAlign.Center, font, shadow);
+            canvas.DrawText(b.Label, x, y, SKTextAlign.Center, font, text);
+        }
+        canvas.Restore();
+
+        // The close button stays at the bottom.
+        DrawPicture(canvas, "menu_close_button", new SKRect(469f, 2142f, 609f, 2299f), p);
+        canvas.Restore();
+    }
+
+    private void OnMenuTouch(object? sender, SKTouchEventArgs e)
+    {
+        e.Handled = true;
+        if (e.ActionType != SKTouchAction.Released || !_menuOpen || _busy) return;
+        var size = _menu.CanvasSize;
+        var k = size.Width / DesignW;
+        var x = e.Location.X / k;
+        var y = (e.Location.Y - (size.Height - DesignH * k)) / k;
+        if (_progress >= 0.95f)
+        {
+            foreach (var b in CurrentButtons)
+            {
+                if (x >= b.X - 12 && x <= b.X + 152 && y >= b.Y - 60 && y <= b.Y + 152)
+                {
+                    _ = RunAsync(b);
+                    return;
+                }
+            }
+        }
+        _ = CloseMenuAsync();
+    }
+
+    private Task AnimateMenuAsync(float to, uint length, Easing easing)
+    {
+        this.AbortAnimation("shellMenu");
+        var done = new TaskCompletionSource();
+        new Animation(v => { _progress = (float)v; _menu.InvalidateSurface(); }, _progress, to, easing)
+            .Commit(this, "shellMenu", 16, length, finished: (_, _) => done.TrySetResult());
+        return done.Task;
+    }
+
+    private async Task OpenMenuAsync()
+    {
+        if (_menuOpen || _busy) return;
+        _menuOpen = true;
+        _menu.IsVisible = true;
+        _button.IsVisible = false;
+        _menu.InvalidateSurface();
+        await AnimateMenuAsync(1f, 260, Easing.CubicOut);
+    }
+
+    private async Task CloseMenuAsync()
+    {
+        if (!_menuOpen) return;
+        _menuOpen = false;
+        await AnimateMenuAsync(0f, 220, Easing.CubicIn);
+        _menu.IsVisible = false;
+        _button.IsVisible = true;
+        _button.InvalidateSurface();
+    }
+
+    private async Task RunAsync(MenuButton button)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            await CloseMenuAsync();
+            await button.Action();
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("shell", $"Menu action failed: {error.Message}");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (!_menuOpen) return base.OnBackButtonPressed();
+        _ = CloseMenuAsync();
+        return true;
+    }
+
+    // ── What the buttons do ──────────────────────────────────────────────────
+
+    private static IServiceProvider Provider =>
+        IPlatformApplication.Current?.Services ?? throw new InvalidOperationException("MAUI services are unavailable.");
+
+    private async Task OpenAsync<TPage>() where TPage : Page
+    {
+        await Navigation.PushAsync(Provider.GetRequiredService<TPage>());
+    }
+
+    private async Task OpenShinyAsync(int tab)
+    {
+        var page = Provider.GetRequiredService<ShinyHuntPage>();
+        page.ShowTab(tab);
+        await Navigation.PushAsync(page);
+    }
+
+    private async Task OpenSettingsAsync()
+    {
+        var page = Provider.GetRequiredService<HomePage>();
+        page.StartAction = HomeStartAction.Settings;
+        await Navigation.PushAsync(page);
+    }
+
+    private Task SoonAsync(string name) =>
+        DisplayAlertAsync("Bientôt", $"« {name} » n'existe pas encore.", "OK");
+}
