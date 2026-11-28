@@ -1,5 +1,7 @@
 using PKForge.App.Services;
 using PKForge.Domain;
+using PKForge.Engine;
+using Plugin.Maui.Rive;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -39,6 +41,12 @@ public sealed class MainShellPage : ContentPage
     private readonly BoxView _underline = new() { Color = TabRed };
     private readonly SKCanvasView _barBack = new();
     private readonly HomeTopView _homeTop;
+    private readonly HomeSceneView _scene;
+    private readonly IBankService _bank;
+    private readonly ISpriteService _sprites;
+    private readonly Grid _homePane;
+    private Grid? _rootGrid;
+    private RiveAnimationView? _rive;
     private IDispatcherTimer? _timer;
     private double _panTotal;
     private readonly SKCanvasView _button;
@@ -52,8 +60,10 @@ public sealed class MainShellPage : ContentPage
     private float _progress;
     private double _lastPosition = -1;
 
-    public MainShellPage(IBankService bank, TrainerProfileStore profiles)
+    public MainShellPage(IBankService bank, TrainerProfileStore profiles, ISpriteService sprites)
     {
+        _bank = bank;
+        _sprites = sprites;
         BackgroundColor = Color.FromArgb("#9ADDDA");
         NavigationPage.SetHasNavigationBar(this, false);
 
@@ -73,7 +83,18 @@ public sealed class MainShellPage : ContentPage
         AddPane(Pokedex, BuildPane("#7FB6D9", "Pokédex", "En construction.", null, null));
         _homeTop = new HomeTopView(bank, profiles) { VerticalOptions = LayoutOptions.Start };
         var homePane = (Grid)BuildPane("#9ADDDA", "Accueil", "", "Ancien accueil (temporaire)", () => OpenAsync<RotomHomePage>());
+        _scene = new HomeSceneView(bank, sprites)
+        {
+            OpenProfile = () => _ = OpenPageAsync<RotomProfilePage>(),
+            OpenSummary = entry => _ = OpenSummaryAsync(entry),
+            MouthChanged = open => _homeTop.MouthOpen = open,
+            DragBegan = BeginPan,
+            DragMoved = MovePan,
+            DragEnded = total => EndPan(total),
+        };
+        homePane.Insert(0, _scene);
         homePane.Add(_homeTop);
+        _homePane = homePane;
         AddPane(Home, homePane);
         AddPane(Pokemon, BuildPane("#8FD0B5", "Pokémon", "En construction.", "Ouvrir la Banque (temporaire)", () => OpenAsync<BankPage>()));
         _host.Add(_strip);
@@ -120,6 +141,7 @@ public sealed class MainShellPage : ContentPage
         _menu.Touch += OnMenuTouch;
 
         var root = new Grid();
+        _rootGrid = root;
         root.Add(_host);
         root.Add(_bar);
         root.Add(_button);
@@ -174,7 +196,7 @@ public sealed class MainShellPage : ContentPage
             };
             stack.Add(button);
         }
-        if (title == "Accueil") { stack.VerticalOptions = LayoutOptions.End; stack.Margin = new Thickness(0, 0, 0, 170); stack.Children.RemoveAt(0); }
+        if (title == "Accueil") { stack.VerticalOptions = LayoutOptions.End; stack.HorizontalOptions = LayoutOptions.Start; stack.Margin = new Thickness(12, 0, 0, 16); stack.Children.RemoveAt(0); }
         return new Grid { BackgroundColor = Color.FromArgb(colour), Children = { stack } };
     }
 
@@ -235,36 +257,51 @@ public sealed class MainShellPage : ContentPage
 
     private void OnPan(object? sender, PanUpdatedEventArgs e)
     {
-        if (_menuOpen || _width <= 0) return;
         switch (e.StatusType)
         {
             case GestureStatus.Started:
-                this.AbortAnimation("shellPager");
+                BeginPan();
                 break;
             case GestureStatus.Running:
-                // The finishing event reports no distance on Android, so the last running value is kept.
-                _panTotal = e.TotalX;
-                var raw = -_index * _width + e.TotalX;
-                // Past the first or last screen the strip resists (those swipes wrap around).
-                if (raw > 0) raw *= 0.3;
-                else if (raw < -2 * _width) raw = -2 * _width + (raw + 2 * _width) * 0.3;
-                SetOffset(raw);
+                MovePan(e.TotalX);
                 break;
             case GestureStatus.Completed:
-                var dx = _panTotal;
-                _panTotal = 0;
-                var target = _index;
-                if (dx < -_width * 0.2) target++;
-                else if (dx > _width * 0.2) target--;
-                if (target < 0) _ = WrapToAsync(Pokemon);
-                else if (target > 2) _ = WrapToAsync(Pokedex);
-                else GoTo(target);
+                EndPan(_panTotal);
                 break;
             case GestureStatus.Canceled:
-                _panTotal = 0;
-                GoTo(_index);
+                EndPan(0);
                 break;
         }
+    }
+
+    private void BeginPan()
+    {
+        if (_menuOpen || _width <= 0) return;
+        this.AbortAnimation("shellPager");
+    }
+
+    private void MovePan(double total)
+    {
+        if (_menuOpen || _width <= 0) return;
+        // The finishing event reports no distance on Android, so the last running value is kept.
+        _panTotal = total;
+        var raw = -_index * _width + total;
+        // Past the first or last screen the strip resists (those swipes wrap around).
+        if (raw > 0) raw *= 0.3;
+        else if (raw < -2 * _width) raw = -2 * _width + (raw + 2 * _width) * 0.3;
+        SetOffset(raw);
+    }
+
+    private void EndPan(double total)
+    {
+        _panTotal = 0;
+        if (_menuOpen || _width <= 0) return;
+        var target = _index;
+        if (total < -_width * 0.2) target++;
+        else if (total > _width * 0.2) target--;
+        if (target < 0) _ = WrapToAsync(Pokemon);
+        else if (target > 2) _ = WrapToAsync(Pokedex);
+        else GoTo(target);
     }
 
     /// <summary>Pokédex and Pokémon are neighbours: swiping past one lands on the other, with a quick fade.</summary>
@@ -462,6 +499,8 @@ public sealed class MainShellPage : ContentPage
     {
         base.OnAppearing();
         _homeTop.Refresh();
+        _scene.Refresh();
+        AttachRive();
         _timer ??= Dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(100);
         _timer.Tick -= OnTick;
@@ -472,7 +511,65 @@ public sealed class MainShellPage : ContentPage
     protected override void OnDisappearing()
     {
         _timer?.Stop();
+        _scene.Pause();
+        DetachRive();
         base.OnDisappearing();
+    }
+
+    /// <summary>
+    /// The animated background lives only while this page is on screen. Android destroys the page's views while
+    /// another page covers it, and a Rive view brought back from that state crashes the app, so it is built fresh each time.
+    /// </summary>
+    private void AttachRive()
+    {
+        if (_rive is not null) return;
+        try
+        {
+            var rive = new RiveAnimationView
+            {
+                ResourceName = "home_background",
+                AutoPlay = true,
+                Fit = RiveFitMode.Cover,
+                RiveAlignment = RiveAlignmentMode.Center,
+                InputTransparent = true,
+            };
+            _homePane.Insert(0, rive);
+            _rive = rive;
+            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(400), ApplyBackgroundSpeed);
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("shell", $"Rive background unavailable: {error.Message}");
+        }
+    }
+
+    private void DetachRive()
+    {
+        var rive = _rive;
+        _rive = null;
+        if (rive is null) return;
+        try { _homePane.Remove(rive); }
+        catch (Exception error) { AppLog.Warn("shell", $"Rive background removal failed: {error.Message}"); }
+    }
+
+    private void ApplyBackgroundSpeed()
+    {
+#if ANDROID
+        try
+        {
+            // The plugin does not expose playback speed, so it is reached through Java reflection:
+            // view.getController().setSpeed(speed). Any failure just leaves the normal speed.
+            if (_rive?.Handler?.PlatformView is Java.Lang.Object native)
+            {
+                var controller = native.Class.GetMethod("getController", Array.Empty<Java.Lang.Class>())?.Invoke(native);
+                controller?.Class.GetMethod("setSpeed", Java.Lang.Float.Type!)?.Invoke(controller, Java.Lang.Float.ValueOf(0.6f));
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("shell", $"Could not slow the background: {error.Message}");
+        }
+#endif
     }
 
     // Only the screen in view is animated.
@@ -496,6 +593,30 @@ public sealed class MainShellPage : ContentPage
     private async Task OpenAsync<TPage>() where TPage : Page
     {
         await Navigation.PushAsync(Provider.GetRequiredService<TPage>());
+    }
+
+    private async Task OpenPageAsync<TPage>() where TPage : Page
+    {
+        try { await Navigation.PushAsync(Provider.GetRequiredService<TPage>()); }
+        catch (Exception error) { AppLog.Warn("shell", $"Opening a page failed: {error.Message}"); }
+    }
+
+    private async Task OpenSummaryAsync(BankEntry entry)
+    {
+        if (_rootGrid is null) return;
+        try
+        {
+            var engine = Provider.GetRequiredService<ISaveEngine>();
+            var summaries = Provider.GetRequiredService<IMonSummaryService>();
+            var deck = new SummaryDeck(1, _ => true, 0,
+                (_, legality) => SummaryLoaders.FromBank(_bank, engine, summaries, entry, legality),
+                "Banque");
+            await MonSummaryScreen.ShowAsync(_rootGrid, _sprites, deck);
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("shell", $"Opening the summary failed: {error.Message}");
+        }
     }
 
     private async Task OpenShinyAsync(int tab)

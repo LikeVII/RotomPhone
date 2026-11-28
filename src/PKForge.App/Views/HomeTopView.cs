@@ -47,6 +47,20 @@ public sealed class HomeTopView : SKCanvasView
         PaintSurface += OnPaint;
     }
 
+    /// <summary>True while Rotom speaks (the yellow bubble is shown).</summary>
+    public bool MouthOpen
+    {
+        get => _mouthOpen;
+        set
+        {
+            if (_mouthOpen == value) return;
+            _mouthOpen = value;
+            InvalidateSurface();
+        }
+    }
+
+    private bool _mouthOpen;
+
     /// <summary>Reads the name and recounts the statistics. Called when the screen comes into view.</summary>
     public void Refresh()
     {
@@ -117,8 +131,16 @@ public sealed class HomeTopView : SKCanvasView
         var right = $"rotomphone/shell/rotom_eye_right_{eyeSide}.png";
         Draw(canvas, left, Half(341f, 94f, left));
         Draw(canvas, right, Half(591f, 94f, right));
-        const string mouth = "rotomphone/shell/rotom_mouth_closed.png";
-        Draw(canvas, mouth, Half(493.5f, 239.5f, mouth));
+        if (MouthOpen)
+        {
+            const string open = "rotomphone/shell/rotom_mouth_open.png";
+            Draw(canvas, open, Half(491f, 199f, open));
+        }
+        else
+        {
+            const string mouth = "rotomphone/shell/rotom_mouth_closed.png";
+            Draw(canvas, mouth, Half(493.5f, 239.5f, mouth));
+        }
 
         DrawAvatar(canvas);
         using var ink = new SKPaint { Color = Ink, IsAntialias = true };
