@@ -206,7 +206,7 @@ public sealed class PokemonBoxesView : SKCanvasView
         return null;
     }
 
-    private SKImage? Background()
+    private SKImage? BackgroundPicture()
     {
         if (_background is not null) return _background;
         if (_backgroundRequested) return null;
@@ -387,7 +387,7 @@ public sealed class PokemonBoxesView : SKCanvasView
         var viewH = e.Info.Height / k;
 
         // The still background: it covers the screen and does not move.
-        if (Background() is { } back)
+        if (BackgroundPicture() is { } back)
         {
             var scale = Math.Max(e.Info.Width / (float)back.Width, e.Info.Height / (float)back.Height);
             var w = back.Width * scale;
