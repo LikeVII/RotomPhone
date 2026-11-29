@@ -54,6 +54,8 @@ public sealed class MainShellPage : ContentPage
     private readonly MenuButton[] _homeButtons;
     private readonly MenuButton[] _pokemonButtons;
     private readonly PokemonBoxesView _boxes;
+    private readonly Grid _pokemonPane;
+    private PokemonSearchPanel? _search;
 
     private double _width;
     private int _index = Home;
@@ -89,8 +91,8 @@ public sealed class MainShellPage : ContentPage
         };
         _pokemonButtons =
         [
-            new("menu_pokemon_recherche", "Recherche", 329f, 1776f, false, () => SoonAsync("Recherche")),
-            new("menu_pokemon_boites", "Boîtes", 469f, 1461f, false, () => SoonAsync("Boîtes")),
+            new("menu_pokemon_recherche", "Recherche", 329f, 1776f, false, OpenSearchAsync),
+            new("menu_pokemon_boites", "Boîtes", 469f, 1461f, false, () => { _boxes.ShowOverview(); return Task.CompletedTask; }),
             new("menu_pokemon_ajouter", "Ajouter", 609f, 1776f, false, () => { _boxes.AddBox(); return Task.CompletedTask; }),
         ];
 
@@ -112,7 +114,8 @@ public sealed class MainShellPage : ContentPage
         homePane.Add(_homeTop);
         _homePane = homePane;
         AddPane(Home, homePane);
-        AddPane(Pokemon, new Grid { BackgroundColor = Color.FromArgb("#8FD0B5"), Children = { _boxes } });
+        _pokemonPane = new Grid { BackgroundColor = Color.FromArgb("#8FD0B5"), Children = { _boxes } };
+        AddPane(Pokemon, _pokemonPane);
         _host.Add(_strip);
         var pan = new PanGestureRecognizer();
         pan.PanUpdated += OnPan;
@@ -651,6 +654,17 @@ public sealed class MainShellPage : ContentPage
         var page = Provider.GetRequiredService<HomePage>();
         page.StartAction = HomeStartAction.Settings;
         await Navigation.PushAsync(page);
+    }
+
+    private Task OpenSearchAsync()
+    {
+        if (_search is null)
+        {
+            _search = new PokemonSearchPanel(_bank, Provider.GetRequiredService<IGameDataService>(), found => _boxes.SetMatches(found));
+            _pokemonPane.Add(_search);
+        }
+        _search.Open();
+        return Task.CompletedTask;
     }
 
     private Task SoonAsync(string name) =>
