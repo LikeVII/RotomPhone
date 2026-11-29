@@ -285,7 +285,7 @@ public sealed class HomeSceneView : SKCanvasView
         Text(c, b.Name, 84f, 678.9f, 20.5f, 120f, dark);
 
         // The row: ball in its round holder, nickname, shiny star, dash, level, gender.
-        DrawBall(c, 77.2f, 733.8f, 34f, a);
+        DrawBall(c, 77.2f, 733.8f, 40f, a);
         var nicknameWidth = Text(c, b.Nickname, 103f, 743f, 28f, b.Shiny ? 118f : 158f, dark);
         if (b.Shiny) Icon(c, "rotomphone/shell/icon_shiny_star.png", 103f + nicknameWidth + 8.5f, 714f, 31f, 34f, a);
         using (var line = new SKPaint { Color = Ink.WithAlpha(alpha), IsAntialias = true, StrokeWidth = 5f, StrokeCap = SKStrokeCap.Round })
@@ -363,6 +363,48 @@ public sealed class HomeSceneView : SKCanvasView
         "strange", "la_poke", "la_great", "la_ultra", "la_feather", "la_wing", "la_jet", "la_heavy", "la_leaden", "la_gigaton", "la_origin",
     ];
 
+    // Where the ball itself sits inside each 320 px picture (left, top, right, bottom), so it can be centred exactly.
+    private static readonly Dictionary<string, (int L, int T, int R, int B)> BallBounds = new()
+    {
+        ["beast"] = (43, 44, 280, 282),  // 320x320
+        ["cherish"] = (47, 44, 278, 283),  // 320x320
+        ["dive"] = (45, 44, 279, 283),  // 320x320
+        ["dream"] = (45, 44, 279, 283),  // 320x320
+        ["dusk"] = (45, 44, 279, 283),  // 320x320
+        ["fast"] = (45, 44, 279, 283),  // 320x320
+        ["friend"] = (45, 44, 279, 283),  // 320x320
+        ["great"] = (45, 44, 279, 283),  // 320x320
+        ["heal"] = (45, 44, 279, 283),  // 320x320
+        ["heavy"] = (45, 44, 281, 283),  // 320x320
+        ["la_feather"] = (42, 44, 281, 281),  // 322x320
+        ["la_gigaton"] = (32, 28, 271, 265),  // 320x320
+        ["la_great"] = (40, 38, 279, 275),  // 320x320
+        ["la_heavy"] = (52, 28, 291, 264),  // 322x320
+        ["la_jet"] = (30, 44, 269, 281),  // 318x320
+        ["la_leaden"] = (50, 28, 289, 264),  // 320x320
+        ["la_origin"] = (42, 38, 281, 275),  // 320x320
+        ["la_poke"] = (40, 38, 279, 275),  // 320x320
+        ["la_ultra"] = (38, 38, 277, 275),  // 320x320
+        ["la_wing"] = (50, 44, 289, 281),  // 320x320
+        ["level"] = (45, 44, 279, 283),  // 320x320
+        ["love"] = (45, 44, 279, 283),  // 320x320
+        ["lure"] = (45, 44, 279, 283),  // 320x320
+        ["luxury"] = (43, 44, 281, 283),  // 320x320
+        ["master"] = (45, 44, 281, 283),  // 320x320
+        ["moon"] = (45, 44, 279, 282),  // 320x320
+        ["nest"] = (45, 44, 279, 283),  // 320x320
+        ["net"] = (42, 42, 279, 283),  // 320x320
+        ["poke"] = (45, 44, 279, 283),  // 320x320
+        ["premier"] = (45, 44, 279, 283),  // 320x320
+        ["quick"] = (45, 44, 279, 282),  // 320x320
+        ["repeat"] = (45, 44, 279, 283),  // 320x320
+        ["safari"] = (45, 44, 279, 283),  // 320x320
+        ["sport"] = (45, 44, 279, 283),  // 320x320
+        ["strange"] = (44, 44, 279, 282),  // 320x320
+        ["timer"] = (45, 38, 279, 283),  // 320x320
+        ["ultra"] = (45, 44, 279, 282),  // 320x320
+    };
+
     private readonly HashSet<string> _ballRequested = [];
 
     /// <summary>The Poké Ball, centred on a point and kept inside its round holder: the designed picture when there is one, else the old one.</summary>
@@ -377,7 +419,13 @@ public sealed class HomeSceneView : SKCanvasView
             var designed = RotomAssets.Get(asset);
             if (designed is not null)
             {
-                Icon(c, asset, centreX - half, centreY - half, size, size, alpha);
+                // The picture is drawn so that the ball itself (not its canvas) is centred and 'size' wide.
+                var (l, t, r, b) = BallBounds.TryGetValue(BallFiles[_bubble.Ball - 1], out var bb) ? bb : (0, 0, designed.Width, designed.Height);
+                var scale = size / Math.Max(1f, r - l);
+                var cx = (l + r) / 2f;
+                var cy = (t + b) / 2f;
+                var dest = new SKRect(centreX - cx * scale, centreY - cy * scale, centreX + (designed.Width - cx) * scale, centreY + (designed.Height - cy) * scale);
+                Picture(c, asset, dest, alpha);
                 return;
             }
             // Loaded on first use; until then (or if the picture does not exist) nothing or the old picture is shown.
