@@ -18,7 +18,7 @@ public sealed class HomeSceneView : SKCanvasView
 {
     private const float DesignW = 1080f, DesignH = 2400f;
     private const float PokemonPad = 70f;
-    private const int BubbleMs = 15000;
+    private const int BubbleMs = 10000;
     private const int HoldMs = 550;
     private const int EmotionMs = 2600;
 
@@ -355,10 +355,39 @@ public sealed class HomeSceneView : SKCanvasView
         Picture(c, name, new SKRect(x + (w - iw) / 2f, y + (h - ih) / 2f, x + (w + iw) / 2f, y + (h + ih) / 2f), alpha);
     }
 
-    /// <summary>The Poké Ball, centred on a point and kept inside its round holder.</summary>
+    /// <summary>Ball names in the order of the ball numbers of the saves (number 1 is the first).</summary>
+    private static readonly string[] BallFiles =
+    [
+        "master", "ultra", "great", "poke", "safari", "net", "dive", "nest", "repeat", "timer", "luxury", "premier", "dusk",
+        "heal", "quick", "cherish", "fast", "level", "lure", "heavy", "love", "friend", "moon", "sport", "dream", "beast",
+        "strange", "la_poke", "la_great", "la_ultra", "la_feather", "la_wing", "la_jet", "la_heavy", "la_leaden", "la_gigaton", "la_origin",
+    ];
+
+    private readonly HashSet<string> _ballRequested = [];
+
+    /// <summary>The Poké Ball, centred on a point and kept inside its round holder: the designed picture when there is one, else the old one.</summary>
     private void DrawBall(SKCanvas c, float centreX, float centreY, float size, float alpha)
     {
         if (_bubble is null || _bubble.Ball <= 0) return;
+        var half = size / 2f;
+
+        if (_bubble.Ball <= BallFiles.Length)
+        {
+            var asset = $"rotomphone/balls/ball_{BallFiles[_bubble.Ball - 1]}.png";
+            var designed = RotomAssets.Get(asset);
+            if (designed is not null)
+            {
+                Icon(c, asset, centreX - half, centreY - half, size, size, alpha);
+                return;
+            }
+            // Loaded on first use; until then (or if the picture does not exist) nothing or the old picture is shown.
+            if (_ballRequested.Add(asset))
+            {
+                _ = RotomAssets.WarmAsync([asset]).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
+                return;
+            }
+        }
+
         var ball = _sprites.GetBall(_bubble.Ball);
         if (ball is null)
         {
@@ -373,7 +402,6 @@ public sealed class HomeSceneView : SKCanvasView
         }
         if (_ballImage is null) return;
         using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(alpha * 255)) };
-        var half = size / 2f;
         c.DrawImage(_ballImage, new SKRect(centreX - half, centreY - half, centreX + half, centreY + half), new SKSamplingOptions(SKFilterMode.Nearest), paint);
     }
 
@@ -610,7 +638,7 @@ public sealed class HomeSceneView : SKCanvasView
                 OpenProfile?.Invoke();
                 break;
             case Target.LeftArm:
-                ShowBubble();
+                // Nothing yet.
                 break;
             case Target.RightArm:
                 ShowAnotherPokemon();
@@ -623,6 +651,7 @@ public sealed class HomeSceneView : SKCanvasView
                     _ = Task.Run(() => cries.PlayAsync(look));
                 }
                 ShowEmotion();
+                ShowBubble();
                 break;
         }
     }
