@@ -599,11 +599,11 @@ public sealed class PokemonBoxesView : SKCanvasView
         if (_carriedBox >= 0)
         {
             using var f = new SKFont(RotomFont.Face, 40f * k) { Edging = SKFontEdging.Antialias };
-            using var back = new SKPaint { Color = SKColor.Parse("#1B3A5C").WithAlpha(190), IsAntialias = true };
+            using var pill = new SKPaint { Color = SKColor.Parse("#1B3A5C").WithAlpha(190), IsAntialias = true };
             using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
             var label = BoxStyles.NameOf(_carriedBox);
             var w = f.MeasureText(label) + 60f * k;
-            canvas.DrawRoundRect(new SKRect(_finger.X - w / 2f, _finger.Y - 130f * k, _finger.X + w / 2f, _finger.Y - 50f * k), 40f * k, 40f * k, back);
+            canvas.DrawRoundRect(new SKRect(_finger.X - w / 2f, _finger.Y - 130f * k, _finger.X + w / 2f, _finger.Y - 50f * k), 40f * k, 40f * k, pill);
             canvas.DrawText(label, _finger.X, _finger.Y - 78f * k, SKTextAlign.Center, f, white);
         }
 
