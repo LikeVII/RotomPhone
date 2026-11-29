@@ -265,15 +265,16 @@ public sealed class HomeSceneView : SKCanvasView
         if (a <= 0.01f || _bubble is null) return;
         var b = _bubble;
 
-        // The yellow picture is 453 x 408 (the 440 x 395 bubble plus its shadow), centred on the Figma frame at (28, 478).
-        Picture(c, "rotomphone/shell/bubble_info.png", new SKRect(21.5f, 471.5f, 21.5f + 453f, 471.5f + 408f), a);
+        // The yellow picture is 453 x 408 (the bubble plus its shadow); its position is matched to the Figma export.
+        Picture(c, "rotomphone/shell/bubble_info.png", new SKRect(28.5f, 477.2f, 28.5f + 453f, 477.2f + 408f), a);
 
         var alpha = (byte)(a * 255);
         using var dark = new SKPaint { Color = Ink.WithAlpha(alpha), IsAntialias = true };
         using var white = new SKPaint { Color = SKColors.White.WithAlpha(alpha), IsAntialias = true };
 
+        // Positions measured on the Figma export (design units); text is bold like in the design.
         // The tab: number, types, species.
-        Line(c, b.Number.Length > 0 ? $"No. {b.Number}" : "", 59.5f, 638.5f, 80f, 24f, 16f, white);
+        Text(c, b.Number.Length > 0 ? $"No. {b.Number}" : "", 59.5f, 650.6f, 16f, 80f, white);
         var typeX = 155f;
         foreach (var type in b.Types.Take(2))
         {
@@ -281,43 +282,43 @@ public sealed class HomeSceneView : SKCanvasView
             Icon(c, $"rotomphone/shell/home_type_{RotomAssets.TypeNames[type - 1]}.png", typeX, 632f, 25f, 25f, a);
             typeX += 31f;
         }
-        Line(c, b.Name, 84f, 671.5f, 150f, 30f, 16f, dark);
+        Text(c, b.Name, 84f, 678.9f, 20.5f, 120f, dark);
 
-        // The row: ball, nickname, shiny star, dash, level, gender.
-        DrawBall(c, 53f, 711f, 45f, a);
-        using (var font = Font(32f))
-        {
-            var nickname = Fit(font, b.Nickname, 118f, 32f, 16f);
-            c.DrawText(nickname, 103f, 733.5f + font.Size * 0.35f, SKTextAlign.Left, font, dark);
-            if (b.Shiny) Icon(c, "rotomphone/shell/icon_shiny_star.png", 103f + Math.Min(118f, font.MeasureText(nickname)) + 10f, 714f, 31f, 34f, a);
-        }
-        using (var line = new SKPaint { Color = Ink.WithAlpha(alpha), IsAntialias = true, StrokeWidth = 3f, StrokeCap = SKStrokeCap.Round })
-            c.DrawLine(268f, 731.3f, 318f, 731.3f, line);
-        Line(c, $"N. {b.Level}", 326f, 735.5f, 82f, 32f, 18f, dark);
+        // The row: ball in its round holder, nickname, shiny star, dash, level, gender.
+        DrawBall(c, 77.2f, 733.8f, 34f, a);
+        var nicknameWidth = Text(c, b.Nickname, 103f, 743f, 28f, b.Shiny ? 118f : 158f, dark);
+        if (b.Shiny) Icon(c, "rotomphone/shell/icon_shiny_star.png", 103f + nicknameWidth + 8.5f, 714f, 31f, 34f, a);
+        using (var line = new SKPaint { Color = Ink.WithAlpha(alpha), IsAntialias = true, StrokeWidth = 5f, StrokeCap = SKStrokeCap.Round })
+            c.DrawLine(268f, 730.6f, 318f, 730.6f, line);
+        Text(c, $"N. {b.Level}", 326f, 743f, 28f, 80f, dark);
         if (b.Gender == 0) Icon(c, "rotomphone/shell/icon_gender_male.png", 412f, 716f, 30f, 30f, a);
         else if (b.Gender == 1) Icon(c, "rotomphone/shell/icon_gender_female.png", 412f, 716f, 30f, 30f, a);
 
-        // The description, on at most two lines.
+        // The description, on at most two lines (baselines 794 and 833).
         if (b.Description.Length > 0)
         {
-            for (var size = 24f; size >= 14f; size -= 1f)
+            for (var size = 20.5f; size >= 13f; size -= 0.5f)
             {
                 using var font = Font(size);
-                var lines = Wrap(font, b.Description, 378f);
-                if (lines.Count > 2 && size > 14f) continue;
+                font.Embolden = true;
+                var lines = Wrap(font, b.Description, 372f);
+                if (lines.Count > 2 && size > 13f) continue;
                 for (var i = 0; i < Math.Min(2, lines.Count); i++)
-                    c.DrawText(lines[i], 66f, 767f + 41.5f * i + 20f + size * 0.35f, SKTextAlign.Left, font, dark);
+                    c.DrawText(lines[i], 66f, 794f + 39f * i, SKTextAlign.Left, font, dark);
                 break;
             }
         }
     }
 
-    private static void Line(SKCanvas c, string text, float x, float centreY, float width, float size, float min, SKPaint paint)
+    /// <summary>Bold text on a baseline; it shrinks to fit the width. Returns the width drawn.</summary>
+    private static float Text(SKCanvas c, string text, float x, float baseline, float size, float maxWidth, SKPaint paint)
     {
-        if (text.Length == 0) return;
+        if (text.Length == 0) return 0f;
         using var font = Font(size);
-        var fitted = Fit(font, text, width, size, min);
-        c.DrawText(fitted, x, centreY + font.Size * 0.35f, SKTextAlign.Left, font, paint);
+        font.Embolden = true;
+        var fitted = Fit(font, text, maxWidth, size, size * 0.6f);
+        c.DrawText(fitted, x, baseline, SKTextAlign.Left, font, paint);
+        return font.MeasureText(fitted);
     }
 
     /// <summary>Shrinks the font (down to a minimum) then cuts the text so it fits the width. Returns the text to draw.</summary>
@@ -354,7 +355,8 @@ public sealed class HomeSceneView : SKCanvasView
         Picture(c, name, new SKRect(x + (w - iw) / 2f, y + (h - ih) / 2f, x + (w + iw) / 2f, y + (h + ih) / 2f), alpha);
     }
 
-    private void DrawBall(SKCanvas c, float x, float y, float size, float alpha)
+    /// <summary>The Poké Ball, centred on a point and kept inside its round holder.</summary>
+    private void DrawBall(SKCanvas c, float centreX, float centreY, float size, float alpha)
     {
         if (_bubble is null || _bubble.Ball <= 0) return;
         var ball = _sprites.GetBall(_bubble.Ball);
@@ -371,7 +373,8 @@ public sealed class HomeSceneView : SKCanvasView
         }
         if (_ballImage is null) return;
         using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(alpha * 255)) };
-        c.DrawImage(_ballImage, new SKRect(x, y, x + size, y + size), new SKSamplingOptions(SKFilterMode.Nearest), paint);
+        var half = size / 2f;
+        c.DrawImage(_ballImage, new SKRect(centreX - half, centreY - half, centreX + half, centreY + half), new SKSamplingOptions(SKFilterMode.Nearest), paint);
     }
 
     // ── Emotions ─────────────────────────────────────────────────────────────
