@@ -91,9 +91,9 @@ public sealed class MainShellPage : ContentPage
         };
         _pokemonButtons =
         [
-            new("menu_pokemon_recherche", "Recherche", 329f, 1776f, false, OpenSearchAsync),
-            new("menu_pokemon_boites", "Boîtes", 469f, 1461f, false, () => { _boxes.ShowOverview(); return Task.CompletedTask; }),
-            new("menu_pokemon_ajouter", "Ajouter", 609f, 1776f, false, () => { _boxes.AddBox(); return Task.CompletedTask; }),
+            new("menu_pokemon_recherche", "Recherche", 225f, 2005f, false, OpenSearchAsync),
+            new("menu_pokemon_boites", "Boîtes", 469f, 1895f, false, () => { _boxes.ShowOverview(); return Task.CompletedTask; }),
+            new("menu_pokemon_ajouter", "Ajouter", 715f, 2005f, false, () => { _boxes.AddBox(); return Task.CompletedTask; }),
         ];
 
         // The three screens, side by side in one strip.
@@ -419,7 +419,7 @@ public sealed class MainShellPage : ContentPage
         })
         {
             canvas.DrawCircle(539f, 2294f, 462.5f, ring);
-            canvas.DrawCircle(538.5f, 2282.5f, 747f, ring);
+            if (_index != Pokemon) canvas.DrawCircle(538.5f, 2282.5f, 747f, ring);
         }
 
         // The buttons, each with its name above it.

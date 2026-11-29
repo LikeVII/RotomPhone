@@ -87,5 +87,20 @@ public static class BoxStyles
         SetModel(box, Models[((at + direction) % Models.Length + Models.Length) % Models.Length]);
     }
 
+    /// <summary>The boxes were moved or deleted: every box keeps its model, and its name when it has one.</summary>
+    public static void Apply(PKForge.Domain.BankBoxRemap remap, int count)
+    {
+        Load();
+        var next = new Dictionary<int, (int Model, string Name)>();
+        for (var box = 0; box < count; box++)
+        {
+            if (remap.Map(box) is not { } to) continue;
+            next[to] = (ModelOf(box), Saved.TryGetValue(box, out var s) ? s.Name : "");
+        }
+        Saved.Clear();
+        foreach (var pair in next) Saved[pair.Key] = pair.Value;
+        Save();
+    }
+
     public static void RandomModel(int box) => SetModel(box, Models[Dice.Next(Models.Length)]);
 }

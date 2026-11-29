@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using PKForge.App.Services;
 using PKForge.Domain;
 using SkiaSharp;
@@ -102,6 +103,15 @@ public sealed class PokemonBoxesView : SKCanvasView
 
     // The Pokémon in hand.
     private BankEntry? _carried;
+    private SKImage? _carriedImage;
+    private int _carriedBox = -1;
+    private int _hoverBox = -1;
+    private int _pressCorner = -1;
+    private bool _edgePress, _bar;
+    private HashSet<int> _matchBoxes = [];
+    private bool _picker;
+    private int _pickBox = -1;
+    private bool Carrying => _carried is not null || _carriedBox >= 0;
     private (int Box, int Slot) _carriedFrom;
     private (int Box, int Slot)? _hover;
 
@@ -131,7 +141,7 @@ public sealed class PokemonBoxesView : SKCanvasView
     private float ViewHeight => K > 0 ? CanvasSize.Height / K : DesignH;
 
     private float MaxScroll => Math.Max(0f, _overview
-        ? OvTop + (_boxCount + 2) / 3 * OvPitch + BottomRoom - ViewHeight
+        ? OvTop + (ItemCount + 2) / 3 * OvPitch + BottomRoom - ViewHeight
         : FirstTop + _boxCount * Pitch + BottomRoom - ViewHeight);
 
     private float Scroll
@@ -148,7 +158,13 @@ public sealed class PokemonBoxesView : SKCanvasView
     public void SetMatches(HashSet<Guid>? matches)
     {
         _matches = matches;
+        UpdateMatchBoxes();
         InvalidateSurface();
+    }
+
+    private void UpdateMatchBoxes()
+    {
+        _matchBoxes = _matches is null ? [] : [.. _cells.Where(p => _matches.Contains(p.Value.Id)).Select(p => p.Key.Box)];
     }
 
     public bool HasSearch => _matches is not null;
@@ -159,14 +175,29 @@ public sealed class PokemonBoxesView : SKCanvasView
     public void ShowOverview()
     {
         _velocity = 0f;
+        _picker = false;
         _overview = true;
         _ovScroll = Math.Clamp(_ovScroll, 0f, MaxScroll);
         InvalidateSurface();
     }
 
+    /// <summary>Shows every model picture so that one can be chosen for a box.</summary>
+    public void ShowModelPicker(int box)
+    {
+        _picker = true;
+        _pickBox = box;
+        _overview = true;
+        _velocity = 0f;
+        _ovScroll = Math.Clamp(Array.IndexOf(BoxStyles.Models, BoxStyles.ModelOf(box)) / 3 * OvPitch, 0f, MaxScroll);
+        InvalidateSurface();
+    }
+
+    private int ItemCount => _picker ? BoxStyles.Models.Length : _boxCount;
+
     public void HideOverview()
     {
         _velocity = 0f;
+        _picker = false;
         _overview = false;
         InvalidateSurface();
     }
@@ -174,6 +205,7 @@ public sealed class PokemonBoxesView : SKCanvasView
     private void GoToBox(int box)
     {
         _overview = false;
+        _picker = false;
         _velocity = 0f;
         _scroll = Math.Clamp(box * Pitch, 0f, MaxScroll);
         InvalidateSurface();
@@ -226,9 +258,21 @@ public sealed class PokemonBoxesView : SKCanvasView
         _cells.Clear();
         foreach (var e in _bank.GetAll()) _cells[(e.Box, e.Slot)] = e;
         _boxCount = Math.Max(1, _bank.BoxCount);
+        UpdateMatchBoxes();
     }
 
     // ── Pictures ─────────────────────────────────────────────────────────────
+
+    /// <summary>Reads a bundled picture fully into memory, then decodes it (the package stream cannot be decoded directly).</summary>
+    private static async Task<SKBitmap?> DecodeAsset(string name)
+    {
+        await using var stream = await FileSystem.OpenAppPackageFileAsync(name);
+        using var memory = new MemoryStream();
+        await stream.CopyToAsync(memory);
+        var bitmap = SKBitmap.Decode(memory.ToArray());
+        if (bitmap is null) AppLog.Warn("boxes", $"Could not decode {name}");
+        return bitmap;
+    }
 
     private SKImage? BoxImage(int model)
     {
@@ -244,8 +288,7 @@ public sealed class PokemonBoxesView : SKCanvasView
             SKImage? loaded = null;
             try
             {
-                await using var stream = await FileSystem.OpenAppPackageFileAsync($"{Folder}box_{model:000}.webp");
-                using var bitmap = SKBitmap.Decode(stream);
+                using var bitmap = await DecodeAsset($"{Folder}box_{model:000}.webp");
                 if (bitmap is not null) loaded = SKImage.FromBitmap(bitmap);
             }
             catch (Exception error)
@@ -281,8 +324,7 @@ public sealed class PokemonBoxesView : SKCanvasView
             SKImage? loaded = null;
             try
             {
-                await using var stream = await FileSystem.OpenAppPackageFileAsync(Folder + "pokemon_background.webp");
-                using var bitmap = SKBitmap.Decode(stream);
+                using var bitmap = await DecodeAsset(Folder + "pokemon_background.webp");
                 if (bitmap is not null) loaded = SKImage.FromBitmap(bitmap);
             }
             catch (Exception error)
@@ -395,7 +437,7 @@ public sealed class PokemonBoxesView : SKCanvasView
 
     private static void DrawName(SKCanvas canvas, string name, float centreX, float centreY)
     {
-        const float gap = 1f, space = 14f;
+        const float gap = -2f, space = 12f;
         var items = new List<(SKImage? Image, char Char, float Width)>();
         foreach (var ch in name)
         {
@@ -482,6 +524,12 @@ public sealed class PokemonBoxesView : SKCanvasView
                 canvas.DrawRoundRect(new SKRect(FrameLeft, top, FrameLeft + FrameW, top + FrameH), 36f, 36f, soft);
             }
 
+            if (_matchBoxes.Contains(box))
+            {
+                using var mark = new SKPaint { Color = SKColor.Parse("#FFD84A"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 14f };
+                canvas.DrawRoundRect(new SKRect(FrameLeft - 8f, top - 8f, FrameLeft + FrameW + 8f, top + FrameH + 8f), 44f, 44f, mark);
+            }
+
             DrawName(canvas, BoxStyles.NameOf(box), FrameLeft + FrameW / 2f, top + NameCentreY);
 
             for (var slot = 0; slot < Columns * Rows; slot++)
@@ -497,7 +545,14 @@ public sealed class PokemonBoxesView : SKCanvasView
                     if (hit) canvas.DrawImage(icon, iconRect, Smooth);
                     else canvas.DrawImage(icon, iconRect, Smooth, BlackPaint);
                 }
-                if (hit && entry.Info.HeldItem is > 0)
+                if (hit && entry.Info.HeldItem is > 0 && ItemIcon(entry.Info.HeldItem.Value) is { } itemPicture)
+                {
+                    using var disc = new SKPaint { Color = SKColors.White.WithAlpha(235), IsAntialias = true };
+                    var ir = new SKRect(cell.Right - 62f, cell.Bottom - 62f, cell.Right - 2f, cell.Bottom - 2f);
+                    canvas.DrawCircle(ir.MidX, ir.MidY, 31f, disc);
+                    canvas.DrawImage(itemPicture, SKRect.Inflate(ir, -4f, -4f), Smooth);
+                }
+                else if (hit && entry.Info.HeldItem is > 0)
                     badges.Add(new SKRect(cell.Left * k, (cell.Top - _scroll) * k, cell.Right * k, (cell.Bottom - _scroll) * k));
             }
         }
@@ -512,13 +567,24 @@ public sealed class PokemonBoxesView : SKCanvasView
             canvas.DrawRoundRect(r, 22f, 22f, frame);
         }
 
+        // The box in hand: where it will land, and its name following the finger.
+        if (_carriedBox >= 0 && _hoverBox >= 0)
+        {
+            using var line = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 12f };
+            var t = BoxTop(_hoverBox);
+            canvas.DrawRoundRect(new SKRect(FrameLeft - 6f, t - 6f, FrameLeft + FrameW + 6f, t + FrameH + 6f), 42f, 42f, line);
+            using var dim = new SKPaint { Color = SKColors.Black.WithAlpha(60), IsAntialias = true };
+            var o = BoxTop(_carriedBox);
+            canvas.DrawRoundRect(new SKRect(FrameLeft, o, FrameLeft + FrameW, o + FrameH), 36f, 36f, dim);
+        }
+
         canvas.Restore();
 
         foreach (var rect in badges) BoxGridRenderer.DrawHeldItemBadge(canvas, rect);
 
         if (_carried is not null)
         {
-            var icon = _big.Map.TryGetValue(_carried.Id, out var t) ? t.Image : null;
+            var icon = _carriedImage;
             if (icon is not null)
             {
                 var size = IconSize * k * 1.15f;
@@ -529,7 +595,67 @@ public sealed class PokemonBoxesView : SKCanvasView
             }
         }
 
+        DrawScrollbar(canvas, e.Info);
+        if (_carriedBox >= 0)
+        {
+            using var f = new SKFont(RotomFont.Face, 40f * k) { Edging = SKFontEdging.Antialias };
+            using var back = new SKPaint { Color = SKColor.Parse("#1B3A5C").WithAlpha(190), IsAntialias = true };
+            using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
+            var label = BoxStyles.NameOf(_carriedBox);
+            var w = f.MeasureText(label) + 60f * k;
+            canvas.DrawRoundRect(new SKRect(_finger.X - w / 2f, _finger.Y - 130f * k, _finger.X + w / 2f, _finger.Y - 50f * k), 40f * k, 40f * k, back);
+            canvas.DrawText(label, _finger.X, _finger.Y - 78f * k, SKTextAlign.Center, f, white);
+        }
+
         if (budget <= 0) MainThread.BeginInvokeOnMainThread(InvalidateSurface);
+    }
+
+    private void DrawScrollbar(SKCanvas canvas, SKImageInfo info)
+    {
+        if (!_bar) return;
+        var k = info.Width / DesignW;
+        var frac = MaxScroll <= 0f ? 0f : Scroll / MaxScroll;
+        var h = 150f * k;
+        var top = 20f * k + frac * (info.Height - 40f * k - h);
+        using var track = new SKPaint { Color = SKColors.White.WithAlpha(90), IsAntialias = true };
+        using var thumb = new SKPaint { Color = SKColor.Parse("#FF5437"), IsAntialias = true };
+        canvas.DrawRoundRect(new SKRect(info.Width - 30f * k, 10f * k, info.Width - 12f * k, info.Height - 10f * k), 9f * k, 9f * k, track);
+        canvas.DrawRoundRect(new SKRect(info.Width - 36f * k, top, info.Width - 6f * k, top + h), 15f * k, 15f * k, thumb);
+    }
+
+    // ── Held item pictures ───────────────────────────────────────────────────
+
+    private readonly Dictionary<int, SKImage?> _items = [];
+    private readonly HashSet<int> _itemLoading = [];
+
+    private SKImage? ItemIcon(int id)
+    {
+        if (_items.TryGetValue(id, out var image)) return image;
+        if (!_itemLoading.Add(id)) return null;
+        var data = IPlatformApplication.Current?.Services.GetService<IGameDataService>();
+        var name = data is not null && id < data.ItemNames.Count ? data.ItemNames[id] : "";
+        _ = Task.Run(async () =>
+        {
+            SKImage? loaded = null;
+            try
+            {
+                if (name.Length > 0 && await ItemArt.GetAsync(name) is { } path && File.Exists(path))
+                {
+                    using var bitmap = SKBitmap.Decode(path);
+                    if (bitmap is not null) loaded = SKImage.FromBitmap(bitmap);
+                }
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("boxes", $"Item picture failed: {error.Message}");
+            }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _items[id] = loaded;
+                if (loaded is not null) InvalidateSurface();
+            });
+        });
+        return null;
     }
 
     // ── The overview of all the boxes ────────────────────────────────────────
@@ -548,8 +674,7 @@ public sealed class PokemonBoxesView : SKCanvasView
             SKImage? loaded = null;
             try
             {
-                await using var stream = await FileSystem.OpenAppPackageFileAsync($"{Folder}box_{model:000}.webp");
-                using var bitmap = SKBitmap.Decode(stream);
+                using var bitmap = await DecodeAsset($"{Folder}box_{model:000}.webp");
                 if (bitmap is not null)
                 {
                     var scale = ThumbW / FrameW;
@@ -612,9 +737,9 @@ public sealed class PokemonBoxesView : SKCanvasView
             for (var col = 0; col < 3; col++)
             {
                 var box = row * 3 + col;
-                if (box >= _boxCount) break;
+                if (box >= ItemCount) break;
                 var r = ThumbRect(box);
-                var picture = SmallBox(BoxStyles.ModelOf(box));
+                var picture = SmallBox(_picker ? BoxStyles.Models[box] : BoxStyles.ModelOf(box));
                 if (picture is not null)
                     canvas.DrawImage(picture, new SKRect(r.Left - PngMargin * scale, r.Top - PngMargin * scale, r.Left - PngMargin * scale + picture.Width, r.Top - PngMargin * scale + picture.Height), Smooth);
                 else
@@ -622,7 +747,12 @@ public sealed class PokemonBoxesView : SKCanvasView
                     using var soft = new SKPaint { Color = SKColors.White.WithAlpha(110), IsAntialias = true };
                     canvas.DrawRoundRect(r, 14f, 14f, soft);
                 }
-                for (var slot = 0; slot < Columns * Rows; slot++)
+                if (!_picker && _matchBoxes.Contains(box))
+                {
+                    using var mark = new SKPaint { Color = SKColor.Parse("#FFD84A"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 7f };
+                    canvas.DrawRoundRect(SKRect.Inflate(r, 6f, 6f), 14f, 14f, mark);
+                }
+                for (var slot = 0; slot < Columns * Rows && !_picker; slot++)
                 {
                     if (!_cells.TryGetValue((box, slot), out var entry)) continue;
                     var icon = ThumbFor(_tiny, entry, ref budget);
@@ -633,6 +763,7 @@ public sealed class PokemonBoxesView : SKCanvasView
                     if (_matches is null || _matches.Contains(entry.Id)) canvas.DrawImage(icon, dest, Smooth);
                     else canvas.DrawImage(icon, dest, Smooth, BlackPaint);
                 }
+                if (_picker) continue;
                 var label = BoxStyles.NameOf(box);
                 canvas.DrawText(label, r.MidX, r.Bottom + 38f, SKTextAlign.Center, font, shadow);
                 canvas.DrawText(label, r.MidX, r.Bottom + 38f, SKTextAlign.Center, font, text);
@@ -650,6 +781,7 @@ public sealed class PokemonBoxesView : SKCanvasView
         canvas.DrawLine(1006f, 164f, 974f, 196f, cross);
         canvas.Restore();
 
+        DrawScrollbar(canvas, new SKImageInfo((int)(DesignW * k), (int)(viewH * k)));
         if (budget <= 0) MainThread.BeginInvokeOnMainThread(InvalidateSurface);
     }
 
@@ -658,7 +790,7 @@ public sealed class PokemonBoxesView : SKCanvasView
         var k = K;
         var x = pixel.X / k;
         var y = pixel.Y / k + _ovScroll;
-        for (var box = Math.Max(0, (int)MathF.Floor((y - OvTop) / OvPitch) * 3); box < Math.Min(_boxCount, ((int)MathF.Floor((y - OvTop) / OvPitch) + 1) * 3); box++)
+        for (var box = Math.Max(0, (int)MathF.Floor((y - OvTop) / OvPitch) * 3); box < Math.Min(ItemCount, ((int)MathF.Floor((y - OvTop) / OvPitch) + 1) * 3); box++)
             if (ThumbRect(box).Contains(x, y)) return box;
         return -1;
     }
@@ -722,16 +854,21 @@ public sealed class PokemonBoxesView : SKCanvasView
                 _velocity = 0f;
                 _samples.Clear();
                 _samples.Add((_clock.ElapsedMilliseconds, e.Location.Y));
+                _bar = false;
                 if (_overview)
                 {
+                    _edgePress = e.Location.X / K > 1010f;
                     _pressCell = null;
                     _pressName = -1;
+                    _pressCorner = -1;
                     _pressThumb = OnCross(e.Location) ? -2 : ThumbAt(e.Location);
                     break;
                 }
+                _edgePress = e.Location.X / K > 1010f;
                 _pressCell = CellAt(e.Location);
                 _pressName = NameAt(e.Location);
-                if ((_pressCell is { } pc && _cells.ContainsKey(pc)) || _pressName >= 0) StartHold();
+                _pressCorner = CornerAt(e.Location);
+                if ((_pressCell is { } pc && _cells.ContainsKey(pc)) || _pressName >= 0 || _pressCorner >= 0) StartHold();
                 break;
 
             case SKTouchAction.Moved:
@@ -742,9 +879,9 @@ public sealed class PokemonBoxesView : SKCanvasView
                 var previous = _finger;
                 _finger = e.Location;
 
-                if (_carried is not null)
+                if (Carrying)
                 {
-                    _hover = CellAt(e.Location, nearest: true);
+                    UpdateHover(e.Location);
                     StartTimer();
                     InvalidateSurface();
                     break;
@@ -759,10 +896,17 @@ public sealed class PokemonBoxesView : SKCanvasView
                         _dragging = true;
                         DragBegan?.Invoke();
                     }
+                    else if (_edgePress) _bar = true;
                     else _scrolling = true;
                 }
 
-                if (_dragging) DragMoved?.Invoke(dx);
+                if (_bar)
+                {
+                    var frac = Math.Clamp((e.Location.Y - 20f * dp) / Math.Max(1f, CanvasSize.Height - 40f * dp), 0f, 1f);
+                    Scroll = frac * MaxScroll;
+                    InvalidateSurface();
+                }
+                else if (_dragging) DragMoved?.Invoke(dx);
                 else if (_scrolling)
                 {
                     Scroll = Math.Clamp(Scroll - (e.Location.Y - previous.Y) / K, 0f, MaxScroll);
@@ -789,6 +933,19 @@ public sealed class PokemonBoxesView : SKCanvasView
         _down = false;
         CancelHold();
 
+        if (_bar)
+        {
+            _bar = false;
+            InvalidateSurface();
+            return;
+        }
+
+        if (_carriedBox >= 0)
+        {
+            DropBox(cancelled ? -1 : _hoverBox);
+            return;
+        }
+
         if (_carried is not null)
         {
             Drop(cancelled ? null : CellAt(at, nearest: true));
@@ -814,6 +971,11 @@ public sealed class PokemonBoxesView : SKCanvasView
             if (!cancelled && !_moved)
             {
                 if (_pressThumb == -2) HideOverview();
+                else if (_pressThumb >= 0 && _picker)
+                {
+                    BoxStyles.SetModel(_pickBox, BoxStyles.Models[_pressThumb]);
+                    GoToBox(_pickBox);
+                }
                 else if (_pressThumb >= 0) GoToBox(_pressThumb);
             }
             return;
@@ -848,8 +1010,18 @@ public sealed class PokemonBoxesView : SKCanvasView
         {
             _holdFired = true;
             _carried = entry;
+            _carriedImage = _big.Map.TryGetValue(entry.Id, out var held) ? held.Image : null;
             _carriedFrom = cell;
             _hover = cell;
+            Buzz(HapticFeedbackType.LongPress);
+            StartTimer();
+            InvalidateSurface();
+        }
+        else if (_pressCorner >= 0)
+        {
+            _holdFired = true;
+            _carriedBox = _pressCorner;
+            _hoverBox = _pressCorner;
             Buzz(HapticFeedbackType.LongPress);
             StartTimer();
             InvalidateSurface();
@@ -869,6 +1041,7 @@ public sealed class PokemonBoxesView : SKCanvasView
         var entry = _carried;
         var from = _carriedFrom;
         _carried = null;
+        _carriedImage = null;
         _hover = null;
         if (entry is not null && target is { } to && to != from)
         {
@@ -888,23 +1061,101 @@ public sealed class PokemonBoxesView : SKCanvasView
         InvalidateSurface();
     }
 
+    private void UpdateHover(SKPoint pixel)
+    {
+        if (_carriedBox >= 0)
+        {
+            var y = pixel.Y / K + _scroll;
+            _hoverBox = Math.Clamp((int)MathF.Floor((y - FirstTop + 60f) / Pitch), 0, _boxCount - 1);
+        }
+        else _hover = CellAt(pixel, nearest: true);
+    }
+
+    /// <summary>The box whose top-left or top-right corner is under the finger (long press there moves the box), or -1.</summary>
+    private int CornerAt(SKPoint pixel)
+    {
+        var k = K;
+        var x = pixel.X / k;
+        var y = pixel.Y / k + _scroll;
+        var box = (int)MathF.Floor((y - FirstTop) / Pitch);
+        if (box < 0 || box >= _boxCount) return -1;
+        var fx = x - FrameLeft;
+        var fy = y - BoxTop(box);
+        return fy is >= 0f and < 100f && (fx < 200f || fx > 840f) ? box : -1;
+    }
+
+    private void DropBox(int target)
+    {
+        var from = _carriedBox;
+        _carriedBox = -1;
+        _hoverBox = -1;
+        if (from >= 0 && target >= 0 && target != from)
+        {
+            try
+            {
+                var remap = BankBoxRemap.Move(_boxCount, from, target);
+                BoxStyles.Apply(remap, _boxCount);
+                _bank.RemapBoxes(remap);
+                ReloadCells();
+                Buzz(HapticFeedbackType.Click);
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("boxes", $"Could not move the box: {error.Message}");
+            }
+        }
+        InvalidateSurface();
+    }
+
+    private async Task DeleteBoxAsync(Page page, int box)
+    {
+        if (_boxCount <= 1)
+        {
+            await page.DisplayAlertAsync("Boîte", "La banque garde toujours au moins une boîte.", "OK");
+            return;
+        }
+        var ids = _cells.Where(p => p.Key.Box == box).Select(p => p.Value.Id).ToList();
+        if (ids.Count == 0)
+        {
+            if (!await page.DisplayAlertAsync("Supprimer la boîte", $"Supprimer « {BoxStyles.NameOf(box)} » ?", "Supprimer", "Annuler")) return;
+        }
+        else
+        {
+            if (!await page.DisplayAlertAsync("Supprimer la boîte", $"« {BoxStyles.NameOf(box)} » contient {ids.Count} Pokémon. Voulez-vous vraiment la supprimer avec ses Pokémon ?", "Oui", "Non")) return;
+            if (!await page.DisplayAlertAsync("Dernière confirmation", $"Les {ids.Count} Pokémon seront supprimés définitivement. Confirmer ?", "Tout supprimer", "Annuler")) return;
+        }
+        try
+        {
+            if (ids.Count > 0) _bank.RemoveMany(ids);
+            var remap = BankBoxRemap.Remove(_boxCount, box);
+            BoxStyles.Apply(remap, _boxCount);
+            _bank.RemapBoxes(remap);
+            ReloadCells();
+            _scroll = Math.Clamp(_scroll, 0f, MaxScroll);
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("boxes", $"Could not delete the box: {error.Message}");
+            await page.DisplayAlertAsync("Boîte", "La suppression a échoué.", "OK");
+        }
+    }
+
     private async Task EditBoxAsync(int box)
     {
         try
         {
             var page = Window?.Page;
             if (page is null) return;
-            const string rename = "Renommer", next = "Modèle suivant", previous = "Modèle précédent", random = "Modèle au hasard";
-            var choice = await page.DisplayActionSheetAsync(BoxStyles.NameOf(box), "Annuler", null, rename, next, previous, random);
+            const string rename = "Renommer", background = "Choisir le fond", delete = "Supprimer la boîte";
+            var choice = await page.DisplayActionSheetAsync(BoxStyles.NameOf(box), "Annuler", null, rename, background, delete);
             switch (choice)
             {
                 case rename:
                     var name = await page.DisplayPromptAsync("Nom de la boîte", "Entre le nouveau nom :", "OK", "Annuler", null, 24, null, BoxStyles.NameOf(box));
                     if (name is not null) BoxStyles.SetName(box, name);
                     break;
-                case next: BoxStyles.StepModel(box, 1); break;
-                case previous: BoxStyles.StepModel(box, -1); break;
-                case random: BoxStyles.RandomModel(box); break;
+                case background: ShowModelPicker(box); break;
+                case delete: await DeleteBoxAsync(page, box); break;
             }
         }
         catch (Exception error)
@@ -952,7 +1203,7 @@ public sealed class PokemonBoxesView : SKCanvasView
         var dt = Math.Min(50f, now - _lastTick);
         _lastTick = now;
 
-        if (_carried is not null)
+        if (Carrying)
         {
             // Close to the top or bottom edge, the column scrolls by itself.
             var y = _finger.Y / K;
@@ -964,7 +1215,7 @@ public sealed class PokemonBoxesView : SKCanvasView
             if (Math.Abs(speed) > 0.01f)
             {
                 _scroll = Math.Clamp(_scroll + speed * dt, 0f, MaxScroll);
-                _hover = CellAt(_finger, nearest: true);
+                UpdateHover(_finger);
                 InvalidateSurface();
             }
             return;
