@@ -148,7 +148,7 @@ public sealed class MainShellPage : ContentPage
         root.Add(_menu);
         Content = root;
 
-        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath).Concat(HomeTopView.AssetNames)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
+        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath).Concat(HomeTopView.AssetNames).Concat(HomeSceneView.AssetNames)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
         _ = RotomFont.WarmAsync().ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
     }
 

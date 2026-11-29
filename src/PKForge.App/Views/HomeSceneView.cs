@@ -31,7 +31,7 @@ public sealed class HomeSceneView : SKCanvasView
     {
         var list = new List<string>
         {
-            "rotomphone/shell/home_floor.png", "rotomphone/shell/bubble_info.png",
+            "rotomphone/shell/bubble_info.png",
             "rotomphone/shell/icon_shiny_star.png", "rotomphone/shell/icon_gender_male.png", "rotomphone/shell/icon_gender_female.png",
         };
         foreach (var name in new[]
@@ -40,7 +40,7 @@ public sealed class HomeSceneView : SKCanvasView
                      "question", "smile_closed", "smile_open", "zzz",
                  })
             list.Add($"rotomphone/shell/emo_{name}.png");
-        foreach (var type in RotomAssets.TypeNames) list.Add($"rotomphone/types/type_{type}.png");
+        foreach (var type in RotomAssets.TypeNames) list.Add($"rotomphone/shell/home_type_{type}.png");
         return [.. list];
     }
 
@@ -161,7 +161,6 @@ public sealed class HomeSceneView : SKCanvasView
         canvas.Save();
         canvas.Translate(0f, bottom);
         canvas.Scale(k);
-        Picture(canvas, "rotomphone/shell/home_floor.png", new SKRect(0f, DesignH - 775.5f, DesignW, DesignH));
         DrawPokemon(canvas, k);
         canvas.Restore();
 
@@ -279,7 +278,7 @@ public sealed class HomeSceneView : SKCanvasView
         foreach (var type in b.Types.Take(2))
         {
             if (type < 1 || type > RotomAssets.TypeNames.Length) continue;
-            Icon(c, $"rotomphone/types/type_{RotomAssets.TypeNames[type - 1]}.png", typeX, 632f, 25f, 25f, a);
+            Icon(c, $"rotomphone/shell/home_type_{RotomAssets.TypeNames[type - 1]}.png", typeX, 632f, 25f, 25f, a);
             typeX += 31f;
         }
         Line(c, b.Name, 84f, 671.5f, 150f, 30f, 16f, dark);
@@ -516,6 +515,8 @@ public sealed class HomeSceneView : SKCanvasView
             if (x > 800f) return Target.RightArm;
         }
         if (!_pokeDest.IsEmpty && _pokeDest.Contains(x, yBottom)) return Target.Pokemon;
+        // The picture may still be loading: the whole square of the Pokémon answers meanwhile.
+        if (_entry is not null && yTop > 520f && PokemonBox.Contains(x, yBottom)) return Target.Pokemon;
         return Target.None;
     }
 
