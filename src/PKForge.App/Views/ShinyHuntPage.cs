@@ -100,6 +100,9 @@ public sealed class ShinyHuntPage : ContentPage
 
     public IGameDataService Data { get; }
 
+    /// <summary>Opens on one of the three tabs (0 counters, 1 collection, 2 ShinyDex), before the page is shown.</summary>
+    public void ShowTab(int index) => SelectTab(Math.Clamp(index, 0, 2));
+
     private void SelectTab(int index)
     {
         _tab = index;
