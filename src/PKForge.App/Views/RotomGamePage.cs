@@ -203,22 +203,14 @@ public sealed class RotomGamePage : ContentPage
     private async Task OpenBoxesAsync(SaveEntry save)
     {
         if (_busy) return;
-        if (save.IsPrime)
-        {
-            var go = await DisplayAlertAsync("Sauvegarde principale",
-                "Les changements faits ici comptent dans ton profil (Pokédex, jeux). Pour déplacer des Pokémon sans y toucher, utilise une autre sauvegarde de ce jeu. Ouvrir quand même ?",
-                "Ouvrir", "Annuler");
-            if (!go) return;
-        }
         _busy = true;
         try
         {
             var services = IPlatformApplication.Current?.Services ?? throw new InvalidOperationException("MAUI services are unavailable.");
             var sessions = services.GetRequiredService<ISaveSessionService>();
             await sessions.OpenAsync(new PickedDocument(LibrarySaveAccess.IdFor(save), save.EngineHint ?? save.SourceName));
-            services.GetRequiredService<BoxBrowserViewModel>().RefreshFromCurrentSession();
             _openedId = save.Id;
-            await Navigation.PushAsync(services.GetRequiredService<BoxBrowserPage>());
+            await Navigation.PushAsync(new SaveBoxesPage(services.GetRequiredService<IBankService>(), services.GetRequiredService<ISpriteService>(), sessions, services.GetRequiredService<ISaveEngine>()));
         }
         catch (Exception error)
         {
