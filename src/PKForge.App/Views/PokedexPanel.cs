@@ -33,6 +33,9 @@ public sealed class PokedexPanel : Grid
         (DexSort.Defense, "Défense"), (DexSort.SpAttack, "Atq. Spé."), (DexSort.SpDefense, "Déf. Spé."), (DexSort.Speed, "Vitesse"),
     ];
 
+    private static readonly (int Gen, string File)[] GenFiles =
+        [(1, "gen_1"), (2, "gen_2"), (3, "gen_3"), (4, "gen_4"), (5, "gen_5"), (6, "gen_6"), (7, "gen_7"), (8, "gen_8"), (10, "gen_8_1"), (9, "gen_9")];
+
     private static readonly GameStrings French = GameInfo.GetStrings("fr");
 
     private readonly DexQuery _query;
@@ -132,7 +135,7 @@ public sealed class PokedexPanel : Grid
             Content = new Label { Text = label, FontFamily = ShinyUi.FontName, FontSize = 13, TextColor = Colors.White, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center },
         };
         var text = new Label { Text = value ?? "—", FontFamily = ShinyUi.FontName, FontSize = 14, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
-        var cross = new Label { Text = "✕", FontSize = 15, TextColor = Colors.White, IsVisible = value is not null, VerticalOptions = LayoutOptions.Center, Padding = new Thickness(10, 0) };
+        var cross = new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/pokedex/icon_close_red.png").GetAwaiter().GetResult()), WidthRequest = 26, HeightRequest = 26, IsVisible = value is not null, VerticalOptions = LayoutOptions.Center, Margin = new Thickness(6, 0) };
         var inner = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) }, Padding = new Thickness(14, 0, 4, 0) };
         inner.Add(text, 0);
         inner.Add(cross, 1);
@@ -241,14 +244,23 @@ public sealed class PokedexPanel : Grid
 
         _content.Add(Section("Génération"));
         var gens = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap, JustifyContent = Microsoft.Maui.Layouts.FlexJustify.Start };
-        for (var g = 1; g <= 9; g++)
+        foreach (var (gen, file) in GenFiles)
         {
-            var gen = g;
-            gens.Add(Toggle(Roman(g), _query.Generations.Contains(g), () =>
+            var g = gen;
+            var image = new Image
             {
-                if (!_query.Generations.Remove(gen)) _query.Generations.Add(gen);
+                Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync($"rotomphone/pokedex/{file}.png").GetAwaiter().GetResult()),
+                WidthRequest = 150, HeightRequest = 50, Aspect = Aspect.AspectFit, Margin = new Thickness(2),
+                Opacity = _query.Generations.Count == 0 || _query.Generations.Contains(g) ? 1 : 0.4,
+            };
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += (_, _) =>
+            {
+                if (!_query.Generations.Remove(g)) _query.Generations.Add(g);
                 Changed();
-            }));
+            };
+            image.GestureRecognizers.Add(tap);
+            gens.Add(image);
         }
         _content.Add(gens);
 
@@ -302,8 +314,6 @@ public sealed class PokedexPanel : Grid
         buttons.Add(done, 1);
         _content.Add(buttons);
     }
-
-    private static string Roman(int n) => n switch { 1 => "I", 2 => "II", 3 => "III", 4 => "IV", 5 => "V", 6 => "VI", 7 => "VII", 8 => "VIII", _ => "IX" };
 
     private static View Toggle(string text, bool on, Action tapped)
     {

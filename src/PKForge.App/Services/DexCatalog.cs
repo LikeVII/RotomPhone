@@ -19,7 +19,7 @@ public static class DexCatalog
 
     public static int GenerationOf(int species) => species switch
     {
-        <= 151 => 1, <= 251 => 2, <= 386 => 3, <= 493 => 4, <= 649 => 5, <= 721 => 6, <= 809 => 7, <= 905 => 8, _ => 9,
+        <= 151 => 1, <= 251 => 2, <= 386 => 3, <= 493 => 4, <= 649 => 5, <= 721 => 6, <= 809 => 7, <= 898 => 8, <= 905 => 10, _ => 9,
     };
 
     private static IReadOnlyList<DexLine> Build()
