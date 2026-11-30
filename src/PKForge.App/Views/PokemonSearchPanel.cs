@@ -36,6 +36,14 @@ public sealed class PokemonSearchPanel : Grid
         ("hisui", "Forme de Hisui"), ("paldea", "Forme de Paldea"), ("all", "Toutes les formes"),
     ];
 
+    private static readonly string[] TypeFiles =
+    [
+        "normal", "fighting", "flying", "poison", "ground", "rock", "bug", "ghost", "steel",
+        "fire", "water", "grass", "electric", "psychic", "ice", "dragon", "dark", "fairy",
+    ];
+
+    private static readonly GameStrings French = GameInfo.GetStrings("fr");
+
     private readonly IBankService _bank;
     private readonly IGameDataService _data;
     private readonly Action<HashSet<Guid>?> _apply;
@@ -64,7 +72,7 @@ public sealed class PokemonSearchPanel : Grid
         rows.Add(Row("Type 2", () => _type2 is { } t ? TypeLabels[t - 1] : null, () => OpenTypes(false), () => _type2 = null));
         rows.Add(Row("Sexe", () => _gender is { } g ? Genders[g] : null, OpenGenders, () => _gender = null));
         rows.Add(Row("Nature", () => _nature is { } n ? NatureLabels[n] : null, OpenNatures, () => _nature = null));
-        rows.Add(Row("Talent", () => _ability is { } a && a < data.AbilityNames.Count ? data.AbilityNames[a] : null, OpenAbilities, () => _ability = null));
+        rows.Add(Row("Talent", () => _ability is { } a && a < French.abilitylist.Length ? French.abilitylist[a] : null, OpenAbilities, () => _ability = null));
         rows.Add(Row("Forme", () => _form is { } f ? Forms.First(x => x.Key == f).Label : null, OpenForms, () => _form = null));
         rows.Add(_status);
 
@@ -165,78 +173,85 @@ public sealed class PokemonSearchPanel : Grid
 
     // ── The lists that open when a row is tapped ─────────────────────────────
 
-    private void ShowList(bool withText, string? typed, Action<string> typedChanged, IReadOnlyList<(string Text, string? Icon, Action Pick)> items)
+    private void ShowList(bool withText, string typed, Func<string, IReadOnlyList<(string Text, string? Icon, Action Pick)>> build)
     {
         var list = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(12, 10) };
-        foreach (var (text, icon, pick) in items.Take(80))
+
+        void Fill(string text)
         {
-            var line = new HorizontalStackLayout { Spacing = 8, VerticalOptions = LayoutOptions.Center };
-            if (icon is not null)
-                line.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync(icon).GetAwaiter().GetResult()), WidthRequest = 22, HeightRequest = 22 });
-            line.Add(new Label { Text = text, FontFamily = ShinyUi.FontName, FontSize = 14, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center });
-            var pill = new Border
+            list.Children.Clear();
+            foreach (var (label, icon, pick) in build(text))
             {
-                BackgroundColor = Pink, StrokeThickness = 0, HeightRequest = 36, Padding = new Thickness(16, 0),
-                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 18 },
-                Content = line,
-            };
-            var t = new TapGestureRecognizer();
-            t.Tapped += (_, _) =>
-            {
-                pick();
-                _popup.IsVisible = false;
-                Redraw();
-            };
-            pill.GestureRecognizers.Add(t);
-            list.Add(pill);
+                var line = new HorizontalStackLayout { Spacing = 10, VerticalOptions = LayoutOptions.Center };
+                if (icon is not null)
+                    line.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync(icon).GetAwaiter().GetResult()), WidthRequest = 28, HeightRequest = 28 });
+                line.Add(new Label { Text = label, FontFamily = ShinyUi.FontName, FontSize = 14, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center });
+                var pill = new Border
+                {
+                    BackgroundColor = Pink, StrokeThickness = 0, HeightRequest = 38, Padding = new Thickness(16, 0),
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 19 },
+                    Content = line,
+                };
+                var tap = new TapGestureRecognizer();
+                tap.Tapped += (_, _) =>
+                {
+                    pick();
+                    _popup.IsVisible = false;
+                    Redraw();
+                };
+                pill.GestureRecognizers.Add(tap);
+                list.Add(pill);
+            }
         }
 
         var body = new VerticalStackLayout();
+        Entry? entry = null;
         if (withText)
         {
-            var entry = new Entry
+            entry = new Entry
             {
-                Placeholder = "Saisissez votre texte ici.", Text = typed ?? "", FontFamily = ShinyUi.FontName, FontSize = 14,
+                Placeholder = "Saisissez votre texte ici.", Text = typed, FontFamily = ShinyUi.FontName, FontSize = 14,
                 BackgroundColor = Colors.White, TextColor = Ink, HeightRequest = 40,
             };
-            entry.TextChanged += (_, args) => typedChanged(args.NewTextValue ?? "");
+            entry.TextChanged += (_, args) => Fill(args.NewTextValue ?? "");
             body.Add(new Border { BackgroundColor = Red, StrokeThickness = 0, Padding = new Thickness(12, 8), Content = entry });
         }
-        body.Add(new ScrollView { Content = list, HeightRequest = 360 });
+        Fill(typed);
+        body.Add(new ScrollView { Content = list, HeightRequest = withText ? 300 : 440 });
         var card = new Border
         {
-            BackgroundColor = Colors.White, StrokeThickness = 0, Margin = new Thickness(40, 0), VerticalOptions = LayoutOptions.Center,
+            BackgroundColor = Colors.White, StrokeThickness = 0, Margin = new Thickness(40, 0), VerticalOptions = withText ? LayoutOptions.Start : LayoutOptions.Center,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
             Content = body,
         };
+        if (withText) card.Margin = new Thickness(40, 80, 40, 0);
         card.GestureRecognizers.Add(new TapGestureRecognizer());
         _popup.Children.Clear();
         _popup.Add(card);
         _popup.IsVisible = true;
+        if (entry is not null) Dispatcher.Dispatch(() => entry.Focus());
     }
 
     private void OpenName()
     {
-        var species = _bank.GetAll().Select(e => e.Info.Species).Distinct()
-            .Where(id => id > 0 && id < _data.SpeciesNames.Count).Select(id => _data.SpeciesNames[id])
-            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        var present = _bank.GetAll().Select(e => e.Info.Species).Distinct()
+            .Where(id => id > 0 && id < French.specieslist.Length && French.specieslist[id].Length > 0)
+            .Select(id => French.specieslist[id]).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
 
-        void Show(string typed)
+        // Only the keyboard at first; the list appears as letters are written.
+        ShowList(true, _name, typed =>
         {
-            var items = new List<(string, string?, Action)> { ("—", null, () => _name = "") };
-            if (typed.Trim().Length > 0)
-            {
-                var wanted = typed.Trim();
-                items.Add(($"« {wanted} »", null, () => _name = wanted));
-            }
-            foreach (var n in species.Where(n => typed.Trim().Length == 0 || n.Contains(typed.Trim(), StringComparison.OrdinalIgnoreCase)))
+            var wanted = typed.Trim();
+            var items = new List<(string, string?, Action)>();
+            if (wanted.Length == 0) return items;
+            items.Add(($"« {wanted} »", null, () => _name = wanted));
+            foreach (var n in present.Where(n => n.Contains(wanted, StringComparison.OrdinalIgnoreCase)))
             {
                 var name = n;
                 items.Add((name, null, () => _name = name));
             }
-            ShowList(true, typed, Show, items);
-        }
-        Show(_name);
+            return items;
+        });
     }
 
     private void OpenTypes(bool first)
@@ -245,9 +260,9 @@ public sealed class PokemonSearchPanel : Grid
         for (var i = 0; i < TypeLabels.Length; i++)
         {
             var id = i + 1;
-            items.Add((TypeLabels[i], $"rotomphone/types/type_{RotomAssets.TypeNames[i]}.png", () => { if (first) _type1 = id; else _type2 = id; }));
+            items.Add((TypeLabels[i], $"rotomphone/shell/home_type_{TypeFiles[i]}.png", () => { if (first) _type1 = id; else _type2 = id; }));
         }
-        ShowList(false, null, _ => { }, items);
+        ShowList(false, "", _ => items);
     }
 
     private void OpenGenders()
@@ -258,7 +273,7 @@ public sealed class PokemonSearchPanel : Grid
             var id = i;
             items.Add((Genders[i], null, () => _gender = id));
         }
-        ShowList(false, null, _ => { }, items);
+        ShowList(false, "", _ => items);
     }
 
     private void OpenNatures()
@@ -269,15 +284,15 @@ public sealed class PokemonSearchPanel : Grid
             var id = i;
             items.Add((NatureLabels[i], null, () => _nature = id));
         }
-        ShowList(false, null, _ => { }, items);
+        ShowList(false, "", _ => items);
     }
 
     private void OpenAbilities()
     {
-        var all = _data.AbilityNames.Select((n, i) => (Name: n, Id: i)).Where(p => p.Id > 0 && p.Name.Length > 0)
+        var all = French.abilitylist.Select((n, i) => (Name: n, Id: i)).Where(p => p.Id > 0 && p.Name.Length > 0)
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
-        void Show(string typed)
+        ShowList(true, "", typed =>
         {
             var items = new List<(string, string?, Action)> { ("—", null, () => _ability = null) };
             foreach (var (name, id) in all.Where(p => typed.Trim().Length == 0 || p.Name.Contains(typed.Trim(), StringComparison.OrdinalIgnoreCase)))
@@ -285,9 +300,8 @@ public sealed class PokemonSearchPanel : Grid
                 var abilityId = id;
                 items.Add((name, null, () => _ability = abilityId));
             }
-            ShowList(true, typed, Show, items);
-        }
-        Show("");
+            return items;
+        });
     }
 
     private void OpenForms()
@@ -298,7 +312,7 @@ public sealed class PokemonSearchPanel : Grid
             var k = key;
             items.Add((label, null, () => _form = k));
         }
-        ShowList(false, null, _ => { }, items);
+        ShowList(false, "", _ => items);
     }
 
     private async Task ApplyAsync()
@@ -339,14 +353,15 @@ public sealed class PokemonSearchPanel : Grid
     {
         var facts = new BankFacts(bank, data);
         var strings = GameInfo.GetStrings("en");
-        var formLists = new Dictionary<int, string[]>();
+        var formLists = new Dictionary<(int, int), string[]>();
         var found = new HashSet<Guid>();
         foreach (var entry in bank.GetAll())
         {
             var info = entry.Info;
             if (name.Length > 0
                 && !info.Nickname.Contains(name, StringComparison.OrdinalIgnoreCase)
-                && !facts.SpeciesName(info.Species).Contains(name, StringComparison.OrdinalIgnoreCase)) continue;
+                && !facts.SpeciesName(info.Species).Contains(name, StringComparison.OrdinalIgnoreCase)
+                && !(info.Species < French.specieslist.Length && French.specieslist[info.Species].Contains(name, StringComparison.OrdinalIgnoreCase))) continue;
 
             if (type1 is not null || type2 is not null)
             {
@@ -361,14 +376,31 @@ public sealed class PokemonSearchPanel : Grid
                 else if (form == "all") { if (info.Form <= 0) continue; }
                 else
                 {
-                    if (!formLists.TryGetValue(info.Species, out var list))
+                    // Form numbers mean the same thing in every game, but PKHeX only names the megas in the older
+                    // lists, and the regional forms only in the newer ones: read the label in each of them.
+                    string FormLabel(EntityContext context)
                     {
-                        list = [.. FormConverter.GetFormList((ushort)info.Species, strings.Types, strings.forms, EntityContext.Gen9)];
-                        formLists[info.Species] = list;
+                        var key = (info.Species, (int)context);
+                        if (!formLists.TryGetValue(key, out var list))
+                        {
+                            list = [.. FormConverter.GetFormList((ushort)info.Species, strings.Types, strings.forms, context)];
+                            formLists[key] = list;
+                        }
+                        return info.Form >= 0 && info.Form < list.Length ? list[info.Form] : "";
                     }
-                    var label = info.Form >= 0 && info.Form < list.Length ? list[info.Form] : "";
-                    var token = form switch { "mega" => "Mega", "alola" => "Alola", "galar" => "Galar", "hisui" => "Hisui", _ => "Paldea" };
-                    if (!label.Contains(token, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    var labels = new[] { FormLabel(EntityContext.Gen9), FormLabel(EntityContext.Gen8), FormLabel(EntityContext.Gen7), FormLabel(EntityContext.Gen6) };
+                    bool Has(string token) => labels.Any(l => l.Contains(token, StringComparison.OrdinalIgnoreCase));
+                    var regional = Has("Alola") || Has("Galar") || Has("Hisui") || Has("Paldea") || Has("Gmax") || Has("Gigantamax");
+                    var ok = form switch
+                    {
+                        "mega" => Has("Mega") || Has("Primal") || (info.Form > 0 && !regional && FormInfo.HasMegaForm((ushort)info.Species)),
+                        "alola" => Has("Alola"),
+                        "galar" => Has("Galar"),
+                        "hisui" => Has("Hisui"),
+                        _ => Has("Paldea"),
+                    };
+                    if (!ok) continue;
                 }
             }
 

@@ -91,9 +91,9 @@ public sealed class MainShellPage : ContentPage
         };
         _pokemonButtons =
         [
-            new("menu_pokemon_recherche", "Recherche", 225f, 2005f, false, OpenSearchAsync),
-            new("menu_pokemon_boites", "Boîtes", 469f, 1895f, false, () => { _boxes.ShowOverview(); return Task.CompletedTask; }),
-            new("menu_pokemon_ajouter", "Ajouter", 715f, 2005f, false, () => { _boxes.AddBox(); return Task.CompletedTask; }),
+            new("menu_pokemon_recherche", "Recherche", 172f, 1870f, false, OpenSearchAsync),
+            new("menu_pokemon_boites", "Boîtes", 469f, 1762f, false, () => { _boxes.ShowOverview(); return Task.CompletedTask; }),
+            new("menu_pokemon_ajouter", "Ajouter", 766f, 1870f, false, () => { _boxes.AddBox(); return Task.CompletedTask; }),
         ];
 
         // The three screens, side by side in one strip.

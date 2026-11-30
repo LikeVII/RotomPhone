@@ -437,7 +437,7 @@ public sealed class PokemonBoxesView : SKCanvasView
 
     private static void DrawName(SKCanvas canvas, string name, float centreX, float centreY)
     {
-        const float gap = -2f, space = 12f;
+        const float gap = -5f, space = 12f;
         var items = new List<(SKImage? Image, char Char, float Width)>();
         foreach (var ch in name)
         {
@@ -547,10 +547,8 @@ public sealed class PokemonBoxesView : SKCanvasView
                 }
                 if (hit && entry.Info.HeldItem is > 0 && ItemIcon(entry.Info.HeldItem.Value) is { } itemPicture)
                 {
-                    using var disc = new SKPaint { Color = SKColors.White.WithAlpha(235), IsAntialias = true };
-                    var ir = new SKRect(cell.Right - 62f, cell.Bottom - 62f, cell.Right - 2f, cell.Bottom - 2f);
-                    canvas.DrawCircle(ir.MidX, ir.MidY, 31f, disc);
-                    canvas.DrawImage(itemPicture, SKRect.Inflate(ir, -4f, -4f), Smooth);
+                    var ir = new SKRect(cell.Right - 62f, cell.Bottom - 62f, cell.Right, cell.Bottom);
+                    canvas.DrawImage(itemPicture, ir, Smooth);
                 }
                 else if (hit && entry.Info.HeldItem is > 0)
                     badges.Add(new SKRect(cell.Left * k, (cell.Top - _scroll) * k, cell.Right * k, (cell.Bottom - _scroll) * k));
