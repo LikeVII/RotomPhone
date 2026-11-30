@@ -1,0 +1,479 @@
+using System.Globalization;
+using PKForge.App.Services;
+using PKForge.Domain;
+using SkiaSharp;
+using SkiaSharp.Views.Maui;
+using SkiaSharp.Views.Maui.Controls;
+
+namespace PKForge.App.Views;
+
+public enum DexSort { Number, Name, Total, Hp, Attack, Defense, SpAttack, SpDefense, Speed }
+
+/// <summary>What the Pokédex grid shows: the search, the generation and type filters and the sort.</summary>
+public sealed class DexQuery
+{
+    public string Name { get; set; } = "";
+    public bool? Registered { get; set; }
+    public int? Type1 { get; set; }
+    public int? Type2 { get; set; }
+    public int? Ability { get; set; }
+    public HashSet<int> Generations { get; } = [];
+    public HashSet<int> Types { get; } = [];
+    public DexSort Sort { get; set; } = DexSort.Number;
+    public bool Descending { get; set; }
+
+    public int Filters => (Name.Length > 0 ? 1 : 0) + (Registered is null ? 0 : 1) + (Type1 is null ? 0 : 1) + (Type2 is null ? 0 : 1)
+        + (Ability is null ? 0 : 1) + (Generations.Count > 0 ? 1 : 0) + (Types.Count > 0 ? 1 : 0);
+
+    public List<DexEntry> Apply(IReadOnlyList<DexEntry> all, HashSet<int> registered)
+    {
+        IEnumerable<DexEntry> found = all;
+        var name = Name.Trim();
+        if (name.Length > 0)
+            found = found.Where(e => e.NameFr.Contains(name, StringComparison.OrdinalIgnoreCase) || e.NameEn.Contains(name, StringComparison.OrdinalIgnoreCase));
+        if (Registered is { } wanted) found = found.Where(e => registered.Contains(e.Number) == wanted);
+        if (Type1 is { } t1) found = found.Where(e => e.Type1 == t1 - 1);
+        if (Type2 is { } t2) found = found.Where(e => e.Type2 == t2 - 1 && e.Type1 != e.Type2);
+        if (Ability is { } ability) found = found.Where(e => e.Abilities.Contains(ability));
+        if (Generations.Count > 0) found = found.Where(e => Generations.Contains(e.Generation));
+        if (Types.Count > 0) found = found.Where(e => Types.Contains(e.Type1 + 1) || Types.Contains(e.Type2 + 1));
+
+        Func<DexEntry, int> key = Sort switch
+        {
+            DexSort.Total => e => e.Total,
+            DexSort.Hp => e => e.Stats[0],
+            DexSort.Attack => e => e.Stats[1],
+            DexSort.Defense => e => e.Stats[2],
+            DexSort.SpAttack => e => e.Stats[3],
+            DexSort.SpDefense => e => e.Stats[4],
+            DexSort.Speed => e => e.Stats[5],
+            _ => e => e.Number,
+        };
+        if (Sort == DexSort.Name)
+            return (Descending ? found.OrderByDescending(e => e.NameFr, StringComparer.CurrentCultureIgnoreCase) : found.OrderBy(e => e.NameFr, StringComparer.CurrentCultureIgnoreCase)).ToList();
+        return (Descending ? found.OrderByDescending(key).ThenBy(e => e.Number) : found.OrderBy(key).ThenBy(e => e.Number)).ToList();
+    }
+}
+
+/// <summary>
+/// The Pokédex screen: every Pokémon of the national Pokédex as a card (artwork, number, name and a Poké Ball when it is in the collection),
+/// four per row, on a still background. Scrolls freely with a fling and a scrollbar on the right edge. The artwork is downloaded the first time
+/// it is shown. Drawn in design units of the 1080-wide frame.
+/// </summary>
+public sealed class PokedexView : SKCanvasView
+{
+    private const float DesignW = 1080f, CaseW = 245f, CaseH = 327f, ColStep = 260f, RowStep = 346f, Left = 28f, Top = 149f, BottomRoom = 460f;
+    private const int Columns = 4, ArtLimit = 110;
+    private const string Folder = "rotomphone/pokedex/";
+
+    public static readonly string[] AssetNames =
+    [
+        Folder + "pokedex_card.png", "rotomphone/balls/ball_poke.png", "rotomphone/shell/menu_pokedex_rechercher.png",
+        "rotomphone/shell/menu_pokedex_trier.png", "rotomphone/shell/menu_pokedex_autres.png", "rotomphone/shell/menu_pokedex_par_jeu.png",
+    ];
+
+    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+
+    private readonly IBankService _bank;
+    private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    private readonly DexQuery _query = new();
+    private List<DexEntry> _list = [];
+    private HashSet<int> _registered = [];
+
+    private readonly Dictionary<int, SKImage> _art = [];
+    private readonly LinkedList<int> _artOrder = new();
+    private readonly HashSet<int> _artLoading = [];
+    private SKImage? _background;
+    private bool _backgroundRequested;
+
+    private float _scroll;
+    private float _velocity;
+    private long _lastTick;
+    private IDispatcherTimer? _timer;
+    private SKPoint _press, _finger;
+    private bool _down, _moved, _scrolling, _dragging, _edgePress, _bar;
+    private int _pressIndex = -1;
+    private readonly List<(long T, float Y)> _samples = [];
+
+    public PokedexView(IBankService bank)
+    {
+        _bank = bank;
+        EnableTouchEvents = true;
+        PaintSurface += OnPaint;
+        Touch += OnTouch;
+        Rebuild();
+    }
+
+    public DexQuery Query => _query;
+
+    /// <summary>A card was tapped (the Pokémon page opens from here).</summary>
+    public Action<DexEntry>? OpenEntry { get; set; }
+
+    public Action? DragBegan { get; set; }
+
+    public Action<double>? DragMoved { get; set; }
+
+    public Action<double>? DragEnded { get; set; }
+
+    public int Count => _list.Count;
+
+    private float K => CanvasSize.Width > 0 ? CanvasSize.Width / DesignW : 1f;
+
+    private float PixelsPerDp => Width > 0 ? (float)(CanvasSize.Width / Width) : 1f;
+
+    private float ViewHeight => CanvasSize.Height / K;
+
+    private float MaxScroll => Math.Max(0f, Top + (_list.Count + Columns - 1) / Columns * RowStep + BottomRoom - ViewHeight);
+
+    /// <summary>Reads the collection again (the cards of the Pokémon you own get their Poké Ball) and rebuilds the list.</summary>
+    public void Refresh()
+    {
+        try
+        {
+            _registered = [.. _bank.GetAll().Select(e => e.Info.Species)];
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("dex", $"Could not read the collection: {error.Message}");
+        }
+        Rebuild();
+    }
+
+    /// <summary>Applies the query again (after a change of search, filter or sort).</summary>
+    public void Rebuild()
+    {
+        _list = _query.Apply(DexCatalog.All, _registered);
+        _scroll = Math.Clamp(_scroll, 0f, MaxScroll);
+        InvalidateSurface();
+    }
+
+    public void Pause()
+    {
+        _timer?.Stop();
+        _velocity = 0f;
+    }
+
+    // ── Pictures ─────────────────────────────────────────────────────────────
+
+    private SKImage? Artwork(int species)
+    {
+        if (_art.TryGetValue(species, out var image))
+        {
+            _artOrder.Remove(species);
+            _artOrder.AddFirst(species);
+            return image;
+        }
+        if (!_artLoading.Add(species)) return null;
+        _ = Task.Run(async () =>
+        {
+            SKImage? loaded = null;
+            try
+            {
+                if (await DexArt.GetAsync(species) is { } path)
+                {
+                    using var bitmap = SKBitmap.Decode(path);
+                    if (bitmap is not null)
+                    {
+                        const int s = 256;
+                        using var surface = SKSurface.Create(new SKImageInfo(s, s, SKColorType.Rgba8888, SKAlphaType.Premul));
+                        if (surface is not null)
+                        {
+                            surface.Canvas.Clear(SKColors.Transparent);
+                            var scale = Math.Min((float)s / bitmap.Width, (float)s / bitmap.Height);
+                            var w = bitmap.Width * scale;
+                            var h = bitmap.Height * scale;
+                            using var full = SKImage.FromBitmap(bitmap);
+                            surface.Canvas.DrawImage(full, new SKRect((s - w) / 2f, (s - h) / 2f, (s + w) / 2f, (s + h) / 2f), Smooth);
+                            loaded = surface.Snapshot();
+                        }
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("dex", $"Artwork {species} failed: {error.Message}");
+            }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _artLoading.Remove(species);
+                if (loaded is not null)
+                {
+                    _art[species] = loaded;
+                    _artOrder.AddFirst(species);
+                    while (_artOrder.Count > ArtLimit && _artOrder.Last is { } last)
+                    {
+                        _artOrder.RemoveLast();
+                        if (_art.Remove(last.Value, out var old)) old.Dispose();
+                    }
+                    InvalidateSurface();
+                }
+            });
+        });
+        return null;
+    }
+
+    private SKImage? BackgroundPicture()
+    {
+        if (_background is not null) return _background;
+        if (_backgroundRequested) return null;
+        _backgroundRequested = true;
+        _ = Task.Run(async () =>
+        {
+            SKImage? loaded = null;
+            try
+            {
+                await using var stream = await FileSystem.OpenAppPackageFileAsync(Folder + "pokedex_grid_background.webp");
+                using var memory = new MemoryStream();
+                await stream.CopyToAsync(memory);
+                using var bitmap = SKBitmap.Decode(memory.ToArray());
+                if (bitmap is not null) loaded = SKImage.FromBitmap(bitmap);
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("dex", $"Background missing: {error.Message}");
+            }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _background = loaded;
+                InvalidateSurface();
+            });
+        });
+        return null;
+    }
+
+    // ── Painting ─────────────────────────────────────────────────────────────
+
+    private static SKRect CardRect(int index)
+    {
+        var x = Left + index % Columns * ColStep;
+        var y = Top + index / Columns * RowStep;
+        return new SKRect(x, y, x + CaseW, y + CaseH);
+    }
+
+    private void OnPaint(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        var canvas = e.Surface.Canvas;
+        canvas.Clear(SKColor.Parse("#E5435F"));
+        var k = e.Info.Width / DesignW;
+        var viewH = e.Info.Height / k;
+
+        if (BackgroundPicture() is { } back)
+        {
+            var scale = Math.Max(e.Info.Width / (float)back.Width, e.Info.Height / (float)back.Height);
+            var w = back.Width * scale;
+            var h = back.Height * scale;
+            canvas.DrawImage(back, new SKRect((e.Info.Width - w) / 2f, (e.Info.Height - h) / 2f, (e.Info.Width + w) / 2f, (e.Info.Height + h) / 2f), Smooth);
+        }
+
+        canvas.Save();
+        canvas.Scale(k);
+        canvas.Translate(0f, -_scroll);
+
+        var card = RotomAssets.Get(Folder + "pokedex_card.png");
+        var ball = RotomAssets.Get("rotomphone/balls/ball_poke.png");
+        using var font = new SKFont(RotomFont.Face, 22f) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
+        using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
+        using var ring = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f };
+        using var shade = new SKPaint { Color = SKColor.Parse("#7A1830").WithAlpha(90), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5f };
+
+        var firstRow = Math.Max(0, (int)MathF.Floor((_scroll - Top) / RowStep));
+        var lastRow = (int)MathF.Floor((_scroll + viewH - Top) / RowStep);
+        for (var index = firstRow * Columns; index < Math.Min(_list.Count, (lastRow + 1) * Columns); index++)
+        {
+            var entry = _list[index];
+            var r = CardRect(index);
+            if (card is not null) canvas.DrawImage(card, new SKRect(r.Left - 4f, r.Top - 4f, r.Left - 4f + card.Width, r.Top - 4f + card.Height), Smooth);
+
+            if (Artwork(entry.Number) is { } art)
+                canvas.DrawImage(art, new SKRect(r.Left + 16f, r.Top + 21f, r.Left + 230f, r.Top + 235f), Smooth);
+
+            var owned = _registered.Contains(entry.Number);
+            var cx = r.Left + 62.5f;
+            var cy = r.Top + 268.5f;
+            if (owned && ball is not null) canvas.DrawImage(ball, new SKRect(cx - 12.5f, cy - 12.5f, cx + 12.5f, cy + 12.5f), Smooth);
+            else if (!owned) canvas.DrawCircle(cx, cy, 10f, ring);
+
+            font.Size = 22f;
+            canvas.DrawText($"N° {entry.Number:0000}", r.Left + 82f, cy + 7f, SKTextAlign.Left, font, shade);
+            canvas.DrawText($"N° {entry.Number:0000}", r.Left + 82f, cy + 7f, SKTextAlign.Left, font, white);
+            font.Size = 26f;
+            while (font.Size > 14f && font.MeasureText(entry.NameFr) > 210f) font.Size -= 1f;
+            canvas.DrawText(entry.NameFr, r.MidX, r.Top + 306f, SKTextAlign.Center, font, shade);
+            canvas.DrawText(entry.NameFr, r.MidX, r.Top + 306f, SKTextAlign.Center, font, white);
+        }
+
+        canvas.Restore();
+
+        if (_list.Count == 0)
+        {
+            font.Size = 28f * k;
+            canvas.DrawText("Aucun Pokémon", e.Info.Width / 2f, e.Info.Height * 0.35f, SKTextAlign.Center, font, white);
+        }
+
+        DrawScrollbar(canvas, e.Info);
+    }
+
+    private void DrawScrollbar(SKCanvas canvas, SKImageInfo info)
+    {
+        if (!_bar || MaxScroll <= 0f) return;
+        var k = info.Width / DesignW;
+        var track = info.Height - 360f * k;
+        var h = 150f * k;
+        var y = 140f * k + (track - h) * (_scroll / MaxScroll);
+        using var thumb = new SKPaint { Color = SKColors.White.WithAlpha(230), IsAntialias = true };
+        using var edge = new SKPaint { Color = SKColor.Parse("#EA4A67"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f * k };
+        var rect = new SKRect(info.Width - 26f * k, y, info.Width - 8f * k, y + h);
+        canvas.DrawRoundRect(rect, 9f * k, 9f * k, thumb);
+        canvas.DrawRoundRect(rect, 9f * k, 9f * k, edge);
+
+        // The number of the Pokémon at the top of the screen follows the thumb.
+        var first = Math.Clamp((int)((_scroll - Top + 200f) / RowStep) * Columns, 0, Math.Max(0, _list.Count - 1));
+        if (_list.Count == 0) return;
+        using var font = new SKFont(RotomFont.Face, 34f * k) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
+        var label = $"N° {_list[first].Number:0000}";
+        var w = font.MeasureText(label) + 40f * k;
+        var box = new SKRect(info.Width - 26f * k - 14f * k - w, y + h / 2f - 34f * k, info.Width - 40f * k, y + h / 2f + 34f * k);
+        using var back = new SKPaint { Color = SKColor.Parse("#EA4A67"), IsAntialias = true };
+        canvas.DrawRoundRect(box, 30f * k, 30f * k, back);
+        using var text = new SKPaint { Color = SKColors.White, IsAntialias = true };
+        canvas.DrawText(label, box.MidX, box.MidY + 11f * k, SKTextAlign.Center, font, text);
+    }
+
+    // ── Touch ────────────────────────────────────────────────────────────────
+
+    private int CardAt(SKPoint pixel)
+    {
+        var x = pixel.X / K;
+        var y = pixel.Y / K + _scroll;
+        var col = (int)MathF.Floor((x - Left) / ColStep);
+        var row = (int)MathF.Floor((y - Top) / RowStep);
+        if (col < 0 || col >= Columns || row < 0) return -1;
+        if (x - Left - col * ColStep > CaseW || y - Top - row * RowStep > CaseH) return -1;
+        var index = row * Columns + col;
+        return index < _list.Count ? index : -1;
+    }
+
+    private void OnTouch(object? sender, SKTouchEventArgs e)
+    {
+        e.Handled = true;
+        var dp = PixelsPerDp;
+        switch (e.ActionType)
+        {
+            case SKTouchAction.Pressed:
+                _down = true;
+                _moved = _scrolling = _dragging = _bar = false;
+                _press = _finger = e.Location;
+                _velocity = 0f;
+                _samples.Clear();
+                _samples.Add((_clock.ElapsedMilliseconds, e.Location.Y));
+                _edgePress = e.Location.X / K > 1010f;
+                _pressIndex = CardAt(e.Location);
+                break;
+
+            case SKTouchAction.Moved:
+            {
+                if (!_down) break;
+                var dx = (e.Location.X - _press.X) / dp;
+                var dy = (e.Location.Y - _press.Y) / dp;
+                var previous = _finger;
+                _finger = e.Location;
+                if (!_moved && (Math.Abs(dx) > 10f || Math.Abs(dy) > 10f))
+                {
+                    _moved = true;
+                    if (_edgePress && Math.Abs(dy) >= Math.Abs(dx)) _bar = true;
+                    else if (Math.Abs(dx) > Math.Abs(dy))
+                    {
+                        _dragging = true;
+                        DragBegan?.Invoke();
+                    }
+                    else _scrolling = true;
+                }
+
+                if (_dragging) DragMoved?.Invoke(dx);
+                else if (_bar)
+                {
+                    var track = ViewHeight - 360f;
+                    var fraction = Math.Clamp((e.Location.Y / K - 140f - 75f) / Math.Max(1f, track - 150f), 0f, 1f);
+                    _scroll = fraction * MaxScroll;
+                    InvalidateSurface();
+                }
+                else if (_scrolling)
+                {
+                    _scroll = Math.Clamp(_scroll - (e.Location.Y - previous.Y) / K, 0f, MaxScroll);
+                    _samples.Add((_clock.ElapsedMilliseconds, e.Location.Y));
+                    if (_samples.Count > 12) _samples.RemoveAt(0);
+                    InvalidateSurface();
+                }
+                break;
+            }
+
+            case SKTouchAction.Released:
+            case SKTouchAction.Cancelled:
+            {
+                if (!_down) break;
+                _down = false;
+                var cancelled = e.ActionType == SKTouchAction.Cancelled;
+                if (_dragging)
+                {
+                    _dragging = false;
+                    DragEnded?.Invoke(cancelled ? 0 : (e.Location.X - _press.X) / dp);
+                }
+                else if (_bar)
+                {
+                    _bar = false;
+                    InvalidateSurface();
+                }
+                else if (_scrolling)
+                {
+                    _scrolling = false;
+                    if (!cancelled) StartFling();
+                }
+                else if (!cancelled && !_moved && _pressIndex >= 0 && _pressIndex < _list.Count)
+                {
+                    try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
+                    OpenEntry?.Invoke(_list[_pressIndex]);
+                }
+                break;
+            }
+        }
+    }
+
+    private void StartFling()
+    {
+        var now = _clock.ElapsedMilliseconds;
+        var recent = _samples.Where(s => now - s.T < 120).ToList();
+        var velocity = 0f;
+        if (recent.Count >= 2)
+        {
+            var span = recent[^1].T - recent[0].T;
+            if (span > 0) velocity = -(recent[^1].Y - recent[0].Y) / K / span;
+        }
+        _velocity = Math.Clamp(velocity, -7f, 7f);
+        if (Math.Abs(_velocity) < 0.05f) { _velocity = 0f; return; }
+        _lastTick = _clock.ElapsedMilliseconds;
+        _timer ??= Dispatcher.CreateTimer();
+        _timer.Interval = TimeSpan.FromMilliseconds(16);
+        _timer.Tick -= OnTick;
+        _timer.Tick += OnTick;
+        if (!_timer.IsRunning) _timer.Start();
+    }
+
+    private void OnTick(object? sender, EventArgs e)
+    {
+        var now = _clock.ElapsedMilliseconds;
+        var dt = Math.Min(50f, now - _lastTick);
+        _lastTick = now;
+        if (_down && (_scrolling || _bar)) return;
+        var next = _scroll + _velocity * dt;
+        var clamped = Math.Clamp(next, 0f, MaxScroll);
+        if (clamped != next) _velocity = 0f;
+        _scroll = clamped;
+        _velocity *= MathF.Exp(-dt / 320f);
+        if (Math.Abs(_velocity) < 0.02f)
+        {
+            _velocity = 0f;
+            _timer?.Stop();
+        }
+        InvalidateSurface();
+    }
+}

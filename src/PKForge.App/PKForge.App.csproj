@@ -84,6 +84,7 @@
     <MauiAsset Include="Resources/RotomPhone/shell/*.png" LogicalName="rotomphone/shell/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/RotomPhone/balls/*.png" LogicalName="rotomphone/balls/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/RotomPhone/pokemon/*.*" LogicalName="rotomphone/pokemon/%(Filename)%(Extension)" />
+    <MauiAsset Include="Resources/RotomPhone/pokedex/*.*" LogicalName="rotomphone/pokedex/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/RotomPhone/profile/*.png" LogicalName="rotomphone/profile/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/RotomPhone/rive/*.riv" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
