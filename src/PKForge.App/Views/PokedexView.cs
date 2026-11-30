@@ -1,6 +1,5 @@
 using System.Globalization;
 using PKForge.App.Services;
-using PKForge.Domain;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -25,9 +24,9 @@ public sealed class DexQuery
     public int Filters => (Name.Length > 0 ? 1 : 0) + (Registered is null ? 0 : 1) + (Type1 is null ? 0 : 1) + (Type2 is null ? 0 : 1)
         + (Ability is null ? 0 : 1) + (Generations.Count > 0 ? 1 : 0) + (Types.Count > 0 ? 1 : 0);
 
-    public List<DexEntry> Apply(IReadOnlyList<DexEntry> all, HashSet<int> registered)
+    public List<DexLine> Apply(IReadOnlyList<DexLine> all, HashSet<int> registered)
     {
-        IEnumerable<DexEntry> found = all;
+        IEnumerable<DexLine> found = all;
         var name = Name.Trim();
         if (name.Length > 0)
             found = found.Where(e => e.NameFr.Contains(name, StringComparison.OrdinalIgnoreCase) || e.NameEn.Contains(name, StringComparison.OrdinalIgnoreCase));
@@ -38,7 +37,7 @@ public sealed class DexQuery
         if (Generations.Count > 0) found = found.Where(e => Generations.Contains(e.Generation));
         if (Types.Count > 0) found = found.Where(e => Types.Contains(e.Type1 + 1) || Types.Contains(e.Type2 + 1));
 
-        Func<DexEntry, int> key = Sort switch
+        Func<DexLine, int> key = Sort switch
         {
             DexSort.Total => e => e.Total,
             DexSort.Hp => e => e.Stats[0],
@@ -77,7 +76,7 @@ public sealed class PokedexView : SKCanvasView
     private readonly IBankService _bank;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly DexQuery _query = new();
-    private List<DexEntry> _list = [];
+    private List<DexLine> _list = [];
     private HashSet<int> _registered = [];
 
     private readonly Dictionary<int, SKImage> _art = [];
@@ -107,7 +106,7 @@ public sealed class PokedexView : SKCanvasView
     public DexQuery Query => _query;
 
     /// <summary>A card was tapped (the Pokémon page opens from here).</summary>
-    public Action<DexEntry>? OpenEntry { get; set; }
+    public Action<DexLine>? OpenEntry { get; set; }
 
     public Action? DragBegan { get; set; }
 
