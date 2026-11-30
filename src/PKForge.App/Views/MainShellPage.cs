@@ -113,7 +113,7 @@ public sealed class MainShellPage : ContentPage
         for (var i = 0; i < 3; i++) _strip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         _dex = new PokedexView(bank)
         {
-            OpenEntry = entry => _ = SoonAsync($"Page de {entry.NameFr}"),
+            OpenEntry = (list, index) => _ = Navigation.PushAsync(new PokedexEntryPage(list, index)),
             DragBegan = BeginPan,
             DragMoved = MovePan,
             DragEnded = total => EndPan(total),

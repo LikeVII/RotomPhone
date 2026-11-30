@@ -19,9 +19,9 @@ public static class DexArt
     }
 
     /// <summary>Local path of the artwork, or null (offline the first time, or unknown).</summary>
-    public static async Task<string?> GetAsync(int species)
+    public static async Task<string?> GetAsync(int species, bool shiny = false)
     {
-        var cache = Path.Combine(Folder, $"{species}.png");
+        var cache = Path.Combine(Folder, shiny ? $"{species}_s.png" : $"{species}.png");
         var miss = cache + ".miss";
         if (File.Exists(cache)) return cache;
         if (IsFreshMiss(miss)) return null;
@@ -32,7 +32,7 @@ public static class DexArt
             if (File.Exists(cache)) return cache;
             System.IO.Directory.CreateDirectory(Folder);
             var bytes = await Http.GetByteArrayAsync(
-                $"https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{species}.png").ConfigureAwait(false);
+                $"https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{(shiny ? "shiny/" : "")}{species}.png").ConfigureAwait(false);
             await File.WriteAllBytesAsync(cache, bytes).ConfigureAwait(false);
             return cache;
         }

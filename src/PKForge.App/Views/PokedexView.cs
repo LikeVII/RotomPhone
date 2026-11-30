@@ -107,7 +107,7 @@ public sealed class PokedexView : SKCanvasView
     public DexQuery Query => _query;
 
     /// <summary>A card was tapped (the Pokémon page opens from here).</summary>
-    public Action<DexLine>? OpenEntry { get; set; }
+    public Action<IReadOnlyList<DexLine>, int>? OpenEntry { get; set; }
 
     public Action? DragBegan { get; set; }
 
@@ -431,7 +431,7 @@ public sealed class PokedexView : SKCanvasView
                 else if (!cancelled && !_moved && _pressIndex >= 0 && _pressIndex < _list.Count)
                 {
                     try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
-                    OpenEntry?.Invoke(_list[_pressIndex]);
+                    OpenEntry?.Invoke(_list, _pressIndex);
                 }
                 break;
             }
