@@ -26,7 +26,7 @@ public static class DexCatalog
     {
         var fr = GameInfo.GetStrings("fr");
         var en = GameInfo.GetStrings("en");
-        PersonalTable[] tables = [PersonalTable.SV, PersonalTable.ZA, PersonalTable.SWSH, PersonalTable.LA, PersonalTable.USUM];
+        IPersonalTable[] tables = [PersonalTable.SV, PersonalTable.ZA, PersonalTable.SWSH, PersonalTable.LA, PersonalTable.USUM];
         var list = new List<DexLine>(Last);
         for (var species = 1; species <= Last; species++)
         {
@@ -35,10 +35,13 @@ public static class DexCatalog
                 var info = tables.Select(t => t.IsPresentInGame((ushort)species, 0) ? t.GetFormEntry((ushort)species, 0) : null).FirstOrDefault(i => i is not null)
                     ?? PersonalTable.SV.GetFormEntry((ushort)species, 0);
                 var abilities = new List<int>();
-                for (var i = 0; i < info.AbilityCount; i++)
+                if (info is IPersonalAbility pa)
                 {
-                    var ability = info.GetAbilityAtIndex(i);
-                    if (ability > 0 && !abilities.Contains(ability)) abilities.Add(ability);
+                    for (var i = 0; i < pa.AbilityCount; i++)
+                    {
+                        var ability = pa.GetAbilityAtIndex(i);
+                        if (ability > 0 && !abilities.Contains(ability)) abilities.Add(ability);
+                    }
                 }
                 list.Add(new DexLine(species, fr.specieslist[species], en.specieslist[species], info.Type1, info.Type2, GenerationOf(species),
                     [info.HP, info.ATK, info.DEF, info.SPA, info.SPD, info.SPE], [.. abilities]));
