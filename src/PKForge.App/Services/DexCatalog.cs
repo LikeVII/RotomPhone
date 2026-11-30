@@ -3,7 +3,7 @@ using PKHeX.Core;
 namespace PKForge.App.Services;
 
 /// <summary>One line of the national Pokédex: its number, names, types (PKHeX order 0-17), generation, base stats and abilities.</summary>
-public sealed record DexLine(int Number, string NameFr, string NameEn, int Type1, int Type2, int Generation, int[] Stats, int[] Abilities)
+public sealed record DexLine(int Number, string NameFr, string NameEn, int Type1, int Type2, int Generation, int[] Stats, int[] Abilities, int Hidden)
 {
     public int Total => Stats.Sum();
 }
@@ -35,16 +35,20 @@ public static class DexCatalog
                 var info = tables.Select(t => t.IsPresentInGame((ushort)species, 0) ? t.GetFormEntry((ushort)species, 0) : null).FirstOrDefault(i => i is not null)
                     ?? PersonalTable.SV.GetFormEntry((ushort)species, 0);
                 var abilities = new List<int>();
+                var hidden = 0;
                 if (info is IPersonalAbility pa)
                 {
                     for (var i = 0; i < pa.AbilityCount; i++)
                     {
                         var ability = pa.GetAbilityAtIndex(i);
-                        if (ability > 0 && !abilities.Contains(ability)) abilities.Add(ability);
+                        if (ability <= 0) continue;
+                        if (i < 2 && !abilities.Contains(ability)) abilities.Add(ability);
+                        else if (i == 2 && !abilities.Contains(ability)) hidden = ability;
                     }
                 }
+                if (hidden > 0) abilities.Add(hidden);
                 list.Add(new DexLine(species, fr.specieslist[species], en.specieslist[species], info.Type1, info.Type2, GenerationOf(species),
-                    [info.HP, info.ATK, info.DEF, info.SPA, info.SPD, info.SPE], [.. abilities]));
+                    [info.HP, info.ATK, info.DEF, info.SPA, info.SPD, info.SPE], [.. abilities], hidden));
             }
             catch (Exception error)
             {

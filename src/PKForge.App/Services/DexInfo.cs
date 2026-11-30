@@ -8,7 +8,10 @@ public sealed record EvoNode(int Species, string Condition, List<EvoNode> Next);
 /// <summary>What the Pokémon page needs from the internet: the category, the size and weight, the Pokédex texts per language and game, the evolution tree and the sex ratio.</summary>
 public sealed record DexDetail(
     Dictionary<string, string> Genus, double HeightM, double WeightKg,
-    Dictionary<string, Dictionary<string, string>> Texts, int GenderRate, EvoNode Evolution);
+    Dictionary<string, Dictionary<string, string>> Texts, int GenderRate, EvoNode Evolution, List<DexForm> Forms);
+
+/// <summary>One form of a species (normal, Mega, regional...): its own picture, types, stats, size, weight and abilities. PokemonId is the id of the form on PokeAPI (used for its artwork).</summary>
+public sealed record DexForm(string Slug, int PokemonId, string Label, int Type1, int Type2, int[] Stats, double HeightM, double WeightKg, List<string> Abilities, string Hidden);
 
 /// <summary>Fetches the online part of the Pokédex (PokeAPI) once per species and keeps it on the phone.</summary>
 public static class DexInfo
@@ -20,7 +23,7 @@ public static class DexInfo
 
     public static async Task<DexDetail?> GetAsync(int species)
     {
-        var cache = Path.Combine(Folder, $"{species}.json");
+        var cache = Path.Combine(Folder, $"{species}_v2.json");
         try
         {
             if (File.Exists(cache))
@@ -60,7 +63,41 @@ public static class DexInfo
             using var chainDoc = await FetchAsync("evolution-chain/" + chainUrl.TrimEnd('/').Split('/')[^1]).ConfigureAwait(false);
             var tree = await ReadNodeAsync(chainDoc.RootElement.GetProperty("chain"), "").ConfigureAwait(false);
 
-            var detail = new DexDetail(genus, height, weight, texts, genderRate, tree);
+            var forms = new List<DexForm>();
+            var speciesSlug = root.GetProperty("name").GetString() ?? "";
+            foreach (var v in root.GetProperty("varieties").EnumerateArray().Take(24))
+            {
+                try
+                {
+                    var pokemon = v.GetProperty("pokemon");
+                    var slug = pokemon.GetProperty("name").GetString() ?? "";
+                    var id = IdOf(pokemon);
+                    using var doc = id == species ? null : await FetchAsync($"pokemon/{id}").ConfigureAwait(false);
+                    var r = (doc ?? pokemonDoc).RootElement;
+                    if (r.GetProperty("sprites").GetProperty("other").GetProperty("official-artwork").GetProperty("front_default").ValueKind != JsonValueKind.String) continue;
+                    var typeIds = new List<int>();
+                    foreach (var t in r.GetProperty("types").EnumerateArray())
+                        typeIds.Add(Array.IndexOf(TypeSlugs, t.GetProperty("type").GetProperty("name").GetString()));
+                    var stats = r.GetProperty("stats").EnumerateArray().Select(x => x.GetProperty("base_stat").GetInt32()).ToArray();
+                    var normal = new List<string>();
+                    var hiddenName = "";
+                    foreach (var a in r.GetProperty("abilities").EnumerateArray())
+                    {
+                        var name = await FrenchAsync("ability", a.GetProperty("ability").GetProperty("name").GetString() ?? "").ConfigureAwait(false);
+                        if (a.GetProperty("is_hidden").GetBoolean()) hiddenName = name;
+                        else normal.Add(name);
+                    }
+                    forms.Add(new DexForm(slug, id, FormLabel(slug, speciesSlug), Math.Max(0, typeIds[0]), Math.Max(0, typeIds.Count > 1 ? typeIds[1] : typeIds[0]),
+                        stats, r.GetProperty("height").GetInt32() / 10.0, r.GetProperty("weight").GetInt32() / 10.0, normal, hiddenName));
+                }
+                catch (Exception error)
+                {
+                    AppLog.Warn("dex", $"A form of {species} was skipped: {error.Message}");
+                }
+            }
+            forms.Sort((a, b) => (a.PokemonId == species ? 0 : 1).CompareTo(b.PokemonId == species ? 0 : 1));
+
+            var detail = new DexDetail(genus, height, weight, texts, genderRate, tree, forms);
             Directory.CreateDirectory(Folder);
             await File.WriteAllTextAsync(cache, JsonSerializer.Serialize(detail)).ConfigureAwait(false);
             return detail;
@@ -74,6 +111,31 @@ public static class DexInfo
         {
             Gate.Release();
         }
+    }
+
+    private static readonly string[] TypeSlugs =
+    [
+        "normal", "fighting", "flying", "poison", "ground", "rock", "bug", "ghost", "steel",
+        "fire", "water", "grass", "electric", "psychic", "ice", "dragon", "dark", "fairy",
+    ];
+
+    private static string FormLabel(string slug, string species)
+    {
+        var suffix = slug.StartsWith(species, StringComparison.Ordinal) ? slug[species.Length..].Trim('-') : slug;
+        return suffix switch
+        {
+            "" => "Forme normale",
+            "mega" => "Méga-évolution",
+            "mega-x" => "Méga-évolution X",
+            "mega-y" => "Méga-évolution Y",
+            "gmax" => "Gigamax",
+            "alola" => "Forme d'Alola",
+            "galar" => "Forme de Galar",
+            "hisui" => "Forme de Hisui",
+            "paldea" => "Forme de Paldea",
+            "primal" => "Primo-résurgence",
+            _ => string.Join(' ', suffix.Split('-').Select(w => w.Length > 0 ? char.ToUpperInvariant(w[0]) + w[1..] : w)),
+        };
     }
 
     private static async Task<JsonDocument> FetchAsync(string path)

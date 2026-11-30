@@ -69,29 +69,29 @@ public sealed class PokedexEntryView : SKCanvasView
         ("legends-arceus", "legends_arceus"), ("scarlet", "ecarlate"), ("violet", "violet"), ("legends-za", "legends_za"),
     ];
 
-    private static readonly string[] TypeLabels =
-    [
-        "Normal", "Combat", "Vol", "Poison", "Sol", "Roche", "Insecte", "Spectre", "Acier",
-        "Feu", "Eau", "Plante", "Électrik", "Psy", "Glace", "Dragon", "Ténèbres", "Fée",
-    ];
-
     private readonly IReadOnlyList<DexLine> _list;
     private int _index;
-    private DexDetail? _detail;
-    private bool _detailFailed;
+    private int _form;
+    private readonly Dictionary<int, DexDetail> _details = [];
+    private readonly HashSet<int> _asked = [];
+    private readonly HashSet<int> _failed = [];
     private bool _shiny;
     private string _lang = "fr";
     private string? _version;
     private bool _picker;
+    private float _offset;
+    private bool _animating;
 
     private readonly Dictionary<string, SKImage> _images = [];
     private readonly HashSet<string> _loading = [];
     private readonly Dictionary<string, SKImage> _art = [];
     private readonly HashSet<string> _artLoading = [];
     private readonly List<(SKRect Rect, Action Tap)> _hits = [];
+    private readonly List<(SKRect Rect, Action Tap)> _fixed = [];
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly List<(long T, float Y)> _samples = [];
     private IDispatcherTimer? _timer;
+    private IDispatcherTimer? _slide;
     private float _scroll, _velocity, _contentH = 4600f;
     private long _lastTick;
     private SKPoint _press, _finger;
@@ -104,46 +104,51 @@ public sealed class PokedexEntryView : SKCanvasView
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
         Touch += OnTouch;
-        LoadDetail();
+        Ensure(_index);
     }
 
     public Action? Close { get; set; }
 
     private DexLine Entry => _list[_index];
 
+    private DexDetail? Detail => _details.GetValueOrDefault(Entry.Number);
+
     private float K => CanvasSize.Width > 0 ? CanvasSize.Width / DesignW : 1f;
 
-    private float MaxScroll => Math.Max(0f, _contentH + Inset - CanvasSize.Height / K);
+    private float ViewH => CanvasSize.Height / K;
 
-    private void LoadDetail()
+    private float MaxScroll => Math.Max(0f, _contentH + Inset + 200f - ViewH);
+
+    /// <summary>Loads the online details of a species once (the neighbours too, so swiping shows them at once).</summary>
+    private void Ensure(int index)
     {
-        var species = Entry.Number;
-        _detail = null;
-        _detailFailed = false;
-        _version = null;
-        _picker = false;
-        _ = Task.Run(async () =>
+        for (var i = index - 1; i <= index + 1; i++)
         {
-            var detail = await DexInfo.GetAsync(species).ConfigureAwait(false);
-            MainThread.BeginInvokeOnMainThread(() =>
+            if (i < 0 || i >= _list.Count) continue;
+            var species = _list[i].Number;
+            if (!_asked.Add(species)) continue;
+            _ = Task.Run(async () =>
             {
-                if (Entry.Number != species) return;
-                _detail = detail;
-                _detailFailed = detail is null;
-                InvalidateSurface();
+                var detail = await DexInfo.GetAsync(species).ConfigureAwait(false);
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    if (detail is not null) _details[species] = detail;
+                    else { _failed.Add(species); _asked.Remove(species); }
+                    InvalidateSurface();
+                });
             });
-        });
+        }
         InvalidateSurface();
     }
 
-    private void Go(int delta)
+    private void Select(int index)
     {
-        var next = _index + delta;
-        if (next < 0 || next >= _list.Count) return;
-        _index = next;
-        _scroll = 0f;
+        _index = index;
+        _form = 0;
         _shiny = false;
-        LoadDetail();
+        _version = null;
+        _picker = false;
+        Ensure(index);
     }
 
     private void Open(int species)
@@ -151,10 +156,8 @@ public sealed class PokedexEntryView : SKCanvasView
         for (var i = 0; i < _list.Count; i++)
         {
             if (_list[i].Number != species) continue;
-            _index = i;
+            Select(i);
             _scroll = 0f;
-            _shiny = false;
-            LoadDetail();
             return;
         }
         _ = Application.Current?.Windows.FirstOrDefault()?.Page?.DisplayAlertAsync("Pokédex", "Ce Pokémon est masqué par la recherche en cours.", "OK");
@@ -190,9 +193,9 @@ public sealed class PokedexEntryView : SKCanvasView
         return null;
     }
 
-    private SKImage? Artwork(int species, bool shiny)
+    private SKImage? Artwork(int pokemonId, bool shiny)
     {
-        var key = $"{species}{(shiny ? "s" : "")}";
+        var key = $"{pokemonId}{(shiny ? "s" : "")}";
         if (_art.TryGetValue(key, out var image)) return image;
         if (!_artLoading.Add(key)) return null;
         _ = Task.Run(async () =>
@@ -200,7 +203,7 @@ public sealed class PokedexEntryView : SKCanvasView
             SKImage? loaded = null;
             try
             {
-                if (await DexArt.GetAsync(species, shiny) is { } path)
+                if (await DexArt.GetAsync(pokemonId, shiny) is { } path)
                 {
                     using var bitmap = SKBitmap.Decode(path);
                     if (bitmap is not null) loaded = SKImage.FromBitmap(bitmap);
@@ -213,6 +216,7 @@ public sealed class PokedexEntryView : SKCanvasView
             MainThread.BeginInvokeOnMainThread(() =>
             {
                 if (loaded is not null) _art[key] = loaded;
+                _artLoading.Remove(key);
                 InvalidateSurface();
             });
         });
@@ -227,6 +231,7 @@ public sealed class PokedexEntryView : SKCanvasView
         var k = e.Info.Width / DesignW;
         canvas.Clear(SKColor.Parse("#E5435F"));
         _hits.Clear();
+        _fixed.Clear();
 
         if (Img(Pok + "pokedex_pattern_background.webp") is { } back)
         {
@@ -237,14 +242,42 @@ public sealed class PokedexEntryView : SKCanvasView
 
         canvas.Save();
         canvas.Scale(k);
-        canvas.Translate(0f, Inset - _scroll);
-        _contentH = DrawPage(canvas);
+        canvas.Save();
+        canvas.Translate(_offset, Inset - _scroll);
+        _contentH = DrawPage(canvas, Entry, Detail, _failed.Contains(Entry.Number), true);
+        canvas.Restore();
+
+        if (_offset != 0f)
+        {
+            var side = _offset < 0f ? 1 : -1;
+            var other = _index + side;
+            if (other >= 0 && other < _list.Count)
+            {
+                canvas.Save();
+                canvas.Translate(_offset + side * DesignW, Inset - _scroll);
+                DrawPage(canvas, _list[other], _details.GetValueOrDefault(_list[other].Number), false, false);
+                canvas.Restore();
+            }
+        }
+
+        // The exit button never moves.
+        var exit = new SKRect(469f, ViewH - 157f - 40f, 609f, ViewH - 40f);
+        if (Img("rotomphone/shell/menu_close_button.png") is { } close) canvas.DrawImage(close, exit, Smooth);
+        _fixed.Add((exit, () => Close?.Invoke()));
         canvas.Restore();
     }
 
-    private float DrawPage(SKCanvas canvas)
+    private float DrawPage(SKCanvas canvas, DexLine entry, DexDetail? detail, bool failed, bool live)
     {
-        var entry = Entry;
+        var forms = detail?.Forms is { Count: > 0 } f0 ? f0 : null;
+        var formIndex = live && forms is not null ? Math.Clamp(_form, 0, forms.Count - 1) : 0;
+        var form = forms?[formIndex];
+        var shiny = live && _shiny;
+        var type1 = form?.Type1 ?? entry.Type1;
+        var type2 = form?.Type2 ?? entry.Type2;
+        var stats = form?.Stats is { Length: 6 } fs ? fs : entry.Stats;
+        var pokemonId = form?.PokemonId ?? entry.Number;
+
         using var font = new SKFont(RotomFont.Face, 40f) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
         using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
         using var ink = new SKPaint { Color = Ink, IsAntialias = true };
@@ -267,7 +300,10 @@ public sealed class PokedexEntryView : SKCanvasView
             canvas.DrawImage(image, rect, Smooth, p);
         }
 
-        void Hit(SKRect rect, Action tap) => _hits.Add((rect, tap));
+        void Hit(SKRect rect, Action tap)
+        {
+            if (live) _hits.Add((rect, tap));
+        }
 
         void Section(string title, float at)
         {
@@ -276,14 +312,12 @@ public sealed class PokedexEntryView : SKCanvasView
             Text(title, 540f, at + 54f, 40f, white);
         }
 
-        // Header: number, name, category, sex, shiny star.
+        // Header: number, name, sex, shiny star.
         canvas.DrawRoundRect(new SKRect(20f, 113f, 1060f, 213f), 14f, 14f, band);
         Text($"N° {entry.Number:0000}", 65f, 177f, 38f, white, SKTextAlign.Left);
-        Text(entry.NameFr, 540f, 163f, 52f, white);
-        var genus = _detail is { } d0 && d0.Genus.TryGetValue(_lang, out var gg) ? gg : "";
-        if (genus.Length > 0) Text(genus, 540f, 200f, 26f, white);
-        var rate = _detail?.GenderRate ?? -1;
-        if (_detail is not null && rate != -1)
+        Text(entry.NameFr, 540f, 177f, 54f, white);
+        var rate = detail?.GenderRate ?? -1;
+        if (detail is not null && rate != -1)
         {
             if (rate == 0) Draw("rotomphone/shell/icon_gender_male.png", new SKRect(759f, 122f, 841f, 204f));
             else if (rate == 8) Draw("rotomphone/shell/icon_gender_female.png", new SKRect(759f, 122f, 841f, 204f));
@@ -294,21 +328,34 @@ public sealed class PokedexEntryView : SKCanvasView
             }
         }
         var star = new SKRect(970f, 123f, 1050f, 203f);
-        Draw(Pok + (_shiny ? "icon_shiny_on.png" : "icon_shiny_off.png"), star);
+        Draw(Pok + (shiny ? "icon_shiny_on.png" : "icon_shiny_off.png"), star);
         Hit(star, () => { _shiny = !_shiny; InvalidateSurface(); });
 
-        // Picture.
+        // Picture, with the arrows and the name of the form when there are several.
         canvas.DrawRoundRect(new SKRect(20f, 232f, 1060f, 833f), 24f, 24f, glass);
-        if (Artwork(entry.Number, _shiny) is { } art)
+        if (Artwork(pokemonId, shiny) is { } art)
         {
             var scale = Math.Min(512f / art.Width, 512f / art.Height);
             var w = art.Width * scale;
             var h = art.Height * scale;
             canvas.DrawImage(art, new SKRect(540f - w / 2f, 488f - h / 2f, 540f + w / 2f, 488f + h / 2f), Smooth);
         }
+        if (forms is { Count: > 1 })
+        {
+            var count = forms.Count;
+            var left = new SKRect(112f, 501f, 176f, 565f);
+            var right = new SKRect(968f, 501f, 1032f, 565f);
+            Draw(Pok + "arrow_left.png", left);
+            Draw(Pok + "arrow_right.png", right);
+            Hit(new SKRect(90f, 480f, 200f, 590f), () => { _form = (formIndex + count - 1) % count; InvalidateSurface(); });
+            Hit(new SKRect(950f, 480f, 1050f, 590f), () => { _form = (formIndex + 1) % count; InvalidateSurface(); });
+            canvas.DrawRoundRect(new SKRect(20f, 743f, 220f, 803f), 14f, 14f, band);
+            Text($"{formIndex + 1}/{count}", 120f, 787f, 34f, white);
+            Text(forms[formIndex].Label, 540f, 790f, 36f, white);
+        }
 
         // Types.
-        var types = entry.Type1 == entry.Type2 ? new[] { entry.Type1 } : new[] { entry.Type1, entry.Type2 };
+        var types = type1 == type2 ? new[] { type1 } : new[] { type1, type2 };
         var typeX = 540f - types.Length * 235f / 2f - (types.Length - 1) * 6f;
         foreach (var t in types)
         {
@@ -324,20 +371,27 @@ public sealed class PokedexEntryView : SKCanvasView
         canvas.ClipRoundRect(shape, SKClipOperation.Intersect, true);
         canvas.DrawRect(new SKRect(40f, 953f, 1040f, 1053f), band);
         canvas.Restore();
-        Text(genus.Length > 0 ? genus : "Pokédex", 540f, 1018f, 38f, white);
+        var genus = detail is not null && detail.Genus.TryGetValue(_lang, out var gg) && gg.Length > 0 ? gg : "Pokédex";
+        Text(genus, 540f, 1018f, 38f, white);
         canvas.DrawLine(40f, 1395f, 1040f, 1395f, line);
         canvas.DrawLine(539f, 1395f, 539f, 1493f, line);
 
-        var versions = Games.Where(g => _detail?.Texts.GetValueOrDefault(_lang)?.ContainsKey(g.Version) == true).ToList();
-        if (versions.Count == 0 && _lang == "fr") versions = Games.Where(g => _detail?.Texts.GetValueOrDefault("en")?.ContainsKey(g.Version) == true).ToList();
-        var current = versions.FirstOrDefault(g => g.Version == _version);
-        if (current.Version is null && versions.Count > 0) current = versions[^1];
+        var other = _lang == "fr" ? "en" : "fr";
+        bool HasText(string version) =>
+            detail is not null && (detail.Texts.GetValueOrDefault(_lang)?.ContainsKey(version) == true || detail.Texts.GetValueOrDefault(other)?.ContainsKey(version) == true);
+        var available = Games.Where(g => HasText(g.Version)).ToList();
+        var current = live && _version is not null ? Games.FirstOrDefault(g => g.Version == _version) : default;
+        if (current.Version is null && available.Count > 0) current = available[^1];
         string body;
-        if (_detail is null) body = _detailFailed ? "Texte indisponible hors connexion. Il sera enregistré dès que le téléphone sera en ligne." : "Chargement…";
+        if (detail is null) body = failed ? "Texte indisponible hors connexion. Il sera enregistré dès que le téléphone sera en ligne." : "Chargement…";
         else if (current.Version is null) body = "Pas de texte pour ce Pokémon.";
-        else body = (_detail.Texts.GetValueOrDefault(_lang)?.GetValueOrDefault(current.Version) ?? _detail.Texts["en"].GetValueOrDefault(current.Version)) ?? "";
+        else
+        {
+            var mine = detail.Texts.GetValueOrDefault(_lang)?.GetValueOrDefault(current.Version);
+            body = mine ?? (detail.Texts.GetValueOrDefault(other)?.GetValueOrDefault(current.Version) ?? "") + (_lang == "fr" ? " (texte en anglais)" : " (texte en français)");
+        }
         font.Size = 34f;
-        var lineY = 1121f + 40f;
+        var lineY = 1161f;
         foreach (var row in Wrap(body, font, 900f).Take(6))
         {
             canvas.DrawText(row, 73f, lineY, SKTextAlign.Left, font, ink);
@@ -349,13 +403,11 @@ public sealed class PokedexEntryView : SKCanvasView
         using var langFrame = new SKPaint { Color = Ink, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f };
         canvas.DrawRoundRect(langBox, 6f, 6f, langFrame);
         Text(_lang == "fr" ? "FRA" : "ENG", langBox.MidX, langBox.MidY + 13f, 36f, ink);
-        var swapLang = new SKRect(358f, 1409f, 425f, 1476f);
-        Draw(Pok + "icon_swap.png", swapLang);
-        Hit(new SKRect(160f, 1400f, 440f, 1486f), () => { _lang = _lang == "fr" ? "en" : "fr"; _version = null; InvalidateSurface(); });
+        Draw(Pok + "icon_swap.png", new SKRect(358f, 1409f, 425f, 1476f));
+        Hit(new SKRect(160f, 1400f, 440f, 1486f), () => { _lang = _lang == "fr" ? "en" : "fr"; InvalidateSurface(); });
         if (current.Version is not null)
         {
-            var stamp = new SKRect(697f, 1411f, 761f, 1475f);
-            Draw($"{Pok}stamp_{current.Stamp}.png", stamp);
+            Draw($"{Pok}stamp_{current.Stamp}.png", new SKRect(697f, 1411f, 761f, 1475f));
             Draw(Pok + "icon_swap.png", new SKRect(856f, 1409f, 923f, 1476f));
             Hit(new SKRect(680f, 1400f, 940f, 1486f), () => { _picker = true; InvalidateSurface(); });
         }
@@ -365,10 +417,12 @@ public sealed class PokedexEntryView : SKCanvasView
         Draw(Pok + "icon_height.png", new SKRect(190f, 1540f, 225f, 1585f));
         Text("/", 540f, 1578f, 44f, white);
         Draw(Pok + "icon_weight.png", new SKRect(603f, 1544f, 641f, 1582f));
-        if (_detail is { } d1)
+        if (detail is not null)
         {
-            Text($"{d1.HeightM:0.0} m".Replace('.', ','), 370f, 1578f, 38f, ink);
-            Text($"{d1.WeightKg:0.0} kg".Replace('.', ','), 789f, 1578f, 38f, white);
+            var height = form?.HeightM ?? detail.HeightM;
+            var weight = form?.WeightKg ?? detail.WeightKg;
+            Text($"{height:0.0} m".Replace('.', ','), 370f, 1578f, 38f, ink);
+            Text($"{weight:0.0} kg".Replace('.', ','), 789f, 1578f, 38f, white);
         }
         else
         {
@@ -387,41 +441,57 @@ public sealed class PokedexEntryView : SKCanvasView
             Hit(rect, () => _ = Application.Current?.Windows.FirstOrDefault()?.Page?.DisplayAlertAsync("Bientôt", $"« {name} » n'existe pas encore.", "OK"));
         }
 
-        // Abilities.
+        // Abilities: the normal ones, then the hidden one last.
         Section("Talent(s)", 1707f);
         var y = 1805f;
-        for (var i = 0; i < entry.Abilities.Length; i++)
+        var abilityNames = new List<string>();
+        if (form is not null && form.Abilities.Count > 0)
         {
-            var name = entry.Abilities[i] < French.abilitylist.Length ? French.abilitylist[entry.Abilities[i]] : "?";
-            if (entry.Abilities.Length == 3 && i == 2) name += " (caché)";
+            abilityNames.AddRange(form.Abilities.Distinct());
+            if (form.Hidden.Length > 0 && !abilityNames.Contains(form.Hidden)) abilityNames.Add(form.Hidden + " (Talent caché)");
+        }
+        else
+        {
+            foreach (var id in entry.Abilities)
+            {
+                var name = id < French.abilitylist.Length ? French.abilitylist[id] : "?";
+                abilityNames.Add(id == entry.Hidden ? name + " (Talent caché)" : name);
+            }
+        }
+        foreach (var name in abilityNames)
+        {
             canvas.DrawRoundRect(new SKRect(180f, y, 900f, y + 80f), 40f, 40f, pale);
             Text(name, 540f, y + 54f, 38f, ink);
             y += 124f;
         }
 
-        // Stats.
+        // Stats: 15 segments of 17 points, yellow then orange for the strong ones.
         y += 10f;
         canvas.DrawLine(61f, y, 1019f, y, line);
         y += 48f;
         string[] statNames = ["PV", "Attaque", "Défense", "Atq. Spé.", "Déf. Spé.", "Vitesse"];
         using var statLabel = new SKPaint { Color = SKColor.Parse("#F7798F"), IsAntialias = true };
-        using var segOn = new SKPaint { Color = SKColor.Parse("#F7C948"), IsAntialias = true };
-        using var segOff = new SKPaint { Color = SKColor.Parse("#A59BC4"), IsAntialias = true };
+        using var segYellow = new SKPaint { Color = SKColor.Parse("#F9E65B"), IsAntialias = true };
+        using var segOrange = new SKPaint { Color = SKColor.Parse("#F7B731"), IsAntialias = true };
+        using var segOff = new SKPaint { Color = SKColor.Parse("#A99BB0"), IsAntialias = true };
         for (var s = 0; s < 6; s++)
         {
             Text(statNames[s], 340f, y + 54f, 36f, statLabel, SKTextAlign.Right);
-            var filled = Math.Clamp((int)Math.Round(entry.Stats[s] / 200f * 15f), 1, 15);
+            var filled = Math.Clamp((int)Math.Ceiling(stats[s] / 17f), 1, 15);
             for (var seg = 0; seg < 15; seg++)
-                canvas.DrawRoundRect(new SKRect(382f + seg * 38f, y + 33f, 414f + seg * 38f, y + 43f), 5f, 5f, seg < filled ? segOn : segOff);
-            Text(entry.Stats[s].ToString(), 1020f, y + 54f, 30f, white, SKTextAlign.Right);
+            {
+                var paint = seg >= filled ? segOff : seg >= 5 ? segOrange : segYellow;
+                canvas.DrawRoundRect(new SKRect(382f + seg * 38f, y + 33f, 414f + seg * 38f, y + 43f), 5f, 5f, paint);
+            }
+            Text(stats[s].ToString(), 1020f, y + 54f, 30f, white, SKTextAlign.Right);
             y += 74.5f;
         }
-        Text($"Total {entry.Total}", 540f, y + 36f, 32f, white);
+        Text($"Total {stats.Sum()}", 540f, y + 36f, 32f, white);
         y += 60f;
 
         // Resistances and weaknesses.
         canvas.DrawLine(61f, y, 1019f, y, line);
-        var mult = Effectiveness(entry);
+        var mult = Effectiveness(type1, type2);
         var weak = mult.Where(m => m.Value > 1f).OrderByDescending(m => m.Value).ToList();
         var resist = mult.Where(m => m.Value < 1f).OrderBy(m => m.Value).ToList();
         Text("Résistances", 281f, y + 62f, 40f, white);
@@ -447,85 +517,66 @@ public sealed class PokedexEntryView : SKCanvasView
         // Evolutions.
         Section("Evolution", y);
         y += 95f;
-        y = DrawEvolution(canvas, font, white, y);
+        y = DrawEvolution(canvas, font, white, y, entry.Number, detail, failed, live);
 
-        // Exit.
-        y += 40f;
-        var exit = new SKRect(469f, y, 609f, y + 157f);
-        Draw("rotomphone/shell/menu_close_button.png", exit);
-        Hit(exit, () => Close?.Invoke());
-        y += 157f + 60f;
-
-        // The game picker, over everything.
-        if (_picker)
+        // Forms.
+        if (forms is { Count: > 1 })
         {
-            var panel = new SKRect(425f, 896f, 1033f, 896f + 30f + (versions.Count + 4) / 5 * 120f);
+            y += 30f;
+            Section("Formes", y);
+            y += 95f;
+            for (var i = 0; i < forms.Count; i++)
+            {
+                var cell = new SKRect(52f + i % 3 * 363f, y + i / 3 * 300f, 302f + i % 3 * 363f, y + i / 3 * 300f + 250f);
+                if (i == formIndex) canvas.DrawRoundRect(new SKRect(cell.Left - 6f, cell.Top - 6f, cell.Right + 6f, cell.Bottom + 6f), 24f, 24f, glass);
+                if (Artwork(forms[i].PokemonId, shiny) is { } fa)
+                {
+                    var scale = Math.Min(cell.Width / fa.Width, cell.Height / fa.Height);
+                    var w = fa.Width * scale;
+                    var h = fa.Height * scale;
+                    canvas.DrawImage(fa, new SKRect(cell.MidX - w / 2f, cell.MidY - h / 2f, cell.MidX + w / 2f, cell.MidY + h / 2f), Smooth);
+                }
+                Text(forms[i].Label, cell.MidX, cell.Bottom + 34f, 26f, white);
+                var pick = i;
+                Hit(cell, () => { _form = pick; _scroll = 0f; InvalidateSurface(); });
+            }
+            y += (forms.Count + 2) / 3 * 300f;
+        }
+        y += 60f;
+
+        // The game picker, over everything: every game, the ones without text greyed out.
+        if (live && _picker)
+        {
+            var panel = new SKRect(425f, 896f, 1033f, 896f + 30f + (Games.Length + 4) / 5 * 120f);
             using var dim = new SKPaint { Color = SKColors.Black.WithAlpha(90) };
-            canvas.DrawRect(new SKRect(0f, 0f, DesignW, y), dim);
-            Hit(new SKRect(0f, 0f, DesignW, y), () => { _picker = false; InvalidateSurface(); });
-            using var gray = new SKPaint { Color = SKColor.Parse("#6E6E6E").WithAlpha(235), IsAntialias = true };
+            canvas.DrawRect(new SKRect(0f, 0f, DesignW, Math.Max(y, panel.Bottom + 60f)), dim);
+            Hit(new SKRect(0f, 0f, DesignW, Math.Max(y, panel.Bottom + 60f)), () => { _picker = false; InvalidateSurface(); });
+            using var gray = new SKPaint { Color = SKColor.Parse("#6E6E6E").WithAlpha(240), IsAntialias = true };
             canvas.DrawRoundRect(panel, 22f, 22f, gray);
             Hit(panel, () => { });
-            for (var i = 0; i < versions.Count; i++)
+            for (var i = 0; i < Games.Length; i++)
             {
                 var r = new SKRect(449f + i % 5 * 117f, 910f + i / 5 * 120f, 549f + i % 5 * 117f, 1010f + i / 5 * 120f);
-                Draw($"{Pok}stamp_{versions[i].Stamp}.png", r);
-                var version = versions[i].Version;
-                Hit(r, () => { _version = version; _picker = false; InvalidateSurface(); });
+                var game = Games[i];
+                var has = HasText(game.Version);
+                Draw($"{Pok}stamp_{game.Stamp}.png", r, has ? 1f : 0.25f);
+                if (has) Hit(r, () => { _version = game.Version; _picker = false; InvalidateSurface(); });
             }
         }
         return y;
     }
 
-    private static readonly PKHeX.Core.GameStrings French = PKHeX.Core.GameInfo.GetStrings("fr");
-
-    private static IEnumerable<string> Wrap(string text, SKFont font, float width)
-    {
-        var line = "";
-        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var test = line.Length == 0 ? word : line + " " + word;
-            if (font.MeasureText(test) > width && line.Length > 0)
-            {
-                yield return line;
-                line = word;
-            }
-            else line = test;
-        }
-        if (line.Length > 0) yield return line;
-    }
-
-    private static Dictionary<int, float> Effectiveness(DexLine entry)
-    {
-        var result = new Dictionary<int, float>();
-        for (var defend = 0; defend < 18; defend++) result[defend] = 1f;
-        var name = TypeFiles;
-        foreach (var owned in entry.Type1 == entry.Type2 ? new[] { entry.Type1 } : new[] { entry.Type1, entry.Type2 })
-        {
-            for (var attack = 0; attack < 18; attack++)
-            {
-                var (super, half, none) = Chart[attack];
-                if (Has(super, name[owned])) result[attack] *= 2f;
-                else if (Has(half, name[owned])) result[attack] *= 0.5f;
-                else if (Has(none, name[owned])) result[attack] *= 0f;
-            }
-        }
-        return result;
-    }
-
-    private static bool Has(string list, string type) => list.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(type);
-
     // ── Evolution tree ───────────────────────────────────────────────────────
 
-    private float DrawEvolution(SKCanvas canvas, SKFont font, SKPaint white, float top)
+    private float DrawEvolution(SKCanvas canvas, SKFont font, SKPaint white, float top, int current, DexDetail? detail, bool failed, bool live)
     {
-        if (_detail is null)
+        if (detail is null)
         {
             font.Size = 32f;
-            canvas.DrawText(_detailFailed ? "Indisponible hors connexion" : "Chargement…", 540f, top + 100f, SKTextAlign.Center, font, white);
+            canvas.DrawText(failed ? "Indisponible hors connexion" : "Chargement…", 540f, top + 100f, SKTextAlign.Center, font, white);
             return top + 160f;
         }
-        var root = _detail.Evolution;
+        var root = detail.Evolution;
         if (root.Next.Count == 0)
         {
             font.Size = 32f;
@@ -537,17 +588,18 @@ public sealed class PokedexEntryView : SKCanvasView
         float[] cols = [50f, 451f, 852f];
         var rows = new Dictionary<EvoNode, int>();
         var next = 0;
-        void Place(EvoNode node, int depth)
+        void Place(EvoNode node)
         {
             if (node.Next.Count == 0) { rows[node] = next++; return; }
-            foreach (var c in node.Next) Place(c, depth + 1);
+            foreach (var c in node.Next) Place(c);
             rows[node] = rows[node.Next[0]];
         }
-        Place(root, 0);
+        Place(root);
 
-        using var dots = new SKPaint { Color = SKColors.White.WithAlpha(230), IsAntialias = true };
         using var label = new SKPaint { Color = SKColors.White, IsAntialias = true };
         using var ring = new SKPaint { Color = SKColors.White.WithAlpha(200), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4f };
+        var right = Img(Pok + "evo_arrow_right.png");
+        var corner = Img(Pok + "evo_arrow_corner.png");
 
         void Walk(EvoNode node, int depth)
         {
@@ -562,39 +614,37 @@ public sealed class PokedexEntryView : SKCanvasView
                 var h = art.Height * scale;
                 canvas.DrawImage(art, new SKRect(rect.MidX - w / 2f, rect.MidY - h / 2f, rect.MidX + w / 2f, rect.MidY + h / 2f), Smooth);
             }
-            if (species != Entry.Number) _hits.Add((rect, () => Open(species)));
+            if (species != current) { if (live) _hits.Add((rect, () => Open(species))); }
             else canvas.DrawRoundRect(new SKRect(rect.Left - 4f, rect.Top - 4f, rect.Right + 4f, rect.Bottom + 4f), 22f, 22f, ring);
 
+            var childX = cols[Math.Min(depth + 1, 2)];
+            var gapLeft = colX + Cell;
+            var gapW = childX - gapLeft;
+            var fromY = rowY + Cell / 2f;
             foreach (var child in node.Next)
             {
-                var childX = cols[Math.Min(depth + 1, 2)];
-                var childRow = top + rows[child] * Pitch;
-                var fromX = colX + Cell + 8f;
-                var toX = childX - 12f;
-                var fromY = rowY + Cell / 2f;
-                var toY = childRow + Cell / 2f;
-                var midX = (fromX + toX) / 2f;
-                // dotted path: along the first row, down, then along the child's row
-                float y0 = fromY;
-                void Dot(float x, float y) => canvas.DrawCircle(x, y, 5f, dots);
+                var toY = top + rows[child] * Pitch + Cell / 2f;
                 if (Math.Abs(toY - fromY) < 1f)
                 {
-                    for (var x = fromX + 10f; x < toX - 40f; x += 20f) Dot(x, fromY);
+                    if (right is not null) canvas.DrawImage(right, new SKRect(gapLeft + (gapW - 75f) / 2f, toY - 33.5f, gapLeft + (gapW + 75f) / 2f, toY + 33.5f), Smooth);
                 }
-                else
+                else if (corner is not null)
                 {
-                    for (var x = fromX + 10f; x < midX; x += 20f) Dot(x, y0);
-                    for (var y = Math.Min(fromY, toY); y <= Math.Max(fromY, toY); y += 20f) Dot(midX, y);
-                    for (var x = midX + 20f; x < toX - 40f; x += 20f) Dot(x, toY);
+                    // Your corner arrow: the top part, then the dotted column repeated down to the row of the child, then the bottom part.
+                    var x0 = gapLeft + (gapW - 107f) / 2f;
+                    var topTo = fromY - 42.5f;
+                    canvas.DrawImage(corner, new SKRect(0f, 0f, 107f, 76f), new SKRect(x0, topTo, x0 + 107f, topTo + 76f), Smooth, null);
+                    var bottomFrom = toY - 48.5f;
+                    var middleTop = topTo + 76f;
+                    canvas.Save();
+                    canvas.ClipRect(new SKRect(x0, middleTop, x0 + 107f, bottomFrom));
+                    for (var yy = middleTop; yy < bottomFrom; yy += 16f)
+                        canvas.DrawImage(corner, new SKRect(0f, 76f, 107f, 92f), new SKRect(x0, yy, x0 + 107f, yy + 16f), Smooth, null);
+                    canvas.Restore();
+                    canvas.DrawImage(corner, new SKRect(0f, 250f, 107f, 342f), new SKRect(x0, bottomFrom, x0 + 107f, bottomFrom + 92f), Smooth, null);
                 }
-                using var head = new SKPath();
-                head.MoveTo(toX - 36f, toY - 26f);
-                head.LineTo(toX, toY);
-                head.LineTo(toX - 36f, toY + 26f);
-                head.Close();
-                canvas.DrawPath(head, dots);
                 font.Size = 26f;
-                canvas.DrawText(child.Condition, (midX + toX) / 2f, toY + 62f, SKTextAlign.Center, font, label);
+                canvas.DrawText(child.Condition, gapLeft + gapW / 2f, toY + 62f, SKTextAlign.Center, font, label);
                 Walk(child, depth + 1);
             }
         }
@@ -607,6 +657,7 @@ public sealed class PokedexEntryView : SKCanvasView
     private void OnTouch(object? sender, SKTouchEventArgs e)
     {
         e.Handled = true;
+        if (_animating) return;
         var dp = Width > 0 ? (float)(CanvasSize.Width / Width) : 1f;
         switch (e.ActionType)
         {
@@ -632,7 +683,14 @@ public sealed class PokedexEntryView : SKCanvasView
                     if (Math.Abs(dx) > Math.Abs(dy)) _horizontal = true;
                     else _vertical = true;
                 }
-                if (_vertical)
+                if (_horizontal)
+                {
+                    var raw = (e.Location.X - _press.X) / K;
+                    var blocked = (raw > 0 && _index == 0) || (raw < 0 && _index >= _list.Count - 1);
+                    _offset = blocked ? raw * 0.25f : raw;
+                    InvalidateSurface();
+                }
+                else if (_vertical)
                 {
                     _scroll = Math.Clamp(_scroll - (e.Location.Y - previous.Y) / K, 0f, MaxScroll);
                     _samples.Add((_clock.ElapsedMilliseconds, e.Location.Y));
@@ -648,10 +706,11 @@ public sealed class PokedexEntryView : SKCanvasView
                 if (!_down) break;
                 _down = false;
                 var cancelled = e.ActionType == SKTouchAction.Cancelled;
-                var dx = (e.Location.X - _press.X) / dp;
                 if (_horizontal)
                 {
-                    if (!cancelled && Math.Abs(dx) > 90f) Go(dx < 0 ? 1 : -1);
+                    var side = _offset < -240f && _index < _list.Count - 1 ? 1 : _offset > 240f && _index > 0 ? -1 : 0;
+                    if (cancelled) side = 0;
+                    Slide(side);
                 }
                 else if (_vertical)
                 {
@@ -660,18 +719,56 @@ public sealed class PokedexEntryView : SKCanvasView
                 else if (!cancelled && !_moved)
                 {
                     var x = e.Location.X / K;
-                    var y = e.Location.Y / K + _scroll - Inset;
-                    for (var i = _hits.Count - 1; i >= 0; i--)
+                    var screenY = e.Location.Y / K;
+                    var y = screenY + _scroll - Inset;
+                    var done = false;
+                    for (var i = _fixed.Count - 1; i >= 0 && !done; i--)
+                    {
+                        if (!_fixed[i].Rect.Contains(x, screenY)) continue;
+                        try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
+                        _fixed[i].Tap();
+                        done = true;
+                    }
+                    for (var i = _hits.Count - 1; i >= 0 && !done; i--)
                     {
                         if (!_hits[i].Rect.Contains(x, y)) continue;
                         try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
                         _hits[i].Tap();
-                        break;
+                        done = true;
                     }
                 }
                 break;
             }
         }
+    }
+
+    /// <summary>Finishes a swipe: the pages slide the rest of the way (or back) so the neighbour follows the finger.</summary>
+    private void Slide(int side)
+    {
+        var from = _offset;
+        var to = side == 0 ? 0f : -side * DesignW;
+        _animating = true;
+        var start = _clock.ElapsedMilliseconds;
+        const float Duration = 230f;
+        _slide ??= Dispatcher.CreateTimer();
+        _slide.Interval = TimeSpan.FromMilliseconds(16);
+        void Tick(object? s, EventArgs a)
+        {
+            var t = Math.Min(1f, (_clock.ElapsedMilliseconds - start) / Duration);
+            var eased = 1f - (1f - t) * (1f - t) * (1f - t);
+            _offset = from + (to - from) * eased;
+            if (t >= 1f)
+            {
+                _slide!.Stop();
+                _slide.Tick -= Tick;
+                if (side != 0) Select(_index + side);
+                _offset = 0f;
+                _animating = false;
+            }
+            InvalidateSurface();
+        }
+        _slide.Tick += Tick;
+        _slide.Start();
     }
 
     private void StartFling()
@@ -712,4 +809,43 @@ public sealed class PokedexEntryView : SKCanvasView
         }
         InvalidateSurface();
     }
+
+    private static readonly PKHeX.Core.GameStrings French = PKHeX.Core.GameInfo.GetStrings("fr");
+
+    private static IEnumerable<string> Wrap(string text, SKFont font, float width)
+    {
+        var line = "";
+        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var test = line.Length == 0 ? word : line + " " + word;
+            if (font.MeasureText(test) > width && line.Length > 0)
+            {
+                yield return line;
+                line = word;
+            }
+            else line = test;
+        }
+        if (line.Length > 0) yield return line;
+    }
+
+    private static Dictionary<int, float> Effectiveness(int type1, int type2)
+    {
+        var result = new Dictionary<int, float>();
+        for (var defend = 0; defend < 18; defend++) result[defend] = 1f;
+        var name = TypeFiles;
+        foreach (var owned in type1 == type2 ? new[] { type1 } : new[] { type1, type2 })
+        {
+            for (var attack = 0; attack < 18; attack++)
+            {
+                var (super, half, none) = Chart[attack];
+                if (Has(super, name[owned])) result[attack] *= 2f;
+                else if (Has(half, name[owned])) result[attack] *= 0.5f;
+                else if (Has(none, name[owned])) result[attack] *= 0f;
+            }
+        }
+        return result;
+    }
+
+    private static bool Has(string list, string type) => list.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(type);
+
 }
