@@ -138,6 +138,36 @@ public static class DexInfo
         };
     }
 
+    /// <summary>French version of an English Pokédex text (the old games have no French text on PokeAPI). Translated once by a free online service, then kept.</summary>
+    public static async Task<string?> TranslateAsync(int species, string version, string english)
+    {
+        var path = Path.Combine(FileSystem.AppDataDirectory, "dextrans", $"{species}_{version}.txt");
+        try
+        {
+            if (File.Exists(path)) return await File.ReadAllTextAsync(path).ConfigureAwait(false);
+            await Gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var json = await Http.GetStringAsync("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=fr&dt=t&q=" + Uri.EscapeDataString(english)).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                var result = string.Concat(doc.RootElement[0].EnumerateArray().Select(x => x[0].GetString()));
+                if (result.Length == 0) return null;
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                await File.WriteAllTextAsync(path, result).ConfigureAwait(false);
+                return result;
+            }
+            finally
+            {
+                Gate.Release();
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("dex", $"Translation of {species}/{version} failed: {error.Message}");
+            return null;
+        }
+    }
+
     private static async Task<JsonDocument> FetchAsync(string path)
     {
         var text = await Http.GetStringAsync("https://pokeapi.co/api/v2/" + path).ConfigureAwait(false);

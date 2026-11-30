@@ -30,7 +30,7 @@ public sealed class PokedexPanel : Grid
     private static readonly (DexSort Sort, string Label)[] Sorts =
     [
         (DexSort.Number, "Numéro"), (DexSort.Name, "Nom"), (DexSort.Total, "Total"), (DexSort.Hp, "PV"), (DexSort.Attack, "Attaque"),
-        (DexSort.Defense, "Défense"), (DexSort.SpAttack, "Atq. Spé."), (DexSort.SpDefense, "Déf. Spé."), (DexSort.Speed, "Vitesse"),
+        (DexSort.Defense, "Défense"), (DexSort.Height, "Taille"), (DexSort.Weight, "Poids"), (DexSort.SpAttack, "Atq. Spé."), (DexSort.SpDefense, "Déf. Spé."), (DexSort.Speed, "Vitesse"),
     ];
 
     private static readonly (int Gen, string File)[] GenFiles =
@@ -110,12 +110,17 @@ public sealed class PokedexPanel : Grid
         _content.Add(Row("Type 1", _query.Type1 is { } a ? TypeLabels[a - 1] : null, () => OpenTypes(true), () => _query.Type1 = null));
         _content.Add(Row("Type 2", _query.Type2 is { } b ? TypeLabels[b - 1] : null, () => OpenTypes(false), () => _query.Type2 = null));
         _content.Add(Row("Talent", _query.Ability is { } t && t < French.abilitylist.Length ? French.abilitylist[t] : null, OpenAbilities, () => _query.Ability = null));
+        _content.Add(Row("Couleur", _query.Color is { } co && DexTable.Current?.ColorNames.TryGetValue(co, out var cn) == true ? cn : null, OpenColors, () => _query.Color = null));
+        _content.Add(Row("Apparence", _query.Shape is { } sh && DexTable.Current?.ShapeNames.TryGetValue(sh, out var sn) == true ? sn : null, OpenShapes, () => _query.Shape = null));
+        _content.Add(Row("Forme", _query.FormKind is { } fk ? FormKinds.First(x => x.Key == fk).Label : null, OpenFormKinds, () => _query.FormKind = null));
         var clear = Pill("Tout effacer", "#FFFFFF", Ink);
         clear.Clicked += (_, _) =>
         {
             _query.Name = "";
             _query.Registered = null;
             _query.Type1 = _query.Type2 = _query.Ability = null;
+            _query.Color = _query.Shape = null;
+            _query.FormKind = null;
             Changed();
         };
         var done = Pill("Fermer", "#EA4A67", Colors.White);
@@ -226,6 +231,18 @@ public sealed class PokedexPanel : Grid
 
     private void OpenTypes(bool first) =>
         ShowList(null, _ => TypeLabels.Select((label, i) => (label, (Action)(() => { if (first) _query.Type1 = i + 1; else _query.Type2 = i + 1; }))).ToList());
+
+    private static readonly (string Key, string Label)[] FormKinds =
+        [("mega", "Méga-évolution"), ("gmax", "Gigamax"), ("regional", "Forme régionale"), ("other", "Autres formes")];
+
+    private void OpenColors() =>
+        ShowList(null, _ => (DexTable.Current?.ColorNames ?? []).OrderBy(x => x.Key).Select(x => (x.Value, (Action)(() => _query.Color = x.Key))).ToList());
+
+    private void OpenShapes() =>
+        ShowList(null, _ => (DexTable.Current?.ShapeNames ?? []).OrderBy(x => x.Key).Select(x => (x.Value, (Action)(() => _query.Shape = x.Key))).ToList());
+
+    private void OpenFormKinds() =>
+        ShowList(null, _ => FormKinds.Select(x => (x.Label, (Action)(() => _query.FormKind = x.Key))).ToList());
 
     private void OpenAbilities()
     {

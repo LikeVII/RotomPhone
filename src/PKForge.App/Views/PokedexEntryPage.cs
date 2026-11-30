@@ -79,6 +79,9 @@ public sealed class PokedexEntryView : SKCanvasView
     private string _lang = "fr";
     private string? _version;
     private bool _picker;
+    private bool _female;
+    private readonly Dictionary<string, string> _trans = [];
+    private readonly HashSet<string> _transAsked = [];
     private float _offset;
     private bool _animating;
 
@@ -125,20 +128,37 @@ public sealed class PokedexEntryView : SKCanvasView
         for (var i = index - 1; i <= index + 1; i++)
         {
             if (i < 0 || i >= _list.Count) continue;
-            var species = _list[i].Number;
-            if (!_asked.Add(species)) continue;
+            Load(_list[i].Number);
+        }
+        InvalidateSurface();
+    }
+
+    private static IEnumerable<int> Flatten(EvoNode node)
+    {
+        yield return node.Species;
+        foreach (var child in node.Next)
+            foreach (var species in Flatten(child)) yield return species;
+    }
+
+    private void Load(int species)
+    {
+        {
+            if (!_asked.Add(species)) return;
             _ = Task.Run(async () =>
             {
                 var detail = await DexInfo.GetAsync(species).ConfigureAwait(false);
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
-                    if (detail is not null) _details[species] = detail;
+                    if (detail is not null)
+                    {
+                        _details[species] = detail;
+                        foreach (var related in Flatten(detail.Evolution)) Load(related);
+                    }
                     else { _failed.Add(species); _asked.Remove(species); }
                     InvalidateSurface();
                 });
             });
         }
-        InvalidateSurface();
     }
 
     private void Select(int index)
@@ -146,6 +166,7 @@ public sealed class PokedexEntryView : SKCanvasView
         _index = index;
         _form = 0;
         _shiny = false;
+        _female = false;
         _version = null;
         _picker = false;
         Ensure(index);
@@ -193,9 +214,9 @@ public sealed class PokedexEntryView : SKCanvasView
         return null;
     }
 
-    private SKImage? Artwork(int pokemonId, bool shiny)
+    private SKImage? Artwork(int pokemonId, bool shiny, bool female = false, string? custom = null)
     {
-        var key = $"{pokemonId}{(shiny ? "s" : "")}";
+        var key = $"{pokemonId}{(female ? "f" : "")}{(shiny ? "s" : "")}{(custom is not null && !shiny ? "c" + custom : "")}";
         if (_art.TryGetValue(key, out var image)) return image;
         if (!_artLoading.Add(key)) return null;
         _ = Task.Run(async () =>
@@ -203,7 +224,22 @@ public sealed class PokedexEntryView : SKCanvasView
             SKImage? loaded = null;
             try
             {
-                if (await DexArt.GetAsync(pokemonId, shiny) is { } path)
+                if (custom is not null && !shiny)
+                {
+                    try
+                    {
+                        await using var own = await FileSystem.OpenAppPackageFileAsync($"rotomphone/dexart/{custom}.png");
+                        using var memory = new MemoryStream();
+                        await own.CopyToAsync(memory);
+                        using var ownBitmap = SKBitmap.Decode(memory.ToArray());
+                        if (ownBitmap is not null) loaded = SKImage.FromBitmap(ownBitmap);
+                    }
+                    catch (Exception)
+                    {
+                        // no picture of yours for this one: use the online artwork
+                    }
+                }
+                if (loaded is null && await DexArt.GetAsync(pokemonId, shiny, female) is { } path)
                 {
                     using var bitmap = SKBitmap.Decode(path);
                     if (bitmap is not null) loaded = SKImage.FromBitmap(bitmap);
@@ -317,14 +353,21 @@ public sealed class PokedexEntryView : SKCanvasView
         Text($"N° {entry.Number:0000}", 65f, 177f, 38f, white, SKTextAlign.Left);
         Text(entry.NameFr, 540f, 177f, 54f, white);
         var rate = detail?.GenderRate ?? -1;
+        var femaleForm = forms?.FindIndex(x => x.Slug.EndsWith("-female", StringComparison.Ordinal)) ?? -1;
+        var maleForm = forms?.FindIndex(x => x.Slug.EndsWith("-male", StringComparison.Ordinal)) ?? -1;
+        var hasDifference = DexTable.Current?.GenderDifference.Contains(entry.Number) == true;
+        var isFemale = form is not null && form.Slug.EndsWith("-female", StringComparison.Ordinal) || live && _female && femaleForm < 0 && hasDifference;
         if (detail is not null && rate != -1)
         {
             if (rate == 0) Draw("rotomphone/shell/icon_gender_male.png", new SKRect(759f, 122f, 841f, 204f));
             else if (rate == 8) Draw("rotomphone/shell/icon_gender_female.png", new SKRect(759f, 122f, 841f, 204f));
             else
             {
-                Draw("rotomphone/shell/icon_gender_male.png", new SKRect(759f, 122f, 841f, 204f));
-                Draw("rotomphone/shell/icon_gender_female.png", new SKRect(877f, 137f, 928f, 188f));
+                // The big symbol is the sex being shown.
+                Draw("rotomphone/shell/icon_gender_male.png", isFemale ? new SKRect(759f, 137f, 810f, 188f) : new SKRect(759f, 122f, 841f, 204f));
+                Draw("rotomphone/shell/icon_gender_female.png", isFemale ? new SKRect(877f, 122f, 959f, 204f) : new SKRect(877f, 137f, 928f, 188f));
+                Hit(new SKRect(750f, 115f, 850f, 210f), () => PickSex(false, maleForm));
+                Hit(new SKRect(870f, 115f, 965f, 210f), () => PickSex(true, femaleForm));
             }
         }
         var star = new SKRect(970f, 123f, 1050f, 203f);
@@ -333,7 +376,9 @@ public sealed class PokedexEntryView : SKCanvasView
 
         // Picture, with the arrows and the name of the form when there are several.
         canvas.DrawRoundRect(new SKRect(20f, 232f, 1060f, 833f), 24f, 24f, glass);
-        if (Artwork(pokemonId, shiny) is { } art)
+        var homeFemale = isFemale && (form is null || !form.Slug.EndsWith("-female", StringComparison.Ordinal));
+        var custom = homeFemale ? $"{entry.Number:0000}_female" : form?.Slug;
+        if (Artwork(pokemonId, shiny, homeFemale, custom) is { } art)
         {
             var scale = Math.Min(512f / art.Width, 512f / art.Height);
             var w = art.Width * scale;
@@ -377,8 +422,10 @@ public sealed class PokedexEntryView : SKCanvasView
         canvas.DrawLine(539f, 1395f, 539f, 1493f, line);
 
         var other = _lang == "fr" ? "en" : "fr";
+        var gamesOfForm = GamesOf(form?.Slug);
         bool HasText(string version) =>
-            detail is not null && (detail.Texts.GetValueOrDefault(_lang)?.ContainsKey(version) == true || detail.Texts.GetValueOrDefault(other)?.ContainsKey(version) == true);
+            detail is not null && (gamesOfForm is null || gamesOfForm.Contains(version))
+            && (detail.Texts.GetValueOrDefault(_lang)?.ContainsKey(version) == true || detail.Texts.GetValueOrDefault(other)?.ContainsKey(version) == true);
         var available = Games.Where(g => HasText(g.Version)).ToList();
         var current = live && _version is not null ? Games.FirstOrDefault(g => g.Version == _version) : default;
         if (current.Version is null && available.Count > 0) current = available[^1];
@@ -388,7 +435,22 @@ public sealed class PokedexEntryView : SKCanvasView
         else
         {
             var mine = detail.Texts.GetValueOrDefault(_lang)?.GetValueOrDefault(current.Version);
-            body = mine ?? (detail.Texts.GetValueOrDefault(other)?.GetValueOrDefault(current.Version) ?? "") + (_lang == "fr" ? " (texte en anglais)" : " (texte en français)");
+            if (mine is not null) body = mine;
+            else
+            {
+                var foreign = detail.Texts.GetValueOrDefault(other)?.GetValueOrDefault(current.Version) ?? "";
+                var tkey = $"{entry.Number}:{current.Version}";
+                if (_lang == "fr" && foreign.Length > 0)
+                {
+                    if (_trans.TryGetValue(tkey, out var translated)) body = translated + " (traduit automatiquement)";
+                    else
+                    {
+                        body = foreign + " (texte en anglais)";
+                        Translate(entry.Number, current.Version, foreign, tkey);
+                    }
+                }
+                else body = foreign + " (texte en français)";
+            }
         }
         font.Size = 34f;
         var lineY = 1161f;
@@ -517,19 +579,20 @@ public sealed class PokedexEntryView : SKCanvasView
         // Evolutions.
         Section("Evolution", y);
         y += 95f;
-        y = DrawEvolution(canvas, font, white, y, entry.Number, detail, failed, live);
+        y = DrawEvolution(canvas, font, white, y, entry.Number, detail, failed, live, form is null ? null : RegionOf(form.Slug));
 
-        // Forms.
-        if (forms is { Count: > 1 })
+        // Forms: only the other ones.
+        var others = forms is null ? [] : Enumerable.Range(0, forms.Count).Where(i => i != formIndex).ToList();
+        if (forms is not null && others.Count > 0)
         {
             y += 30f;
             Section("Formes", y);
             y += 95f;
-            for (var i = 0; i < forms.Count; i++)
+            for (var n = 0; n < others.Count; n++)
             {
-                var cell = new SKRect(52f + i % 3 * 363f, y + i / 3 * 300f, 302f + i % 3 * 363f, y + i / 3 * 300f + 250f);
-                if (i == formIndex) canvas.DrawRoundRect(new SKRect(cell.Left - 6f, cell.Top - 6f, cell.Right + 6f, cell.Bottom + 6f), 24f, 24f, glass);
-                if (Artwork(forms[i].PokemonId, shiny) is { } fa)
+                var i = others[n];
+                var cell = new SKRect(52f + n % 3 * 363f, y + n / 3 * 300f, 302f + n % 3 * 363f, y + n / 3 * 300f + 250f);
+                if (Artwork(forms[i].PokemonId, shiny, false, forms[i].Slug) is { } fa)
                 {
                     var scale = Math.Min(cell.Width / fa.Width, cell.Height / fa.Height);
                     var w = fa.Width * scale;
@@ -540,7 +603,7 @@ public sealed class PokedexEntryView : SKCanvasView
                 var pick = i;
                 Hit(cell, () => { _form = pick; _scroll = 0f; InvalidateSurface(); });
             }
-            y += (forms.Count + 2) / 3 * 300f;
+            y += (others.Count + 2) / 3 * 300f;
         }
         y += 60f;
 
@@ -568,7 +631,40 @@ public sealed class PokedexEntryView : SKCanvasView
 
     // ── Evolution tree ───────────────────────────────────────────────────────
 
-    private float DrawEvolution(SKCanvas canvas, SKFont font, SKPaint white, float top, int current, DexDetail? detail, bool failed, bool live)
+    private sealed record EvoView(int Species, int ArtId, string Slug, string Condition, List<EvoView> Next);
+
+    private static readonly string[] Regions = ["alola", "galar", "hisui", "paldea"];
+
+    private static string? RegionOf(string slug) =>
+        Regions.FirstOrDefault(r => slug.EndsWith("-" + r, StringComparison.Ordinal) || slug.Contains("-" + r + "-"));
+
+    private static string RegionName(string region) => region switch { "alola" => "Alola", "galar" => "Galar", "hisui" => "Hisui", _ => "Paldea" };
+
+    private DexForm? RegionalForm(int species, string region) =>
+        _details.GetValueOrDefault(species)?.Forms?.FirstOrDefault(f => RegionOf(f.Slug) == region);
+
+    /// <summary>
+    /// The evolution line as it applies to the form on screen. A regional form follows its regional line (Alolan Raichu after Pikachu);
+    /// the normal form also shows the regional evolutions its species can reach (Pikachu can become Alolan Raichu in Alola).
+    /// </summary>
+    private EvoView Tree(EvoNode node, string? region, string condition)
+    {
+        var regionalHere = region is null ? null : RegionalForm(node.Species, region);
+        var view = new EvoView(node.Species, regionalHere?.PokemonId ?? node.Species, regionalHere?.Slug ?? "", condition, []);
+        foreach (var child in node.Next)
+        {
+            view.Next.Add(Tree(child, region, child.Condition));
+            if (region is not null) continue;
+            foreach (var r in Regions)
+            {
+                if (RegionalForm(child.Species, r) is null || RegionalForm(node.Species, r) is not null) continue;
+                view.Next.Add(Tree(child, r, $"{child.Condition} ({RegionName(r)})"));
+            }
+        }
+        return view;
+    }
+
+    private float DrawEvolution(SKCanvas canvas, SKFont font, SKPaint white, float top, int current, DexDetail? detail, bool failed, bool live, string? region)
     {
         if (detail is null)
         {
@@ -576,7 +672,7 @@ public sealed class PokedexEntryView : SKCanvasView
             canvas.DrawText(failed ? "Indisponible hors connexion" : "Chargement…", 540f, top + 100f, SKTextAlign.Center, font, white);
             return top + 160f;
         }
-        var root = detail.Evolution;
+        var root = Tree(detail.Evolution, region, "");
         if (root.Next.Count == 0)
         {
             font.Size = 32f;
@@ -586,9 +682,9 @@ public sealed class PokedexEntryView : SKCanvasView
 
         const float Cell = 182f, Pitch = 215f;
         float[] cols = [50f, 451f, 852f];
-        var rows = new Dictionary<EvoNode, int>();
+        var rows = new Dictionary<EvoView, int>();
         var next = 0;
-        void Place(EvoNode node)
+        void Place(EvoView node)
         {
             if (node.Next.Count == 0) { rows[node] = next++; return; }
             foreach (var c in node.Next) Place(c);
@@ -601,13 +697,13 @@ public sealed class PokedexEntryView : SKCanvasView
         var right = Img(Pok + "evo_arrow_right.png");
         var corner = Img(Pok + "evo_arrow_corner.png");
 
-        void Walk(EvoNode node, int depth)
+        void Walk(EvoView node, int depth)
         {
             var colX = cols[Math.Min(depth, 2)];
             var rowY = top + rows[node] * Pitch;
             var rect = new SKRect(colX, rowY, colX + Cell, rowY + Cell);
             var species = node.Species;
-            if (Artwork(species, false) is { } art)
+            if (Artwork(node.ArtId, false, false, node.ArtId == species ? null : node.Slug) is { } art)
             {
                 var scale = Math.Min(Cell / art.Width, Cell / art.Height);
                 var w = art.Width * scale;
@@ -808,6 +904,44 @@ public sealed class PokedexEntryView : SKCanvasView
             _timer?.Stop();
         }
         InvalidateSurface();
+    }
+
+    private void PickSex(bool female, int target)
+    {
+        var forms = Detail?.Forms;
+        var onFemaleForm = forms is not null && _form < forms.Count && forms[_form].Slug.EndsWith("-female", StringComparison.Ordinal);
+        if (target >= 0) _form = target;
+        else if (!female && onFemaleForm) _form = 0;
+        _female = female;
+        InvalidateSurface();
+    }
+
+    private void Translate(int species, string version, string english, string key)
+    {
+        if (!_transAsked.Add(key)) return;
+        _ = Task.Run(async () =>
+        {
+            var text = await DexInfo.TranslateAsync(species, version, english).ConfigureAwait(false);
+            if (text is null) return;
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _trans[key] = text;
+                InvalidateSurface();
+            });
+        });
+    }
+
+    private static HashSet<string>? GamesOf(string? slug)
+    {
+        if (slug is null) return null;
+        if (slug.Contains("-mega") || slug.EndsWith("-primal", StringComparison.Ordinal))
+            return ["x", "y", "omega-ruby", "alpha-sapphire", "sun", "moon", "ultra-sun", "ultra-moon", "lets-go-pikachu", "lets-go-eevee", "legends-za"];
+        if (slug.Contains("-gmax")) return ["sword", "shield"];
+        if (slug.Contains("-alola")) return ["sun", "moon", "ultra-sun", "ultra-moon"];
+        if (slug.Contains("-galar")) return ["sword", "shield"];
+        if (slug.Contains("-hisui")) return ["legends-arceus"];
+        if (slug.Contains("-paldea")) return ["scarlet", "violet"];
+        return null;
     }
 
     private static readonly PKHeX.Core.GameStrings French = PKHeX.Core.GameInfo.GetStrings("fr");

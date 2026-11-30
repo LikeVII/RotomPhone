@@ -7,7 +7,7 @@ using SkiaSharp.Views.Maui.Controls;
 
 namespace PKForge.App.Views;
 
-public enum DexSort { Number, Name, Total, Hp, Attack, Defense, SpAttack, SpDefense, Speed }
+public enum DexSort { Number, Name, Total, Hp, Attack, Defense, SpAttack, SpDefense, Speed, Height, Weight }
 
 /// <summary>What the Pokédex grid shows: the search, the generation and type filters and the sort.</summary>
 public sealed class DexQuery
@@ -17,13 +17,16 @@ public sealed class DexQuery
     public int? Type1 { get; set; }
     public int? Type2 { get; set; }
     public int? Ability { get; set; }
+    public int? Color { get; set; }
+    public int? Shape { get; set; }
+    public string? FormKind { get; set; }
     public HashSet<int> Generations { get; } = [];
     public HashSet<int> Types { get; } = [];
     public DexSort Sort { get; set; } = DexSort.Number;
     public bool Descending { get; set; }
 
     public int Filters => (Name.Length > 0 ? 1 : 0) + (Registered is null ? 0 : 1) + (Type1 is null ? 0 : 1) + (Type2 is null ? 0 : 1)
-        + (Ability is null ? 0 : 1) + (Generations.Count > 0 ? 1 : 0) + (Types.Count > 0 ? 1 : 0);
+        + (Ability is null ? 0 : 1) + (Color is null ? 0 : 1) + (Shape is null ? 0 : 1) + (FormKind is null ? 0 : 1) + (Generations.Count > 0 ? 1 : 0) + (Types.Count > 0 ? 1 : 0);
 
     public List<DexLine> Apply(IReadOnlyList<DexLine> all, HashSet<int> registered)
     {
@@ -35,8 +38,22 @@ public sealed class DexQuery
         if (Type1 is { } t1) found = found.Where(e => e.Type1 == t1 - 1);
         if (Type2 is { } t2) found = found.Where(e => e.Type2 == t2 - 1 && e.Type1 != e.Type2);
         if (Ability is { } ability) found = found.Where(e => e.Abilities.Contains(ability));
+        var table = DexTable.Current;
+        if (table is not null)
+        {
+            if (Color is { } color) found = found.Where(e => table.Color.GetValueOrDefault(e.Number) == color);
+            if (Shape is { } shape) found = found.Where(e => table.Shape.GetValueOrDefault(e.Number) == shape);
+            if (FormKind is { } kind) found = found.Where(e => table.FormKinds.TryGetValue(e.Number, out var kinds) && kinds.Contains(kind));
+        }
         if (Generations.Count > 0) found = found.Where(e => Generations.Contains(e.Generation));
         if (Types.Count > 0) found = found.Where(e => Types.Contains(e.Type1 + 1) || Types.Contains(e.Type2 + 1));
+
+        if (table is not null && Sort is DexSort.Height or DexSort.Weight)
+        {
+            var sizes = Sort == DexSort.Height ? table.Height : table.Weight;
+            double Size(DexLine e) => sizes.GetValueOrDefault(e.Number);
+            return (Descending ? found.OrderByDescending(Size).ThenBy(e => e.Number) : found.OrderBy(Size).ThenBy(e => e.Number)).ToList();
+        }
 
         Func<DexLine, int> key = Sort switch
         {
@@ -101,6 +118,8 @@ public sealed class PokedexView : SKCanvasView
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
         Touch += OnTouch;
+        DexTable.Loaded += () => Rebuild();
+        _ = DexTable.LoadAsync();
         Rebuild();
     }
 
