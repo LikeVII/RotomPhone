@@ -509,7 +509,7 @@ public sealed class PokemonBoxesView : SKCanvasView
 
     // ── Painting ─────────────────────────────────────────────────────────────
 
-    private static float BoxTop(int box) => FirstTop + box * Pitch;
+    private float BoxTop(int box) => FirstTop + box * Pitch;
 
     private SKRect CellRect(int box, int slot)
     {
