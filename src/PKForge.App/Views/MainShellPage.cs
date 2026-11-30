@@ -30,7 +30,7 @@ public sealed class MainShellPage : ContentPage
     [
         "menu_close_button", "rotom_menu_body", "menu_home_compteur", "menu_home_shiny", "menu_home_equipe",
         "menu_home_camera", "menu_home_carte", "menu_home_pokewalker", "menu_home_parametres",
-        "shell_tabbar_background",
+        "shell_tabbar_background", "menu_pokemon_recherche", "menu_pokemon_boites", "menu_pokemon_ajouter",
     ];
 
     private readonly Grid _host = new() { IsClippedToBounds = true };
@@ -52,6 +52,10 @@ public sealed class MainShellPage : ContentPage
     private readonly SKCanvasView _button;
     private readonly SKCanvasView _menu;
     private readonly MenuButton[] _homeButtons;
+    private readonly MenuButton[] _pokemonButtons;
+    private readonly PokemonBoxesView _boxes;
+    private readonly Grid _pokemonPane;
+    private PokemonSearchPanel? _search;
 
     private double _width;
     private int _index = Home;
@@ -78,6 +82,20 @@ public sealed class MainShellPage : ContentPage
             new("menu_home_carte", "Cartes", 149f, 1531f, false, () => SoonAsync("Cartes")),
         ];
 
+        _boxes = new PokemonBoxesView(bank, sprites)
+        {
+            OpenSummary = entry => _ = OpenSummaryAsync(entry),
+            DragBegan = BeginPan,
+            DragMoved = MovePan,
+            DragEnded = total => EndPan(total),
+        };
+        _pokemonButtons =
+        [
+            new("menu_pokemon_recherche", "Recherche", 172f, 1870f, false, OpenSearchAsync),
+            new("menu_pokemon_boites", "Boîtes", 469f, 1762f, false, () => { _boxes.ShowOverview(); return Task.CompletedTask; }),
+            new("menu_pokemon_ajouter", "Ajouter", 766f, 1870f, false, () => { _boxes.AddBox(); return Task.CompletedTask; }),
+        ];
+
         // The three screens, side by side in one strip.
         for (var i = 0; i < 3; i++) _strip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         AddPane(Pokedex, BuildPane("#7FB6D9", "Pokédex", "En construction.", null, null));
@@ -96,7 +114,8 @@ public sealed class MainShellPage : ContentPage
         homePane.Add(_homeTop);
         _homePane = homePane;
         AddPane(Home, homePane);
-        AddPane(Pokemon, BuildPane("#8FD0B5", "Pokémon", "En construction.", "Ouvrir la Banque (temporaire)", () => OpenAsync<BankPage>()));
+        _pokemonPane = new Grid { BackgroundColor = Color.FromArgb("#8FD0B5"), Children = { _boxes } };
+        AddPane(Pokemon, _pokemonPane);
         _host.Add(_strip);
         var pan = new PanGestureRecognizer();
         pan.PanUpdated += OnPan;
@@ -148,7 +167,7 @@ public sealed class MainShellPage : ContentPage
         root.Add(_menu);
         Content = root;
 
-        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath).Concat(HomeTopView.AssetNames).Concat(HomeSceneView.AssetNames)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
+        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath).Concat(HomeTopView.AssetNames).Concat(HomeSceneView.AssetNames).Concat(PokemonBoxesView.AssetNames)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
         _ = RotomFont.WarmAsync().ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
     }
 
@@ -309,6 +328,7 @@ public sealed class MainShellPage : ContentPage
     {
         await _strip.FadeToAsync(0, 90, Easing.CubicIn);
         _index = index;
+        if (index == Pokemon) _boxes.Refresh();
         this.AbortAnimation("shellPager");
         SetOffset(-index * _width);
         await _strip.FadeToAsync(1, 130, Easing.CubicOut);
@@ -317,6 +337,7 @@ public sealed class MainShellPage : ContentPage
     private void GoTo(int index)
     {
         _index = index;
+        if (index == Pokemon) _boxes.Refresh();
         this.AbortAnimation("shellPager");
         var from = _strip.TranslationX;
         var to = -index * _width;
@@ -326,7 +347,7 @@ public sealed class MainShellPage : ContentPage
 
     // ── The Rotom button and the circular menu ───────────────────────────────
 
-    private MenuButton[] CurrentButtons => _index == Home ? _homeButtons : Array.Empty<MenuButton>();
+    private MenuButton[] CurrentButtons => _index switch { Home => _homeButtons, Pokemon => _pokemonButtons, _ => Array.Empty<MenuButton>() };
 
     private void Redraw()
     {
@@ -398,7 +419,7 @@ public sealed class MainShellPage : ContentPage
         })
         {
             canvas.DrawCircle(539f, 2294f, 462.5f, ring);
-            canvas.DrawCircle(538.5f, 2282.5f, 747f, ring);
+            if (_index != Pokemon) canvas.DrawCircle(538.5f, 2282.5f, 747f, ring);
         }
 
         // The buttons, each with its name above it.
@@ -500,6 +521,7 @@ public sealed class MainShellPage : ContentPage
         base.OnAppearing();
         _homeTop.Refresh();
         _scene.Refresh();
+        _boxes.Refresh();
         AttachRive();
         _timer ??= Dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(100);
@@ -512,6 +534,7 @@ public sealed class MainShellPage : ContentPage
     {
         _timer?.Stop();
         _scene.Pause();
+        _boxes.Pause();
         DetachRive();
         base.OnDisappearing();
     }
@@ -631,6 +654,17 @@ public sealed class MainShellPage : ContentPage
         var page = Provider.GetRequiredService<HomePage>();
         page.StartAction = HomeStartAction.Settings;
         await Navigation.PushAsync(page);
+    }
+
+    private Task OpenSearchAsync()
+    {
+        if (_search is null)
+        {
+            _search = new PokemonSearchPanel(_bank, Provider.GetRequiredService<IGameDataService>(), found => _boxes.SetMatches(found));
+            _pokemonPane.Add(_search);
+        }
+        _search.Open();
+        return Task.CompletedTask;
     }
 
     private Task SoonAsync(string name) =>
