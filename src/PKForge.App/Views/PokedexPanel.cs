@@ -166,6 +166,8 @@ public sealed class PokedexPanel : Grid
     private static Button Pill(string text, string back, Color fore) =>
         new() { Text = text, FontFamily = ShinyUi.FontName, FontSize = 15, BackgroundColor = Color.FromArgb(back), TextColor = fore, CornerRadius = 20, HeightRequest = 42 };
 
+    private Dictionary<string, Color>? _swatch;
+
     private void ShowList(Entry? entry, Func<string, IReadOnlyList<(string Text, Action Pick)>> build)
     {
         var list = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(12, 10) };
@@ -179,7 +181,17 @@ public sealed class PokedexPanel : Grid
                 {
                     BackgroundColor = Pink, StrokeThickness = 0, HeightRequest = 38, Padding = new Thickness(16, 0),
                     StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 19 },
-                    Content = new Label { Text = label, FontFamily = ShinyUi.FontName, FontSize = 14, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center },
+                    Content = _swatch is not null && _swatch.TryGetValue(label, out var swatch)
+                        ? new HorizontalStackLayout
+                        {
+                            Spacing = 12,
+                            Children =
+                            {
+                                new Border { BackgroundColor = swatch, WidthRequest = 22, HeightRequest = 22, Stroke = Colors.White, StrokeThickness = 2, VerticalOptions = LayoutOptions.Center, StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 4 } },
+                                new Label { Text = label, FontFamily = ShinyUi.FontName, FontSize = 14, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center },
+                            },
+                        }
+                        : new Label { Text = label, FontFamily = ShinyUi.FontName, FontSize = 14, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center },
                 };
                 var tap = new TapGestureRecognizer();
                 tap.Tapped += (_, _) =>
@@ -235,8 +247,12 @@ public sealed class PokedexPanel : Grid
     private static readonly (string Key, string Label)[] FormKinds =
         [("mega", "Méga-évolution"), ("gmax", "Gigamax"), ("regional", "Forme régionale"), ("other", "Autres formes")];
 
-    private void OpenColors() =>
+    private void OpenColors()
+    {
+        _swatch = (DexTable.Current?.ColorNames ?? []).ToDictionary(x => x.Value, x => Color.FromArgb(DexTable.ColorHex.GetValueOrDefault(x.Key, "#999999")));
         ShowList(null, _ => (DexTable.Current?.ColorNames ?? []).OrderBy(x => x.Key).Select(x => (x.Value, (Action)(() => _query.Color = x.Key))).ToList());
+        _swatch = null;
+    }
 
     private void OpenShapes() =>
         ShowList(null, _ => (DexTable.Current?.ShapeNames ?? []).OrderBy(x => x.Key).Select(x => (x.Value, (Action)(() => _query.Shape = x.Key))).ToList());

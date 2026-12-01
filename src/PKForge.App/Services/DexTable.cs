@@ -26,6 +26,16 @@ public sealed class DexTable
     public HashSet<int> GenderDifference { get; } = [];
     public Dictionary<int, HashSet<string>> FormKinds { get; } = [];
     public Dictionary<int, string> SpeciesSlug { get; } = [];
+
+    /// <summary>The colours of PokeAPI (id → display colour of the small square in the search).</summary>
+    public static readonly IReadOnlyDictionary<int, string> ColorHex = new Dictionary<int, string>
+    {
+        [1] = "#303030", [2] = "#3B7DDD", [3] = "#8B5A2B", [4] = "#9A9A9A", [5] = "#4CAF50",
+        [6] = "#F48FB1", [7] = "#8E5BC7", [8] = "#E53935", [9] = "#F5F5F5", [10] = "#F9D84A",
+    };
+
+    /// <summary>Forms that only change the look (Arceus and Silvally types, Unown letters, Vivillon patterns...): species → (slug, form id, French name or null).</summary>
+    public Dictionary<int, List<(string Slug, string FormId, string? NameFr)>> Cosmetic { get; } = [];
     public Dictionary<int, (int Type1, int Type2)> PokemonTypes { get; } = [];
     public Dictionary<int, int[]> PokemonStats { get; } = [];
     public Dictionary<int, (double Height, double Weight)> PokemonSize { get; } = [];
@@ -38,8 +48,10 @@ public sealed class DexTable
         {
             var species = await CsvAsync("pokemon_species.csv");
             var pokemon = await CsvAsync("pokemon.csv");
-            var colors = await CsvAsync("pokemon_color_names.csv");
-            var shapes = await CsvAsync("pokemon_shape_names.csv");
+            var colors = await OptionalAsync("pokemon_color_names.csv");
+            var shapes = await OptionalAsync("pokemon_shape_prose.csv");
+            var formRows = await OptionalAsync("pokemon_forms.csv");
+            var formNames = await OptionalAsync("pokemon_form_names.csv");
             var types = await OptionalAsync("pokemon_types.csv");
             var stats = await OptionalAsync("pokemon_stats.csv");
             var table = new DexTable();
@@ -90,6 +102,24 @@ public sealed class DexTable
                 if (r.Length < 3 || !int.TryParse(r[0], out var id) || !int.TryParse(r[1], out var stat) || !int.TryParse(r[2], out var value) || stat is < 1 or > 6) continue;
                 if (!table.PokemonStats.TryGetValue(id, out var list)) table.PokemonStats[id] = list = new int[6];
                 list[stat - 1] = value;
+            }
+            var speciesOf = new Dictionary<int, int>();
+            var defaultPokemon = new HashSet<int>();
+            foreach (var r in pokemon.Skip(1))
+            {
+                if (r.Length < 8 || !int.TryParse(r[0], out var pid) || !int.TryParse(r[2], out var psp)) continue;
+                speciesOf[pid] = psp;
+                if (r[7] == "1") defaultPokemon.Add(pid);
+            }
+            var frenchForm = new Dictionary<int, string>();
+            foreach (var r in formNames.Skip(1))
+                if (r.Length >= 3 && r[1] == "5" && int.TryParse(r[0], out var fid) && r[2].Length > 0) frenchForm[fid] = r[2];
+            foreach (var r in formRows.Skip(1))
+            {
+                if (r.Length < 8 || !int.TryParse(r[0], out var fid) || !int.TryParse(r[3], out var pid)) continue;
+                if (r[2].Length == 0 || r[5] == "1" || r[7] == "1" || !defaultPokemon.Contains(pid) || !speciesOf.TryGetValue(pid, out var fsp)) continue;
+                if (!table.Cosmetic.TryGetValue(fsp, out var cosmetic)) table.Cosmetic[fsp] = cosmetic = [];
+                cosmetic.Add((r[1], r[2], frenchForm.GetValueOrDefault(fid)));
             }
             foreach (var r in colors.Skip(1))
                 if (r.Length >= 3 && r[1] == "5" && int.TryParse(r[0], out var id)) table.ColorNames[id] = Capital(r[2]);

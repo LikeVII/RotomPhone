@@ -11,7 +11,7 @@ public sealed record DexDetail(
     Dictionary<string, Dictionary<string, string>> Texts, int GenderRate, EvoNode Evolution, List<DexForm> Forms);
 
 /// <summary>One form of a species (normal, Mega, regional...): its own picture, types, stats, size, weight and abilities. PokemonId is the id of the form on PokeAPI (used for its artwork).</summary>
-public sealed record DexForm(string Slug, int PokemonId, string Label, int Type1, int Type2, int[] Stats, double HeightM, double WeightKg, List<string> Abilities, string Hidden);
+public sealed record DexForm(string Slug, int PokemonId, string Label, int Type1, int Type2, int[] Stats, double HeightM, double WeightKg, List<string> Abilities, string Hidden, bool NoArt = false);
 
 /// <summary>Fetches the online part of the Pokédex (PokeAPI) once per species and keeps it on the phone.</summary>
 public static class DexInfo
@@ -23,7 +23,7 @@ public static class DexInfo
 
     public static async Task<DexDetail?> GetAsync(int species)
     {
-        var cache = Path.Combine(Folder, $"{species}_v2.json");
+        var cache = Path.Combine(Folder, $"{species}_v3.json");
         try
         {
             if (File.Exists(cache))
@@ -74,7 +74,7 @@ public static class DexInfo
                     var id = IdOf(pokemon);
                     using var doc = id == species ? null : await FetchAsync($"pokemon/{id}").ConfigureAwait(false);
                     var r = (doc ?? pokemonDoc).RootElement;
-                    if (r.GetProperty("sprites").GetProperty("other").GetProperty("official-artwork").GetProperty("front_default").ValueKind != JsonValueKind.String) continue;
+                    var noArt = r.GetProperty("sprites").GetProperty("other").GetProperty("official-artwork").GetProperty("front_default").ValueKind != JsonValueKind.String;
                     var typeIds = new List<int>();
                     foreach (var t in r.GetProperty("types").EnumerateArray())
                         typeIds.Add(Array.IndexOf(TypeSlugs, t.GetProperty("type").GetProperty("name").GetString()));
@@ -88,7 +88,7 @@ public static class DexInfo
                         else normal.Add(name);
                     }
                     forms.Add(new DexForm(slug, id, FormLabel(slug, speciesSlug), Math.Max(0, typeIds[0]), Math.Max(0, typeIds.Count > 1 ? typeIds[1] : typeIds[0]),
-                        stats, r.GetProperty("height").GetInt32() / 10.0, r.GetProperty("weight").GetInt32() / 10.0, normal, hiddenName));
+                        stats, r.GetProperty("height").GetInt32() / 10.0, r.GetProperty("weight").GetInt32() / 10.0, normal, hiddenName, noArt));
                 }
                 catch (Exception error)
                 {

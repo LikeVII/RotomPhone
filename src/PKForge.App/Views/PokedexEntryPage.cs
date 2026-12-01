@@ -222,9 +222,14 @@ public sealed class PokedexEntryView : SKCanvasView
         return null;
     }
 
-    private SKImage? Artwork(int pokemonId, bool shiny, bool female = false, string? custom = null)
+    private readonly HashSet<string> _artMissing = [];
+
+    private static string ArtKey(int pokemonId, bool shiny, bool female, string? custom, bool onlyCustom) =>
+        $"{pokemonId}{(female ? "f" : "")}{(shiny ? "s" : "")}{(onlyCustom ? "o" : "")}{(custom is not null && !shiny ? "c" + custom : "")}";
+
+    private SKImage? Artwork(int pokemonId, bool shiny, bool female = false, string? custom = null, bool onlyCustom = false)
     {
-        var key = $"{pokemonId}{(female ? "f" : "")}{(shiny ? "s" : "")}{(custom is not null && !shiny ? "c" + custom : "")}";
+        var key = ArtKey(pokemonId, shiny, female, custom, onlyCustom);
         if (_art.TryGetValue(key, out var image)) return image;
         if (!_artLoading.Add(key)) return null;
         _ = Task.Run(async () =>
@@ -247,7 +252,7 @@ public sealed class PokedexEntryView : SKCanvasView
                         // no picture of yours for this one: use the online artwork
                     }
                 }
-                if (loaded is null && await DexArt.GetAsync(pokemonId, shiny, female) is { } path)
+                if (loaded is null && !onlyCustom && await DexArt.GetAsync(pokemonId, shiny, female) is { } path)
                 {
                     using var bitmap = SKBitmap.Decode(path);
                     if (bitmap is not null) loaded = SKImage.FromBitmap(bitmap);
@@ -260,6 +265,7 @@ public sealed class PokedexEntryView : SKCanvasView
             MainThread.BeginInvokeOnMainThread(() =>
             {
                 if (loaded is not null) _art[key] = loaded;
+                else _artMissing.Add(key);
                 _artLoading.Remove(key);
                 InvalidateSurface();
             });
@@ -313,7 +319,7 @@ public sealed class PokedexEntryView : SKCanvasView
 
     private float DrawPage(SKCanvas canvas, DexLine entry, DexDetail? detail, bool failed, bool live)
     {
-        var forms = detail?.Forms is { Count: > 0 } f0 ? f0 : null;
+        var forms = FormsFor(entry, detail);
         var formIndex = live && forms is not null ? Math.Clamp(_form, 0, forms.Count - 1) : 0;
         var form = forms?[formIndex];
         var shiny = live && _shiny;
@@ -386,13 +392,15 @@ public sealed class PokedexEntryView : SKCanvasView
         canvas.DrawRoundRect(new SKRect(20f, 232f, 1060f, 833f), 24f, 24f, glass);
         var homeFemale = isFemale && (form is null || !form.Slug.EndsWith("-female", StringComparison.Ordinal));
         var custom = homeFemale ? $"{entry.Number:0000}_female" : form?.Slug;
-        if (Artwork(pokemonId, shiny, homeFemale, custom) is { } art)
+        var noArt = form?.NoArt == true && !homeFemale;
+        if (Artwork(pokemonId, shiny, homeFemale, custom, noArt) is { } art)
         {
             var scale = Math.Min(512f / art.Width, 512f / art.Height);
             var w = art.Width * scale;
             var h = art.Height * scale;
             canvas.DrawImage(art, new SKRect(540f - w / 2f, 488f - h / 2f, 540f + w / 2f, 488f + h / 2f), Smooth);
         }
+        else if (_artMissing.Contains(ArtKey(pokemonId, shiny, homeFemale, custom, noArt))) Text("Artwork introuvable", 540f, 500f, 42f, white);
         if (forms is { Count: > 1 })
         {
             var count = forms.Count;
@@ -591,7 +599,12 @@ public sealed class PokedexEntryView : SKCanvasView
             {
                 var i = others[n];
                 var cell = new SKRect(52f + n % 3 * 363f, y + n / 3 * 300f, 302f + n % 3 * 363f, y + n / 3 * 300f + 250f);
-                if (Artwork(forms[i].PokemonId, shiny, false, forms[i].Slug) is { } fa)
+                var formNoArt = forms[i].NoArt;
+                if (Artwork(forms[i].PokemonId, shiny, false, forms[i].Slug, formNoArt) is not { } fa)
+                {
+                    if (_artMissing.Contains(ArtKey(forms[i].PokemonId, shiny, false, forms[i].Slug, formNoArt))) Text("Artwork introuvable", cell.MidX, cell.MidY + 10f, 26f, white);
+                }
+                else
                 {
                     var scale = Math.Min(cell.Width / fa.Width, cell.Height / fa.Height);
                     var w = fa.Width * scale;
@@ -905,9 +918,51 @@ public sealed class PokedexEntryView : SKCanvasView
         InvalidateSurface();
     }
 
+    private readonly Dictionary<int, List<DexForm>> _formCache = [];
+    private bool _formCacheTable;
+
+    private static readonly string[] TypeNamesFr =
+    [
+        "Normal", "Combat", "Vol", "Poison", "Sol", "Roche", "Insecte", "Spectre", "Acier",
+        "Feu", "Eau", "Plante", "Électrik", "Psy", "Glace", "Dragon", "Ténèbres", "Fée",
+    ];
+
+    /// <summary>The forms of a species: the ones with their own data from PokeAPI, then the cosmetic ones (Arceus and Silvally types, Unown letters...), which show "Artwork introuvable" until a picture exists.</summary>
+    private List<DexForm>? FormsFor(DexLine entry, DexDetail? detail)
+    {
+        if (detail is null) return null;
+        var table = DexTable.Current;
+        if (_formCacheTable != (table is not null))
+        {
+            _formCache.Clear();
+            _formCacheTable = table is not null;
+        }
+        if (_formCache.TryGetValue(entry.Number, out var cached)) return cached.Count > 0 ? cached : null;
+        var list = new List<DexForm>(detail.Forms ?? []);
+        if (table is not null && table.Cosmetic.TryGetValue(entry.Number, out var extra))
+        {
+            var baseForm = list.Count > 0 ? list[0] : null;
+            foreach (var (slug, formId, nameFr) in extra)
+            {
+                if (list.Any(f => f.Slug == slug)) continue;
+                var typeIndex = Array.IndexOf(TypeFiles, formId);
+                var typed = entry.Number is 493 or 773 && typeIndex >= 0;
+                var label = nameFr
+                    ?? (typed ? "Type " + TypeNamesFr[typeIndex]
+                    : formId == "exclamation" ? "!" : formId == "question" ? "?" : formId.Length == 1 ? formId.ToUpperInvariant()
+                    : char.ToUpperInvariant(formId[0]) + formId[1..].Replace('-', ' '));
+                list.Add(new DexForm(slug, entry.Number, label, typed ? typeIndex : baseForm?.Type1 ?? entry.Type1, typed ? typeIndex : baseForm?.Type2 ?? entry.Type2,
+                    baseForm?.Stats ?? entry.Stats, baseForm?.HeightM ?? detail.HeightM, baseForm?.WeightKg ?? detail.WeightKg,
+                    baseForm?.Abilities ?? [], baseForm?.Hidden ?? "", true));
+            }
+        }
+        _formCache[entry.Number] = list;
+        return list.Count > 0 ? list : null;
+    }
+
     private void PickSex(bool female, int target)
     {
-        var forms = Detail?.Forms;
+        var forms = FormsFor(Entry, Detail);
         var onFemaleForm = forms is not null && _form < forms.Count && forms[_form].Slug.EndsWith("-female", StringComparison.Ordinal);
         if (target >= 0) _form = target;
         else if (!female && onFemaleForm) _form = 0;
