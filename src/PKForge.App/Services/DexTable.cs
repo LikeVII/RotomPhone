@@ -23,6 +23,9 @@ public sealed class DexTable
     public HashSet<int> GenderDifference { get; } = [];
     public Dictionary<int, HashSet<string>> FormKinds { get; } = [];
     public Dictionary<int, string> SpeciesSlug { get; } = [];
+    public Dictionary<int, (int Type1, int Type2)> PokemonTypes { get; } = [];
+    public Dictionary<int, int[]> PokemonStats { get; } = [];
+    public Dictionary<int, (double Height, double Weight)> PokemonSize { get; } = [];
     public Dictionary<int, List<(int Id, string Slug)>> Forms { get; } = [];
 
     public static async Task LoadAsync()
@@ -34,6 +37,8 @@ public sealed class DexTable
             var pokemon = await CsvAsync("pokemon.csv");
             var colors = await CsvAsync("pokemon_color_names.csv");
             var shapes = await CsvAsync("pokemon_shape_names.csv");
+            var types = await CsvAsync("pokemon_types.csv");
+            var stats = await CsvAsync("pokemon_stats.csv");
             var table = new DexTable();
             var slug = new Dictionary<int, string>();
             foreach (var r in species.Skip(1))
@@ -48,6 +53,7 @@ public sealed class DexTable
             foreach (var r in pokemon.Skip(1))
             {
                 if (r.Length < 8 || !int.TryParse(r[0], out var id) || !int.TryParse(r[2], out var sp)) continue;
+                if (double.TryParse(r[3], out var ph) && double.TryParse(r[4], out var pw)) table.PokemonSize[id] = (ph / 10.0, pw / 10.0);
                 var isDefault = r[7] == "1";
                 if (isDefault)
                 {
@@ -67,6 +73,20 @@ public sealed class DexTable
                     if (!table.Forms.TryGetValue(sp, out var list)) table.Forms[sp] = list = [];
                     list.Add((id, name));
                 }
+            }
+            var typeSlots = new Dictionary<int, int[]>();
+            foreach (var r in types.Skip(1))
+            {
+                if (r.Length < 3 || !int.TryParse(r[0], out var id) || !int.TryParse(r[1], out var t) || !int.TryParse(r[2], out var slot) || slot is < 1 or > 2) continue;
+                if (!typeSlots.TryGetValue(id, out var pair)) typeSlots[id] = pair = [-1, -1];
+                pair[slot - 1] = t - 1;
+            }
+            foreach (var (id, pair) in typeSlots) table.PokemonTypes[id] = (Math.Max(0, pair[0]), pair[1] < 0 ? Math.Max(0, pair[0]) : pair[1]);
+            foreach (var r in stats.Skip(1))
+            {
+                if (r.Length < 3 || !int.TryParse(r[0], out var id) || !int.TryParse(r[1], out var stat) || !int.TryParse(r[2], out var value) || stat is < 1 or > 6) continue;
+                if (!table.PokemonStats.TryGetValue(id, out var list)) table.PokemonStats[id] = list = new int[6];
+                list[stat - 1] = value;
             }
             foreach (var r in colors.Skip(1))
                 if (r.Length >= 3 && r[1] == "5" && int.TryParse(r[0], out var id)) table.ColorNames[id] = Capital(r[2]);

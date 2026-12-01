@@ -29,49 +29,110 @@ public sealed class DexQuery
     public int Filters => (Name.Length > 0 ? 1 : 0) + (Registered is null ? 0 : 1) + (Type1 is null ? 0 : 1) + (Type2 is null ? 0 : 1)
         + (Ability is null ? 0 : 1) + (Color is null ? 0 : 1) + (Shape is null ? 0 : 1) + (FormKind is null ? 0 : 1) + (Generations.Count > 0 ? 1 : 0) + (Types.Count > 0 ? 1 : 0);
 
-    public List<DexLine> Apply(IReadOnlyList<DexLine> all, HashSet<int> registered)
+    /// <summary>The cards to show: one per species, plus one per Mega/Gigamax/regional form when asked, each with its own types, stats and size.</summary>
+    public List<DexCard> Apply(IReadOnlyList<DexLine> all, HashSet<int> registered)
     {
+        var table = DexTable.Current;
         IEnumerable<DexLine> found = all;
         var name = Name.Trim();
         if (name.Length > 0)
             found = found.Where(e => e.NameFr.Contains(name, StringComparison.OrdinalIgnoreCase) || e.NameEn.Contains(name, StringComparison.OrdinalIgnoreCase));
         if (Registered is { } wanted) found = found.Where(e => registered.Contains(e.Number) == wanted);
-        if (Type1 is { } t1) found = found.Where(e => e.Type1 == t1 - 1);
-        if (Type2 is { } t2) found = found.Where(e => e.Type2 == t2 - 1 && e.Type1 != e.Type2);
         if (Ability is { } ability) found = found.Where(e => e.Abilities.Contains(ability));
-        var table = DexTable.Current;
         if (table is not null)
         {
             if (Color is { } color) found = found.Where(e => table.Color.GetValueOrDefault(e.Number) == color);
             if (Shape is { } shape) found = found.Where(e => table.Shape.GetValueOrDefault(e.Number) == shape);
-            if (FormKind is { } kind) found = found.Where(e => table.FormKinds.TryGetValue(e.Number, out var kinds) && kinds.Contains(kind));
         }
         if (Generations.Count > 0) found = found.Where(e => Generations.Contains(e.Generation));
-        if (Types.Count > 0) found = found.Where(e => Types.Contains(e.Type1 + 1) || Types.Contains(e.Type2 + 1));
 
-        if (table is not null && Sort is DexSort.Height or DexSort.Weight)
+        var cards = new List<DexCard>();
+        var lineIndex = 0;
+        foreach (var line in found)
         {
-            var sizes = Sort == DexSort.Height ? table.Height : table.Weight;
-            double Size(DexLine e) => sizes.GetValueOrDefault(e.Number);
-            return (Descending ? found.OrderByDescending(Size).ThenBy(e => e.Number) : found.OrderBy(Size).ThenBy(e => e.Number)).ToList();
+            var baseSize = table?.Height.GetValueOrDefault(line.Number) ?? 0;
+            var baseWeight = table?.Weight.GetValueOrDefault(line.Number) ?? 0;
+            var any = false;
+            var mine = new List<DexCard>();
+            if (FormKind is null) mine.Add(new DexCard(line, lineIndex, line.Number, "", line.NameFr, line.Type1, line.Type2, line.Stats, baseSize, baseWeight));
+            if ((ShowForms || FormKind is not null) && table is not null && table.Forms.TryGetValue(line.Number, out var forms))
+            {
+                var speciesSlug = table.SpeciesSlug.GetValueOrDefault(line.Number, "");
+                foreach (var (id, slug) in forms.OrderBy(f => f.Id))
+                {
+                    if (FormKind is { } wantedKind && KindOf(slug) != wantedKind) continue;
+                    var types = table.PokemonTypes.TryGetValue(id, out var tt) ? tt : (line.Type1, line.Type2);
+                    var stats = table.PokemonStats.TryGetValue(id, out var ss) ? ss : line.Stats;
+                    var size = table.PokemonSize.TryGetValue(id, out var sz) ? sz : (baseSize, baseWeight);
+                    mine.Add(new DexCard(line, lineIndex, id, slug, FormName(line.NameFr, slug, speciesSlug), types.Item1, types.Item2, stats, size.Item1, size.Item2));
+                }
+            }
+            foreach (var card in mine)
+            {
+                if (Type1 is { } t1 && card.Type1 != t1 - 1) continue;
+                if (Type2 is { } t2 && (card.Type2 != t2 - 1 || card.Type1 == card.Type2)) continue;
+                if (Types.Count > 0 && !Types.Contains(card.Type1 + 1) && !Types.Contains(card.Type2 + 1)) continue;
+                cards.Add(card);
+                any = true;
+            }
+            if (any) lineIndex++;
         }
 
-        Func<DexLine, int> key = Sort switch
+        Func<DexCard, double> key = Sort switch
         {
-            DexSort.Total => e => e.Total,
-            DexSort.Hp => e => e.Stats[0],
-            DexSort.Attack => e => e.Stats[1],
-            DexSort.Defense => e => e.Stats[2],
-            DexSort.SpAttack => e => e.Stats[3],
-            DexSort.SpDefense => e => e.Stats[4],
-            DexSort.Speed => e => e.Stats[5],
-            _ => e => e.Number,
+            DexSort.Total => c => c.Stats.Sum(),
+            DexSort.Hp => c => c.Stats[0],
+            DexSort.Attack => c => c.Stats[1],
+            DexSort.Defense => c => c.Stats[2],
+            DexSort.SpAttack => c => c.Stats[3],
+            DexSort.SpDefense => c => c.Stats[4],
+            DexSort.Speed => c => c.Stats[5],
+            DexSort.Height => c => c.Height,
+            DexSort.Weight => c => c.Weight,
+            _ => c => c.Line.Number,
         };
-        if (Sort == DexSort.Name)
-            return (Descending ? found.OrderByDescending(e => e.NameFr, StringComparer.CurrentCultureIgnoreCase) : found.OrderBy(e => e.NameFr, StringComparer.CurrentCultureIgnoreCase)).ToList();
-        return (Descending ? found.OrderByDescending(key).ThenBy(e => e.Number) : found.OrderBy(key).ThenBy(e => e.Number)).ToList();
+        IOrderedEnumerable<DexCard> ordered = Sort == DexSort.Name
+            ? (Descending ? cards.OrderByDescending(c => c.Line.NameFr, StringComparer.CurrentCultureIgnoreCase) : cards.OrderBy(c => c.Line.NameFr, StringComparer.CurrentCultureIgnoreCase))
+            : (Descending ? cards.OrderByDescending(key) : cards.OrderBy(key));
+        var result = ordered.ThenBy(c => c.Line.Number).ThenBy(c => c.PokemonId == c.Line.Number ? 0 : 1).ThenBy(c => c.PokemonId).ToList();
+        // The page of a Pokémon moves between the species in this order: number them again.
+        var lines = new List<DexLine>();
+        var indices = new Dictionary<int, int>();
+        for (var i = 0; i < result.Count; i++)
+        {
+            var species = result[i].Line.Number;
+            if (!indices.TryGetValue(species, out var at)) { at = lines.Count; indices[species] = at; lines.Add(result[i].Line); }
+            result[i] = result[i] with { LineIndex = at };
+        }
+        return result;
+    }
+
+    private static string KindOf(string slug) =>
+        slug.Contains("-mega") || slug.EndsWith("-primal", StringComparison.Ordinal) ? "mega"
+        : slug.Contains("-gmax") ? "gmax"
+        : "regional";
+
+    public static string FormName(string name, string slug, string speciesSlug)
+    {
+        var suffix = slug.StartsWith(speciesSlug, StringComparison.Ordinal) ? slug[speciesSlug.Length..].Trim('-') : slug;
+        return suffix switch
+        {
+            "mega" => "Méga-" + name,
+            "mega-x" => "Méga-" + name + " X",
+            "mega-y" => "Méga-" + name + " Y",
+            "primal" => "Primo-" + name,
+            "gmax" => name + " Gigamax",
+            "alola" => name + " d'Alola",
+            "galar" => name + " de Galar",
+            "hisui" => name + " de Hisui",
+            "paldea" => name + " de Paldea",
+            _ => name,
+        };
     }
 }
+
+/// <summary>One card of the grid: a species or one of its forms.</summary>
+public sealed record DexCard(DexLine Line, int LineIndex, int PokemonId, string Slug, string Name, int Type1, int Type2, int[] Stats, double Height, double Weight);
 
 /// <summary>
 /// The Pokédex screen: every Pokémon of the national Pokédex as a card (artwork, number, name and a Poké Ball when it is in the collection),
@@ -95,8 +156,6 @@ public sealed class PokedexView : SKCanvasView
     private readonly IBankService _bank;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly DexQuery _query = new();
-    private sealed record DexCard(DexLine Line, int LineIndex, int PokemonId, string Slug, string Name);
-
     private List<DexLine> _list = [];
     private List<DexCard> _cards = [];
     private HashSet<int> _registered = [];
@@ -165,18 +224,11 @@ public sealed class PokedexView : SKCanvasView
     /// <summary>Applies the query again (after a change of search, filter or sort).</summary>
     public void Rebuild()
     {
-        _list = _query.Apply(DexCatalog.All, _registered);
-        var cards = new List<DexCard>();
-        var table = DexTable.Current;
-        for (var i = 0; i < _list.Count; i++)
-        {
-            var line = _list[i];
-            cards.Add(new DexCard(line, i, line.Number, "", line.NameFr));
-            if (!_query.ShowForms || table is null || !table.Forms.TryGetValue(line.Number, out var forms)) continue;
-            var speciesSlug = table.SpeciesSlug.GetValueOrDefault(line.Number, "");
-            foreach (var (id, slug) in forms.OrderBy(f => f.Id))
-                cards.Add(new DexCard(line, i, id, slug, FormName(line.NameFr, slug, speciesSlug)));
-        }
+        var cards = _query.Apply(DexCatalog.All, _registered);
+        var lines = new List<DexLine>();
+        foreach (var card in cards)
+            if (card.LineIndex == lines.Count) lines.Add(card.Line);
+        _list = lines;
         _cards = cards;
         _scroll = Math.Clamp(_scroll, 0f, MaxScroll);
         InvalidateSurface();
@@ -189,24 +241,6 @@ public sealed class PokedexView : SKCanvasView
     }
 
     // ── Pictures ─────────────────────────────────────────────────────────────
-
-    private static string FormName(string name, string slug, string speciesSlug)
-    {
-        var suffix = slug.StartsWith(speciesSlug, StringComparison.Ordinal) ? slug[speciesSlug.Length..].Trim('-') : slug;
-        return suffix switch
-        {
-            "mega" => "Méga-" + name,
-            "mega-x" => "Méga-" + name + " X",
-            "mega-y" => "Méga-" + name + " Y",
-            "primal" => "Primo-" + name,
-            "gmax" => name + " Gigamax",
-            "alola" => name + " d'Alola",
-            "galar" => name + " de Galar",
-            "hisui" => name + " de Hisui",
-            "paldea" => name + " de Paldea",
-            _ => name,
-        };
-    }
 
     private SKImage? Artwork(int species)
     {

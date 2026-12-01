@@ -12,7 +12,7 @@ public sealed class PokedexEntryPage : ContentPage
     {
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
-        var view = new PokedexEntryView(list, index, formSlug) { Close = () => _ = Navigation.PopAsync() };
+        var view = new PokedexEntryView(list, index, formSlug) { OpenMoves = (id, name) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name)), Close = () => _ = Navigation.PopAsync() };
         Content = view;
     }
 }
@@ -113,6 +113,8 @@ public sealed class PokedexEntryView : SKCanvasView
     }
 
     public Action? Close { get; set; }
+
+    public Action<int, string>? OpenMoves { get; set; }
 
     private DexLine Entry => _list[_index];
 
@@ -508,7 +510,9 @@ public sealed class PokedexEntryView : SKCanvasView
             Draw(Pok + icon, new SKRect(x + 38f, 1637f, x + 38f + (icon == "icon_moves.png" ? 40f : 24f), 1673f));
             Text(title, x + 190f, 1666f, 26f, white);
             var name = title;
-            Hit(rect, () => _ = Application.Current?.Windows.FirstOrDefault()?.Page?.DisplayAlertAsync("Bientôt", $"« {name} » n'existe pas encore.", "OK"));
+            var species = entry.NameFr;
+            if (icon == "icon_moves.png") Hit(rect, () => OpenMoves?.Invoke(pokemonId, species));
+            else Hit(rect, () => _ = Application.Current?.Windows.FirstOrDefault()?.Page?.DisplayAlertAsync("Bientôt", $"« {name} » n'existe pas encore.", "OK"));
         }
 
         // Abilities: the normal ones, then the hidden one last.
