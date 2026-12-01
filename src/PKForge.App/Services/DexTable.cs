@@ -14,6 +14,9 @@ public sealed class DexTable
 
     public static event Action? Loaded;
 
+    /// <summary>Why the tables could not be loaded the last time (shown to the person when a filter needs them).</summary>
+    public static string? LastError { get; private set; }
+
     public Dictionary<int, double> Height { get; } = [];
     public Dictionary<int, double> Weight { get; } = [];
     public Dictionary<int, int> Color { get; } = [];
@@ -37,8 +40,8 @@ public sealed class DexTable
             var pokemon = await CsvAsync("pokemon.csv");
             var colors = await CsvAsync("pokemon_color_names.csv");
             var shapes = await CsvAsync("pokemon_shape_names.csv");
-            var types = await CsvAsync("pokemon_types.csv");
-            var stats = await CsvAsync("pokemon_stats.csv");
+            var types = await OptionalAsync("pokemon_types.csv");
+            var stats = await OptionalAsync("pokemon_stats.csv");
             var table = new DexTable();
             var slug = new Dictionary<int, string>();
             foreach (var r in species.Skip(1))
@@ -97,8 +100,22 @@ public sealed class DexTable
         }
         catch (Exception error)
         {
+            LastError = error.Message;
             AppLog.Warn("dex", $"Tables unavailable: {error.Message}");
             Interlocked.Exchange(ref _started, 0);
+        }
+    }
+
+    private static async Task<List<string[]>> OptionalAsync(string file)
+    {
+        try
+        {
+            return await CsvAsync(file);
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("dex", $"{file} unavailable: {error.Message}");
+            return [];
         }
     }
 

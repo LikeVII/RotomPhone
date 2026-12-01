@@ -303,7 +303,17 @@ public sealed class PokedexPanel : Grid
         }
         _content.Add(types);
 
-        var showForms = Toggle("Afficher les formes (Méga, Gigamax, régionales)", _query.ShowForms, () => { _query.ShowForms = !_query.ShowForms; Changed(); });
+        var showForms = Toggle("Afficher les formes (Méga, Gigamax, régionales)", _query.ShowForms, () =>
+        {
+            if (DexTable.Current is null)
+            {
+                _ = DexTable.LoadAsync();
+                _ = Application.Current?.Windows.FirstOrDefault()?.Page?.DisplayAlertAsync("Formes", "La liste des formes n'est pas encore chargée" + (DexTable.LastError is { } why ? $" ({why})" : "") + ". Vérifie la connexion puis réessaie.", "OK");
+                return;
+            }
+            _query.ShowForms = !_query.ShowForms;
+            Changed();
+        });
         _content.Add(showForms);
         _content.Add(Section("Trier par"));
         var sorts = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };

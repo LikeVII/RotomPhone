@@ -8,11 +8,11 @@ namespace PKForge.App.Views;
 /// <summary>The page of one Pokémon: swipe left or right for the previous or next one in the list, tap Quitter to go back.</summary>
 public sealed class PokedexEntryPage : ContentPage
 {
-    public PokedexEntryPage(IReadOnlyList<DexLine> list, int index, string? formSlug = null)
+    public PokedexEntryPage(IReadOnlyList<DexLine> list, int index, string? formSlug = null, Func<int, HashSet<int>>? knownMoves = null)
     {
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
-        var view = new PokedexEntryView(list, index, formSlug) { OpenMoves = (id, name) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name)), Close = () => _ = Navigation.PopAsync() };
+        var view = new PokedexEntryView(list, index, formSlug) { OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
         Content = view;
     }
 }
@@ -81,8 +81,6 @@ public sealed class PokedexEntryView : SKCanvasView
     private bool _picker;
     private bool _female;
     private string? _pendingSlug;
-    private readonly Dictionary<string, string> _trans = [];
-    private readonly HashSet<string> _transAsked = [];
     private float _offset;
     private bool _animating;
 
@@ -114,7 +112,7 @@ public sealed class PokedexEntryView : SKCanvasView
 
     public Action? Close { get; set; }
 
-    public Action<int, string>? OpenMoves { get; set; }
+    public Action<int, string, int>? OpenMoves { get; set; }
 
     private DexLine Entry => _list[_index];
 
@@ -449,17 +447,7 @@ public sealed class PokedexEntryView : SKCanvasView
             else
             {
                 var foreign = detail.Texts.GetValueOrDefault(other)?.GetValueOrDefault(current.Version) ?? "";
-                var tkey = $"{entry.Number}:{current.Version}";
-                if (_lang == "fr" && foreign.Length > 0)
-                {
-                    if (_trans.TryGetValue(tkey, out var translated)) body = translated + " (traduit automatiquement)";
-                    else
-                    {
-                        body = foreign + " (texte en anglais)";
-                        Translate(entry.Number, current.Version, foreign, tkey);
-                    }
-                }
-                else body = foreign + " (texte en français)";
+                body = foreign.Length == 0 ? "" : foreign + (_lang == "fr" ? " (texte en anglais : pas de texte français pour ce jeu)" : " (texte en français)");
             }
         }
         font.Size = 34f;
@@ -511,7 +499,7 @@ public sealed class PokedexEntryView : SKCanvasView
             Text(title, x + 190f, 1666f, 26f, white);
             var name = title;
             var species = entry.NameFr;
-            if (icon == "icon_moves.png") Hit(rect, () => OpenMoves?.Invoke(pokemonId, species));
+            if (icon == "icon_moves.png") Hit(rect, () => OpenMoves?.Invoke(pokemonId, species, entry.Number));
             else Hit(rect, () => _ = Application.Current?.Windows.FirstOrDefault()?.Page?.DisplayAlertAsync("Bientôt", $"« {name} » n'existe pas encore.", "OK"));
         }
 
@@ -925,21 +913,6 @@ public sealed class PokedexEntryView : SKCanvasView
         else if (!female && onFemaleForm) _form = 0;
         _female = female;
         InvalidateSurface();
-    }
-
-    private void Translate(int species, string version, string english, string key)
-    {
-        if (!_transAsked.Add(key)) return;
-        _ = Task.Run(async () =>
-        {
-            var text = await DexInfo.TranslateAsync(species, version, english).ConfigureAwait(false);
-            if (text is null) return;
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                _trans[key] = text;
-                InvalidateSurface();
-            });
-        });
     }
 
     private static HashSet<string>? GamesOf(string? slug)

@@ -113,7 +113,7 @@ public sealed class MainShellPage : ContentPage
         for (var i = 0; i < 3; i++) _strip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         _dex = new PokedexView(bank)
         {
-            OpenEntry = (list, index, slug) => _ = Navigation.PushAsync(new PokedexEntryPage(list, index, slug)),
+            OpenEntry = (list, index, slug) => _ = Navigation.PushAsync(new PokedexEntryPage(list, index, slug, KnownMoves)),
             DragBegan = BeginPan,
             DragMoved = MovePan,
             DragEnded = total => EndPan(total),
@@ -690,6 +690,27 @@ public sealed class MainShellPage : ContentPage
         }
         _search.Open();
         return Task.CompletedTask;
+    }
+
+    /// <summary>The moves currently known by the Pokémon of a species in the collection (a move is "registered" when one of them has it).</summary>
+    private HashSet<int> KnownMoves(int species)
+    {
+        var moves = new HashSet<int>();
+        try
+        {
+            foreach (var entry in _bank.GetAll().Where(e => e.Info.Species == species))
+            {
+                var pk = PKHeX.Core.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                if (pk is null) continue;
+                foreach (var move in new[] { pk.Move1, pk.Move2, pk.Move3, pk.Move4 })
+                    if (move > 0) moves.Add(move);
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("dex", $"Could not read the moves of the collection: {error.Message}");
+        }
+        return moves;
     }
 
     private Task OpenDexPanel(DexPanelMode mode)

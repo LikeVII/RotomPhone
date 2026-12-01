@@ -28,6 +28,10 @@ public sealed class PokedexMovesPage : ContentPage
     private static readonly string[] CategoryFiles = ["", "status", "physical", "special"];
 
     private readonly int _pokemonId;
+    private readonly int _species;
+    private readonly Func<int, HashSet<int>>? _known;
+    private HashSet<int> _knownMoves = [];
+    private bool? _registered;
     private readonly string _name;
     private List<LearnEntry> _learnset = [];
     private string _method = "level-up";
@@ -44,9 +48,11 @@ public sealed class PokedexMovesPage : ContentPage
     private readonly Label _generationPill;
     private readonly Grid _sheet = new() { IsVisible = false };
 
-    public PokedexMovesPage(int pokemonId, string name)
+    public PokedexMovesPage(int pokemonId, string name, int species, Func<int, HashSet<int>>? known = null)
     {
         _pokemonId = pokemonId;
+        _species = species;
+        _known = known;
         _name = name;
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
@@ -129,6 +135,7 @@ public sealed class PokedexMovesPage : ContentPage
             return;
         }
         _learnset = learnset;
+        if (_known is not null) _knownMoves = await Task.Run(() => _known(_species));
         SetMethod(_method);
     }
 
@@ -173,6 +180,14 @@ public sealed class PokedexMovesPage : ContentPage
             BuildSearch();
             Refresh();
         }, () => { _search = ""; BuildSearch(); Refresh(); }));
+        _searchBox.Add(SearchRow("Enregistré ?", _registered is { } reg ? (reg ? "Oui" : "Non") : null, async () =>
+        {
+            var choice = await DisplayActionSheetAsync("Enregistré ?", "Annuler", null, "Oui", "Non");
+            if (choice is not ("Oui" or "Non")) return;
+            _registered = choice == "Oui";
+            BuildSearch();
+            Refresh();
+        }, () => { _registered = null; BuildSearch(); Refresh(); }));
         _searchBox.Add(SearchRow("Type", _type >= 0 ? TypeLabels[_type] : null, async () =>
         {
             var choice = await DisplayActionSheetAsync("Type", "Annuler", null, TypeLabels);
@@ -228,6 +243,7 @@ public sealed class PokedexMovesPage : ContentPage
             .Select(l => (Entry: l, Move: DexMoves.Move(l.MoveId)))
             .Where(x => x.Move is not null)
             .Where(x => _search.Length == 0 || x.Move!.NameFr.Contains(_search, StringComparison.OrdinalIgnoreCase))
+            .Where(x => _registered is not { } wanted || _knownMoves.Contains(x.Move!.Id) == wanted)
             .Where(x => _type < 0 || x.Move!.Type == _type)
             .Where(x => _category == 0 || x.Move!.Category == _category)
             .OrderBy(x => _method == "level-up" ? x.Entry.Level : 0)
@@ -237,12 +253,14 @@ public sealed class PokedexMovesPage : ContentPage
         foreach (var (entry, move) in items)
         {
             var m = move!;
-            var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(14, 0), ColumnDefinitions = { new ColumnDefinition(54), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) } };
-            grid.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync($"rotomphone/shell/home_type_{TypeFiles[m.Type]}.png").GetAwaiter().GetResult()), WidthRequest = 44, HeightRequest = 44, VerticalOptions = LayoutOptions.Center }, 0);
-            grid.Add(new Label { Text = m.NameFr, FontFamily = ShinyUi.FontName, FontSize = 19, TextColor = Ink, VerticalOptions = LayoutOptions.Center }, 1);
-            if (_method == "level-up") grid.Add(new Label { Text = entry.Level > 0 ? $"N. {entry.Level}" : "—", FontFamily = ShinyUi.FontName, FontSize = 16, TextColor = Red, VerticalOptions = LayoutOptions.Center }, 2);
+            var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(14, 0), ColumnDefinitions = { new ColumnDefinition(30), new ColumnDefinition(54), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) } };
+            if (_knownMoves.Contains(m.Id))
+                grid.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/balls/ball_poke.png").GetAwaiter().GetResult()), WidthRequest = 26, HeightRequest = 26, VerticalOptions = LayoutOptions.Center }, 0);
+            grid.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync($"rotomphone/shell/home_type_{TypeFiles[m.Type]}.png").GetAwaiter().GetResult()), WidthRequest = 44, HeightRequest = 44, VerticalOptions = LayoutOptions.Center }, 1);
+            grid.Add(new Label { Text = m.NameFr, FontFamily = ShinyUi.FontName, FontSize = 19, TextColor = Ink, VerticalOptions = LayoutOptions.Center }, 2);
+            if (_method == "level-up") grid.Add(new Label { Text = entry.Level > 0 ? $"N. {entry.Level}" : "—", FontFamily = ShinyUi.FontName, FontSize = 16, TextColor = Red, VerticalOptions = LayoutOptions.Center }, 3);
             if (m.Category is >= 1 and <= 3)
-                grid.Add(new Image { Source = Asset($"move_category_{CategoryFiles[m.Category]}.png"), WidthRequest = 66, HeightRequest = 32, VerticalOptions = LayoutOptions.Center }, 3);
+                grid.Add(new Image { Source = Asset($"move_category_{CategoryFiles[m.Category]}.png"), WidthRequest = 66, HeightRequest = 32, VerticalOptions = LayoutOptions.Center }, 4);
             var row = new Border
             {
                 BackgroundColor = Colors.White, StrokeThickness = 0, HeightRequest = 62,
