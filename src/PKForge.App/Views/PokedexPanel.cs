@@ -303,6 +303,8 @@ public sealed class PokedexPanel : Grid
         }
         _content.Add(types);
 
+        var showForms = Toggle("Afficher les formes (Méga, Gigamax, régionales)", _query.ShowForms, () => { _query.ShowForms = !_query.ShowForms; Changed(); });
+        _content.Add(showForms);
         _content.Add(Section("Trier par"));
         var sorts = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };
         foreach (var (sort, label) in Sorts)

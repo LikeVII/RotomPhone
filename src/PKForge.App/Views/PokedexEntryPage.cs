@@ -8,11 +8,11 @@ namespace PKForge.App.Views;
 /// <summary>The page of one Pokémon: swipe left or right for the previous or next one in the list, tap Quitter to go back.</summary>
 public sealed class PokedexEntryPage : ContentPage
 {
-    public PokedexEntryPage(IReadOnlyList<DexLine> list, int index)
+    public PokedexEntryPage(IReadOnlyList<DexLine> list, int index, string? formSlug = null)
     {
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
-        var view = new PokedexEntryView(list, index) { Close = () => _ = Navigation.PopAsync() };
+        var view = new PokedexEntryView(list, index, formSlug) { Close = () => _ = Navigation.PopAsync() };
         Content = view;
     }
 }
@@ -80,6 +80,7 @@ public sealed class PokedexEntryView : SKCanvasView
     private string? _version;
     private bool _picker;
     private bool _female;
+    private string? _pendingSlug;
     private readonly Dictionary<string, string> _trans = [];
     private readonly HashSet<string> _transAsked = [];
     private float _offset;
@@ -100,9 +101,10 @@ public sealed class PokedexEntryView : SKCanvasView
     private SKPoint _press, _finger;
     private bool _down, _moved, _vertical, _horizontal;
 
-    public PokedexEntryView(IReadOnlyList<DexLine> list, int index)
+    public PokedexEntryView(IReadOnlyList<DexLine> list, int index, string? formSlug = null)
     {
         _list = list;
+        _pendingSlug = string.IsNullOrEmpty(formSlug) ? null : formSlug;
         _index = Math.Clamp(index, 0, Math.Max(0, list.Count - 1));
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
@@ -152,6 +154,12 @@ public sealed class PokedexEntryView : SKCanvasView
                     if (detail is not null)
                     {
                         _details[species] = detail;
+                        if (_pendingSlug is not null && Entry.Number == species)
+                        {
+                            var at = detail.Forms.FindIndex(f => f.Slug == _pendingSlug);
+                            if (at >= 0) _form = at;
+                            _pendingSlug = null;
+                        }
                         foreach (var related in Flatten(detail.Evolution)) Load(related);
                     }
                     else { _failed.Add(species); _asked.Remove(species); }
@@ -559,20 +567,19 @@ public sealed class PokedexEntryView : SKCanvasView
         Text("Résistances", 281f, y + 62f, 40f, white);
         Text("Faiblesses", 798f, y + 62f, 40f, white);
         var rows = Math.Max(1, Math.Max(weak.Count, resist.Count));
-        canvas.DrawLine(540f, y + 33f, 540f, y + 120f + rows * 56f, line);
+        canvas.DrawLine(540f, y + 33f, 540f, y + 120f + rows * 66f, line);
         void Column(List<KeyValuePair<int, float>> items, float left)
         {
             for (var i = 0; i < items.Count; i++)
             {
-                var top = y + 90f + i * 56f;
-                Draw($"{Pok}type_pill_{TypeFiles[items[i].Key]}.png", new SKRect(left, top, left + 188f, top + 38f));
-                var m = items[i].Value;
-                Text(m switch { 0f => "×0", 0.25f => "×¼", 0.5f => "×½", 4f => "×4", _ => "×2" }, left + 205f, top + 31f, 30f, white, SKTextAlign.Left);
+                var top = y + 90f + i * 66f;
+                var kind = items[i].Value switch { 0f => "x0", 0.25f => "x025", 0.5f => "x05", 4f => "x4", _ => "x2" };
+                Draw($"{Pok}mult_{TypeFiles[items[i].Key]}_{kind}.png", new SKRect(left, top, left + 255f, top + 55f));
             }
         }
-        Column(resist, 60f);
-        Column(weak, 580f);
-        y += 120f + rows * 56f;
+        Column(resist, 154f);
+        Column(weak, 671f);
+        y += 120f + rows * 66f;
         canvas.DrawLine(61f, y, 1019f, y, line);
         y += 24f;
 

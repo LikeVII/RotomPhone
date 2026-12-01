@@ -14,6 +14,7 @@ public sealed class DexQuery
 {
     public string Name { get; set; } = "";
     public bool? Registered { get; set; }
+    public bool ShowForms { get; set; }
     public int? Type1 { get; set; }
     public int? Type2 { get; set; }
     public int? Ability { get; set; }
@@ -94,7 +95,10 @@ public sealed class PokedexView : SKCanvasView
     private readonly IBankService _bank;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private readonly DexQuery _query = new();
+    private sealed record DexCard(DexLine Line, int LineIndex, int PokemonId, string Slug, string Name);
+
     private List<DexLine> _list = [];
+    private List<DexCard> _cards = [];
     private HashSet<int> _registered = [];
 
     private readonly Dictionary<int, SKImage> _art = [];
@@ -126,7 +130,7 @@ public sealed class PokedexView : SKCanvasView
     public DexQuery Query => _query;
 
     /// <summary>A card was tapped (the Pokémon page opens from here).</summary>
-    public Action<IReadOnlyList<DexLine>, int>? OpenEntry { get; set; }
+    public Action<IReadOnlyList<DexLine>, int, string>? OpenEntry { get; set; }
 
     public Action? DragBegan { get; set; }
 
@@ -134,7 +138,7 @@ public sealed class PokedexView : SKCanvasView
 
     public Action<double>? DragEnded { get; set; }
 
-    public int Count => _list.Count;
+    public int Count => _cards.Count;
 
     private float K => CanvasSize.Width > 0 ? CanvasSize.Width / DesignW : 1f;
 
@@ -142,7 +146,7 @@ public sealed class PokedexView : SKCanvasView
 
     private float ViewHeight => CanvasSize.Height / K;
 
-    private float MaxScroll => Math.Max(0f, Top + (_list.Count + Columns - 1) / Columns * RowStep + BottomRoom - ViewHeight);
+    private float MaxScroll => Math.Max(0f, Top + (_cards.Count + Columns - 1) / Columns * RowStep + BottomRoom - ViewHeight);
 
     /// <summary>Reads the collection again (the cards of the Pokémon you own get their Poké Ball) and rebuilds the list.</summary>
     public void Refresh()
@@ -162,6 +166,18 @@ public sealed class PokedexView : SKCanvasView
     public void Rebuild()
     {
         _list = _query.Apply(DexCatalog.All, _registered);
+        var cards = new List<DexCard>();
+        var table = DexTable.Current;
+        for (var i = 0; i < _list.Count; i++)
+        {
+            var line = _list[i];
+            cards.Add(new DexCard(line, i, line.Number, "", line.NameFr));
+            if (!_query.ShowForms || table is null || !table.Forms.TryGetValue(line.Number, out var forms)) continue;
+            var speciesSlug = table.SpeciesSlug.GetValueOrDefault(line.Number, "");
+            foreach (var (id, slug) in forms.OrderBy(f => f.Id))
+                cards.Add(new DexCard(line, i, id, slug, FormName(line.NameFr, slug, speciesSlug)));
+        }
+        _cards = cards;
         _scroll = Math.Clamp(_scroll, 0f, MaxScroll);
         InvalidateSurface();
     }
@@ -173,6 +189,24 @@ public sealed class PokedexView : SKCanvasView
     }
 
     // ── Pictures ─────────────────────────────────────────────────────────────
+
+    private static string FormName(string name, string slug, string speciesSlug)
+    {
+        var suffix = slug.StartsWith(speciesSlug, StringComparison.Ordinal) ? slug[speciesSlug.Length..].Trim('-') : slug;
+        return suffix switch
+        {
+            "mega" => "Méga-" + name,
+            "mega-x" => "Méga-" + name + " X",
+            "mega-y" => "Méga-" + name + " Y",
+            "primal" => "Primo-" + name,
+            "gmax" => name + " Gigamax",
+            "alola" => name + " d'Alola",
+            "galar" => name + " de Galar",
+            "hisui" => name + " de Hisui",
+            "paldea" => name + " de Paldea",
+            _ => name,
+        };
+    }
 
     private SKImage? Artwork(int species)
     {
@@ -297,13 +331,14 @@ public sealed class PokedexView : SKCanvasView
 
         var firstRow = Math.Max(0, (int)MathF.Floor((_scroll - Top) / RowStep));
         var lastRow = (int)MathF.Floor((_scroll + viewH - Top) / RowStep);
-        for (var index = firstRow * Columns; index < Math.Min(_list.Count, (lastRow + 1) * Columns); index++)
+        for (var index = firstRow * Columns; index < Math.Min(_cards.Count, (lastRow + 1) * Columns); index++)
         {
-            var entry = _list[index];
+            var cardInfo = _cards[index];
+            var entry = cardInfo.Line;
             var r = CardRect(index);
             if (card is not null) canvas.DrawImage(card, new SKRect(r.Left - 4f, r.Top - 4f, r.Left - 4f + card.Width, r.Top - 4f + card.Height), Smooth);
 
-            if (Artwork(entry.Number) is { } art)
+            if (Artwork(cardInfo.PokemonId) is { } art)
                 canvas.DrawImage(art, new SKRect(r.Left + 16f, r.Top + 21f, r.Left + 230f, r.Top + 235f), Smooth);
 
             var owned = _registered.Contains(entry.Number);
@@ -316,14 +351,14 @@ public sealed class PokedexView : SKCanvasView
             canvas.DrawText($"N° {entry.Number:0000}", r.Left + 82f, cy + 7f, SKTextAlign.Left, font, shade);
             canvas.DrawText($"N° {entry.Number:0000}", r.Left + 82f, cy + 7f, SKTextAlign.Left, font, white);
             font.Size = 26f;
-            while (font.Size > 14f && font.MeasureText(entry.NameFr) > 210f) font.Size -= 1f;
-            canvas.DrawText(entry.NameFr, r.MidX, r.Top + 306f, SKTextAlign.Center, font, shade);
-            canvas.DrawText(entry.NameFr, r.MidX, r.Top + 306f, SKTextAlign.Center, font, white);
+            while (font.Size > 14f && font.MeasureText(cardInfo.Name) > 210f) font.Size -= 1f;
+            canvas.DrawText(cardInfo.Name, r.MidX, r.Top + 306f, SKTextAlign.Center, font, shade);
+            canvas.DrawText(cardInfo.Name, r.MidX, r.Top + 306f, SKTextAlign.Center, font, white);
         }
 
         canvas.Restore();
 
-        if (_list.Count == 0)
+        if (_cards.Count == 0)
         {
             font.Size = 28f * k;
             canvas.DrawText("Aucun Pokémon", e.Info.Width / 2f, e.Info.Height * 0.35f, SKTextAlign.Center, font, white);
@@ -346,10 +381,10 @@ public sealed class PokedexView : SKCanvasView
         canvas.DrawRoundRect(rect, 9f * k, 9f * k, edge);
 
         // The number of the Pokémon at the top of the screen follows the thumb.
-        var first = Math.Clamp((int)((_scroll - Top + 200f) / RowStep) * Columns, 0, Math.Max(0, _list.Count - 1));
-        if (_list.Count == 0) return;
+        var first = Math.Clamp((int)((_scroll - Top + 200f) / RowStep) * Columns, 0, Math.Max(0, _cards.Count - 1));
+        if (_cards.Count == 0) return;
         using var font = new SKFont(RotomFont.Face, 34f * k) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
-        var label = $"N° {_list[first].Number:0000}";
+        var label = $"N° {_cards[first].Line.Number:0000}";
         var w = font.MeasureText(label) + 40f * k;
         var box = new SKRect(info.Width - 26f * k - 14f * k - w, y + h / 2f - 34f * k, info.Width - 40f * k, y + h / 2f + 34f * k);
         using var back = new SKPaint { Color = SKColor.Parse("#EA4A67"), IsAntialias = true };
@@ -369,7 +404,7 @@ public sealed class PokedexView : SKCanvasView
         if (col < 0 || col >= Columns || row < 0) return -1;
         if (x - Left - col * ColStep > CaseW || y - Top - row * RowStep > CaseH) return -1;
         var index = row * Columns + col;
-        return index < _list.Count ? index : -1;
+        return index < _cards.Count ? index : -1;
     }
 
     private void OnTouch(object? sender, SKTouchEventArgs e)
@@ -447,10 +482,10 @@ public sealed class PokedexView : SKCanvasView
                     _scrolling = false;
                     if (!cancelled) StartFling();
                 }
-                else if (!cancelled && !_moved && _pressIndex >= 0 && _pressIndex < _list.Count)
+                else if (!cancelled && !_moved && _pressIndex >= 0 && _pressIndex < _cards.Count)
                 {
                     try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
-                    OpenEntry?.Invoke(_list, _pressIndex);
+                    OpenEntry?.Invoke(_list, _cards[_pressIndex].LineIndex, _cards[_pressIndex].Slug);
                 }
                 break;
             }

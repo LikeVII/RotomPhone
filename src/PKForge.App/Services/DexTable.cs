@@ -22,6 +22,8 @@ public sealed class DexTable
     public Dictionary<int, string> ShapeNames { get; } = [];
     public HashSet<int> GenderDifference { get; } = [];
     public Dictionary<int, HashSet<string>> FormKinds { get; } = [];
+    public Dictionary<int, string> SpeciesSlug { get; } = [];
+    public Dictionary<int, List<(int Id, string Slug)>> Forms { get; } = [];
 
     public static async Task LoadAsync()
     {
@@ -38,6 +40,7 @@ public sealed class DexTable
             {
                 if (r.Length < 15 || !int.TryParse(r[0], out var id)) continue;
                 slug[id] = r[1];
+                table.SpeciesSlug[id] = r[1];
                 if (int.TryParse(r[5], out var c)) table.Color[id] = c;
                 if (int.TryParse(r[6], out var s)) table.Shape[id] = s;
                 if (r[13] == "1") table.GenderDifference.Add(id);
@@ -59,6 +62,11 @@ public sealed class DexTable
                     : "other";
                 if (!table.FormKinds.TryGetValue(sp, out var set)) table.FormKinds[sp] = set = [];
                 set.Add(kind);
+                if (kind != "other")
+                {
+                    if (!table.Forms.TryGetValue(sp, out var list)) table.Forms[sp] = list = [];
+                    list.Add((id, name));
+                }
             }
             foreach (var r in colors.Skip(1))
                 if (r.Length >= 3 && r[1] == "5" && int.TryParse(r[0], out var id)) table.ColorNames[id] = Capital(r[2]);
