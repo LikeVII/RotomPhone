@@ -106,7 +106,7 @@ public sealed class MainShellPage : ContentPage
             new("menu_pokedex_rechercher", "Rechercher", 104f, 1919f, false, () => OpenDexPanel(DexPanelMode.Search)),
             new("menu_pokedex_trier", "Trier", 329f, 1776f, false, () => OpenDexPanel(DexPanelMode.Sort)),
             new("menu_pokedex_autres", "Autres Dex", 609f, 1776f, false, () => SoonAsync("Autres Dex")),
-            new("menu_pokedex_par_jeu", "Pokédex par jeu", 832f, 1919f, false, () => SoonAsync("Pokédex par jeu")),
+            new("menu_pokedex_par_jeu", "Pokédex par jeu", 832f, 1919f, false, () => Navigation.PushAsync(new GameDexMenuPage(_bank, KnownMoves))),
         ];
 
         // The three screens, side by side in one strip.
