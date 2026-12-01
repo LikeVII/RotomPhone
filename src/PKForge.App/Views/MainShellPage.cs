@@ -700,7 +700,7 @@ public sealed class MainShellPage : ContentPage
         {
             foreach (var entry in _bank.GetAll().Where(e => e.Info.Species == species))
             {
-                var pk = PKHeX.Core.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
                 if (pk is null) continue;
                 foreach (var move in new[] { pk.Move1, pk.Move2, pk.Move3, pk.Move4 })
                     if (move > 0) moves.Add(move);
