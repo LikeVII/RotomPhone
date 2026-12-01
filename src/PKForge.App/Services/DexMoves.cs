@@ -14,6 +14,7 @@ public static class DexMoves
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private static readonly SemaphoreSlim Gate = new(3);
     private static Dictionary<int, MoveInfo>? _table;
+    private static readonly Dictionary<int, int> Generations = [];
     private static Task<Dictionary<int, MoveInfo>?>? _loading;
 
     private static readonly Dictionary<string, int> Groups = new()
@@ -45,6 +46,7 @@ public static class DexMoves
                 int.TryParse(r[5], out var pp);
                 int.TryParse(r[6], out var accuracy);
                 int.TryParse(r[9], out var category);
+                if (int.TryParse(r[2], out var generation)) Generations[id] = generation;
                 table[id] = new MoveInfo(id, french.GetValueOrDefault(id, r[1].Replace('-', ' ')), type is >= 1 and <= 18 ? type - 1 : 0, power, accuracy, pp, category);
             }
             _table = table;
@@ -57,6 +59,12 @@ public static class DexMoves
             return null;
         }
     }
+
+    /// <summary>The generation a move appeared in (1 when unknown).</summary>
+    public static int GenerationOf(int id) => Generations.GetValueOrDefault(id, 1);
+
+    /// <summary>Every regular move (the special battle-only ones with ids above 10000 are left out).</summary>
+    public static IEnumerable<MoveInfo> All => _table?.Values.Where(m => m.Id < 10000) ?? [];
 
     public static MoveInfo? Move(int id) => _table?.GetValueOrDefault(id);
 

@@ -105,7 +105,7 @@ public sealed class MainShellPage : ContentPage
         [
             new("menu_pokedex_rechercher", "Rechercher", 104f, 1919f, false, () => OpenDexPanel(DexPanelMode.Search)),
             new("menu_pokedex_trier", "Trier", 329f, 1776f, false, () => OpenDexPanel(DexPanelMode.Sort)),
-            new("menu_pokedex_autres", "Autres Dex", 609f, 1776f, false, () => SoonAsync("Autres Dex")),
+            new("menu_pokedex_autres", "Autres Dex", 609f, 1776f, false, () => Navigation.PushAsync(new OtherDexPage(KnownEverything))),
             new("menu_pokedex_par_jeu", "Pokédex par jeu", 832f, 1919f, false, () => Navigation.PushAsync(new GameDexMenuPage(_bank, KnownMoves))),
         ];
 
@@ -711,6 +711,29 @@ public sealed class MainShellPage : ContentPage
             AppLog.Warn("dex", $"Could not read the moves of the collection: {error.Message}");
         }
         return moves;
+    }
+
+    /// <summary>Every move and ability found on a Pokémon of the collection.</summary>
+    private (HashSet<int> Moves, HashSet<int> Abilities) KnownEverything()
+    {
+        var moves = new HashSet<int>();
+        var abilities = new HashSet<int>();
+        try
+        {
+            foreach (var entry in _bank.GetAll())
+            {
+                var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                if (pk is null) continue;
+                foreach (var move in new[] { pk.Move1, pk.Move2, pk.Move3, pk.Move4 })
+                    if (move > 0) moves.Add(move);
+                if (pk.Ability > 0) abilities.Add(pk.Ability);
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("dex", $"Could not read the collection: {error.Message}");
+        }
+        return (moves, abilities);
     }
 
     private Task OpenDexPanel(DexPanelMode mode)
