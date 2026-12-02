@@ -20,40 +20,70 @@ public sealed class CameraRecognizer
 
     private static string ModelPath => Path.Combine(FileSystem.AppDataDirectory, "camera", "model.onnx");
 
+    /// <summary>Why the last recognition failed, for the screen.</summary>
+    public string? RecogniseError { get; private set; }
+
     public bool IsDownloaded => File.Exists(ModelPath);
 
-    /// <summary>Downloads the model once (about 88 MB), reporting progress from 0 to 1.</summary>
+    /// <summary>Why the last download failed, for the screen.</summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>
+    /// Downloads the model once (about 88 MB), reporting progress from 0 to 1. It keeps what it already has and
+    /// carries on from there, so a dropped connection or a closed screen never restarts it from zero.
+    /// </summary>
     public async Task<bool> EnsureModelAsync(IProgress<double> progress, CancellationToken cancel)
     {
         if (IsDownloaded) return true;
-        try
+        Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
+        var temporary = ModelPath + ".part";
+        for (var attempt = 1; attempt <= 6; attempt++)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(ModelPath)!);
-            var temporary = ModelPath + ".part";
-            using var response = await Http.GetAsync(ModelUrl, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            var total = response.Content.Headers.ContentLength ?? 88_000_000L;
-            await using (var source = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false))
-            await using (var target = File.Create(temporary))
+            try
             {
-                var buffer = new byte[81920];
-                long done = 0;
-                int read;
-                while ((read = await source.ReadAsync(buffer, cancel).ConfigureAwait(false)) > 0)
+                var have = File.Exists(temporary) ? new FileInfo(temporary).Length : 0L;
+                using var request = new HttpRequestMessage(HttpMethod.Get, ModelUrl);
+                if (have > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(have, null);
+                using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
+                if (response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)
                 {
-                    await target.WriteAsync(buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
-                    done += read;
-                    progress.Report(Math.Min(1.0, (double)done / total));
+                    // Everything was already downloaded.
+                    File.Move(temporary, ModelPath, true);
+                    return true;
                 }
+                response.EnsureSuccessStatusCode();
+                var resumed = response.StatusCode == System.Net.HttpStatusCode.PartialContent;
+                if (!resumed) have = 0;
+                var total = have + (response.Content.Headers.ContentLength ?? 88_000_000L);
+                await using (var source = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false))
+                await using (var target = new FileStream(temporary, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write))
+                {
+                    var buffer = new byte[81920];
+                    var done = have;
+                    int read;
+                    while ((read = await source.ReadAsync(buffer, cancel).ConfigureAwait(false)) > 0)
+                    {
+                        await target.WriteAsync(buffer.AsMemory(0, read), cancel).ConfigureAwait(false);
+                        done += read;
+                        progress.Report(Math.Min(1.0, (double)done / total));
+                    }
+                }
+                File.Move(temporary, ModelPath, true);
+                LastError = null;
+                return true;
             }
-            File.Move(temporary, ModelPath, true);
-            return true;
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception error)
+            {
+                LastError = $"{error.GetType().Name}: {error.Message}";
+                AppLog.Warn("camera", $"Model download attempt {attempt} failed: {error.Message}");
+                await Task.Delay(1500 * attempt, cancel).ConfigureAwait(false);
+            }
         }
-        catch (Exception error)
-        {
-            AppLog.Warn("camera", $"Model download failed: {error.Message}");
-            return false;
-        }
+        return false;
     }
 
     /// <summary>Looks at a JPEG picture (the middle square of it) and returns the best guess.</summary>
@@ -99,6 +129,7 @@ public sealed class CameraRecognizer
         catch (Exception error)
         {
             AppLog.Warn("camera", $"Recognition failed: {error.Message}");
+            RecogniseError = $"{error.GetType().Name}: {error.Message}";
             return null;
         }
     }

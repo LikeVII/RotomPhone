@@ -103,7 +103,10 @@ public sealed class CameraPage : ContentPage
             }
             _camera.SelectedCamera = chosen;
             _zoom.Maximum = Math.Max(2.0, Math.Min(10.0, chosen.MaximumZoomFactor));
-            await _camera.StartCameraPreview(cancel);
+            _camera.ImageCaptureResolution = SmallResolution(chosen);
+            try { await _camera.StartCameraPreview(cancel); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error) { AppLog.Warn("camera", $"Preview start reported: {error.Message}"); }
 
             if (!_recognizer.IsDownloaded)
             {
@@ -111,7 +114,7 @@ public sealed class CameraPage : ContentPage
                 _status.Text = "Téléchargement du modèle de reconnaissance…";
                 if (!await _recognizer.EnsureModelAsync(progress, cancel))
                 {
-                    _status.Text = "Le modèle n'a pas pu être téléchargé. Vérifie la connexion puis rouvre la caméra.";
+                    _status.Text = $"Le modèle n'a pas pu être téléchargé ({_recognizer.LastError}). Rouvre la caméra pour reprendre là où ça s'est arrêté.";
                     _running = false;
                     return;
                 }
@@ -125,7 +128,7 @@ public sealed class CameraPage : ContentPage
         catch (Exception error)
         {
             AppLog.Warn("camera", $"Camera failed: {error.Message}");
-            _status.Text = "La caméra n'a pas pu démarrer.";
+            _status.Text = $"La caméra a signalé un problème : {error.GetType().Name}: {error.Message}";
             _running = false;
         }
     }
@@ -139,11 +142,15 @@ public sealed class CameraPage : ContentPage
         catch (Exception error) { AppLog.Warn("camera", $"Stop failed: {error.Message}"); }
     }
 
-    // Looks at the picture about once a second; two identical, confident guesses in a row count as recognised.
+    private void Say(string text) => MainThread.BeginInvokeOnMainThread(() => _status.Text = text);
+
+    // Looks at the picture about once a second; two identical, fairly sure guesses in a row (or one very sure one) count as recognised.
     private async Task LoopAsync(CancellationToken cancel)
     {
-        MainThread.BeginInvokeOnMainThread(() => _status.Text = "Montre un Pokémon à la caméra…");
+        Say("Montre un Pokémon à la caméra…");
         _last = null;
+        var nothing = 0;
+        var unsure = 0;
         while (!cancel.IsCancellationRequested)
         {
             try
@@ -151,21 +158,31 @@ public sealed class CameraPage : ContentPage
                 await Task.Delay(900, cancel);
                 _capture = new TaskCompletionSource<Stream?>();
                 await MainThread.InvokeOnMainThreadAsync(async () => await _camera.CaptureImage(cancel));
-                var finished = await Task.WhenAny(_capture.Task, Task.Delay(4000, cancel));
-                if (finished != _capture.Task) continue;
+                var finished = await Task.WhenAny(_capture.Task, Task.Delay(5000, cancel));
+                if (finished != _capture.Task || await _capture.Task is null)
+                {
+                    if (++nothing >= 3) Say("La caméra n'envoie pas d'image. Ferme puis rouvre l'écran Caméra.");
+                    continue;
+                }
+                nothing = 0;
                 var stream = await _capture.Task;
-                if (stream is null) continue;
-                var found = _recognizer.Recognise(stream);
-                stream.Dispose();
-                if (found is null || found.Species < 1 || found.Species > DexCatalog.Last) continue;
-                var sure = found.Margin >= 1.5f;
-                if (sure && _last is not null && _last.Species == found.Species)
+                var found = _recognizer.Recognise(stream!);
+                stream!.Dispose();
+                if (found is null)
+                {
+                    Say($"La reconnaissance a échoué : {_recognizer.RecogniseError}");
+                    continue;
+                }
+                var name = DexCatalog.All[Math.Clamp(found.Species, 1, DexCatalog.Last) - 1].NameFr;
+                if (found.Margin >= 4f || (found.Margin >= 1f && _last is not null && _last.Species == found.Species))
                 {
                     await MainThread.InvokeOnMainThreadAsync(() => OnRecognisedAsync(found.Species));
                     _last = null;
                     return;
                 }
-                _last = sure ? found : null;
+                _last = found.Margin >= 1f ? found : null;
+                unsure++;
+                Say(unsure >= 4 ? $"Je ne reconnais pas ce Pokémon (meilleure piste : {name}, {found.Probability:P0}). Rapproche-toi ou change l'angle." : $"Analyse… ({name} ?)");
             }
             catch (OperationCanceledException)
             {
@@ -174,8 +191,17 @@ public sealed class CameraPage : ContentPage
             catch (Exception error)
             {
                 AppLog.Warn("camera", $"Scan failed: {error.Message}");
+                Say($"Erreur pendant l'analyse : {error.GetType().Name}: {error.Message}");
             }
         }
+    }
+
+    // A picture of about one megapixel is plenty for recognition and quick to handle.
+    private static Size SmallResolution(CameraInfo camera)
+    {
+        var options = camera.SupportedResolutions;
+        if (options.Count == 0) return default;
+        return options.Where(r => r.Width >= 640 && r.Height >= 480).OrderBy(r => Math.Abs(r.Width * r.Height - 1_000_000)).FirstOrDefault(options[0]);
     }
 
     private async Task OnRecognisedAsync(int species)
