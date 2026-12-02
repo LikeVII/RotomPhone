@@ -9,7 +9,7 @@ namespace PKForge.App.Views;
 /// <summary>"Pokédex par jeu": the list of games; tapping one opens its regional Pokédex.</summary>
 public sealed class GameDexMenuPage : ContentPage
 {
-    public GameDexMenuPage(IBankService bank, Func<int, HashSet<int>>? knownMoves)
+    public GameDexMenuPage(IBankService bank, Func<int, HashSet<int>>? knownMoves, Func<Dictionary<string, HashSet<int>>>? ownedByGame = null)
     {
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
@@ -40,19 +40,19 @@ public sealed class GameDexMenuPage : ContentPage
                 status.Text = "";
                 foreach (var group in groups)
                 {
-                    var stamps = new HorizontalStackLayout { Spacing = 6, VerticalOptions = LayoutOptions.Center };
+                    var stamps = new HorizontalStackLayout { Spacing = 4, VerticalOptions = LayoutOptions.Center };
                     foreach (var version in group.Versions.Where(DexGames.Stamps.ContainsKey).Take(3))
                     {
                         var file = DexGames.Stamps[version];
-                        stamps.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync($"rotomphone/pokedex/stamp_{file}.png").GetAwaiter().GetResult()), WidthRequest = 50, HeightRequest = 50 });
+                        stamps.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync($"rotomphone/pokedex/stamp_{file}.png").GetAwaiter().GetResult()), WidthRequest = 34, HeightRequest = 34 });
                     }
-                    var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(20, 0, 80, 0), ColumnDefinitions = { new ColumnDefinition(120), new ColumnDefinition(GridLength.Star) } };
+                    var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(18, 0, 60, 0), ColumnDefinitions = { new ColumnDefinition(116), new ColumnDefinition(GridLength.Star) } };
                     grid.Add(stamps, 0);
-                    grid.Add(new Label { Text = group.Name, FontFamily = ShinyUi.FontName, FontSize = 19, TextColor = Color.FromArgb("#2B3A42"), HorizontalTextAlignment = TextAlignment.Center, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation }, 1);
+                    grid.Add(new Label { Text = group.Name, FontFamily = ShinyUi.FontName, FontSize = 15, TextColor = Color.FromArgb("#2B3A42"), HorizontalTextAlignment = TextAlignment.Center, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation }, 1);
                     var row = new Border
                     {
-                        BackgroundColor = Colors.White, StrokeThickness = 0, HeightRequest = 72,
-                        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 36 },
+                        BackgroundColor = Colors.White, StrokeThickness = 0, HeightRequest = 58,
+                        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 29 },
                         Content = grid,
                     };
                     var tap = new TapGestureRecognizer();
@@ -64,7 +64,7 @@ public sealed class GameDexMenuPage : ContentPage
                             await DisplayAlertAsync(chosen.Name, "Cette liste n'est pas disponible dans les données ouvertes pour l'instant.", "OK");
                             return;
                         }
-                        await Navigation.PushAsync(new GameDexPage(bank, chosen, knownMoves));
+                        await Navigation.PushAsync(new GameDexPage(bank, chosen, knownMoves, ownedByGame));
                     };
                     row.GestureRecognizers.Add(tap);
                     rows.Add(row);
@@ -77,14 +77,14 @@ public sealed class GameDexMenuPage : ContentPage
 /// <summary>The regional Pokédex of one game: the Pokémon of the dex in a grid (silhouettes for those not in your collection), one shown large above.</summary>
 public sealed class GameDexPage : ContentPage
 {
-    public GameDexPage(IBankService bank, GameGroup group, Func<int, HashSet<int>>? knownMoves)
+    public GameDexPage(IBankService bank, GameGroup group, Func<int, HashSet<int>>? knownMoves, Func<Dictionary<string, HashSet<int>>>? ownedByGame = null)
     {
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
-        var view = new GameDexView(bank, group)
+        var view = new GameDexView(group, ownedByGame)
         {
             Close = () => _ = Navigation.PopAsync(),
-            OpenPokemon = (list, index) => _ = Navigation.PushAsync(new PokedexEntryPage(list, index, null, knownMoves)),
+            OpenPokemon = (list, index) => _ = Navigation.PushAsync(new PokedexEntryPage(list, index, null, knownMoves, group.Versions.FirstOrDefault())),
         };
         Content = view;
     }
@@ -115,19 +115,34 @@ public sealed class GameDexView : SKCanvasView
     private float _scroll, _velocity, _contentH = 2400f;
     private long _lastTick;
     private SKPoint _press, _finger;
-    private bool _down, _moved, _scrolling;
+    private bool _down, _moved, _scrolling, _barDrag;
 
-    public GameDexView(IBankService bank, GameGroup group)
+    private readonly Func<Dictionary<string, HashSet<int>>>? _ownedByGame;
+
+    public GameDexView(GameGroup group, Func<Dictionary<string, HashSet<int>>>? ownedByGame)
     {
         _group = group;
-        try
+        _ownedByGame = ownedByGame;
+        // A Pokémon only counts in a game's Pokédex when it comes from that game.
+        _ = Task.Run(() =>
         {
-            _registered = [.. bank.GetAll().Select(e => e.Info.Species)];
-        }
-        catch (Exception error)
-        {
-            AppLog.Warn("dex", $"Could not read the collection: {error.Message}");
-        }
+            var found = new HashSet<int>();
+            try
+            {
+                var byGame = _ownedByGame?.Invoke() ?? [];
+                foreach (var version in _group.Versions)
+                    if (byGame.TryGetValue(version, out var species)) found.UnionWith(species);
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("dex", $"Could not read the collection: {error.Message}");
+            }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _registered = found;
+                InvalidateSurface();
+            });
+        });
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
         Touch += OnTouch;
@@ -252,6 +267,19 @@ public sealed class GameDexView : SKCanvasView
         var exit = new SKRect(469f, ViewH - 157f - 40f, 609f, ViewH - 40f);
         if (Img("rotomphone/shell/menu_close_button.png") is { } close) canvas.DrawImage(close, exit, Smooth);
         _fixed.Add((exit, () => Close?.Invoke()));
+
+        // The scroller: drag it to go through the list faster.
+        if (MaxScroll > 0f)
+        {
+            var top = GridTop + Inset + 10f;
+            var bottom = ViewH - 220f;
+            using var track = new SKPaint { Color = SKColors.White.WithAlpha(120), IsAntialias = true };
+            using var thumb = new SKPaint { Color = SKColors.White, IsAntialias = true };
+            canvas.DrawRoundRect(new SKRect(1058f, top, 1070f, bottom), 6f, 6f, track);
+            var thumbH = Math.Max(70f, (bottom - top) * ViewH / (MaxScroll + ViewH));
+            var thumbY = top + _scroll / MaxScroll * (bottom - top - thumbH);
+            canvas.DrawRoundRect(new SKRect(1058f, thumbY, 1070f, thumbY + thumbH), 6f, 6f, thumb);
+        }
         canvas.Restore();
     }
 
@@ -277,6 +305,9 @@ public sealed class GameDexView : SKCanvasView
         var dex = _group.Dexes[_dex];
         var dexTitle = _group.Dexes.Count == 1 ? _group.Name : dex.Name;
 
+        // The top (header and big card) stays in place while the grid scrolls: undo the scroll for it.
+        canvas.Save();
+        canvas.Translate(0f, _scroll);
         // Header: the stamps of the games, the name of the Pokédex, the switch.
         canvas.DrawRoundRect(new SKRect(30f, 94f, 1050f, 180f), 43f, 43f, pill);
         var stampX = 62f;
@@ -292,7 +323,7 @@ public sealed class GameDexView : SKCanvasView
         {
             var swap = new SKRect(950f, 108f, 1032f, 166f);
             if (Img("rotomphone/pokedex/icon_swap.png") is { } icon) canvas.DrawImage(icon, new SKRect(960f, 105f, 1030f, 175f), Smooth);
-            _hits.Add((swap, () => SetDex((_dex + 1) % _group.Dexes.Count)));
+            _fixed.Add((new SKRect(swap.Left, swap.Top + Inset, swap.Right, swap.Bottom + Inset), () => SetDex((_dex + 1) % _group.Dexes.Count)));
         }
         var known = _lines.Count(l => _registered.Contains(l.Number));
         Text($"{known}/{_lines.Count}", 540f, 232f, 34f, ink);
@@ -314,10 +345,14 @@ public sealed class GameDexView : SKCanvasView
             Text($"N° {_selected + 1:0000}", 390f, 832f, 38f, red);
             Text(seen ? line.NameFr : "???", 690f, 832f, 38f, red);
             var index = _selected;
-            _hits.Add((new SKRect(20f, 275f, 1060f, 875f), () => OpenPokemon?.Invoke(_lines, index)));
+            _fixed.Add((new SKRect(20f, 275f + Inset, 1060f, 875f + Inset), () => OpenPokemon?.Invoke(_lines, index)));
         }
 
-        // The grid: seven per row.
+        canvas.Restore();
+
+        // The grid: seven per row, scrolling under the fixed top.
+        canvas.Save();
+        canvas.ClipRect(new SKRect(0f, GridTop - 8f + _scroll, DesignW, GridTop + _scroll + 4000f));
         for (var i = 0; i < _lines.Count; i++)
         {
             var x = Left + i % Columns * Pitch;
@@ -338,6 +373,7 @@ public sealed class GameDexView : SKCanvasView
             var pick = i;
             _hits.Add((rect, () => { _selected = pick; InvalidateSurface(); }));
         }
+        canvas.Restore();
         var rows = (_lines.Count + Columns - 1) / Columns;
         return GridTop + rows * RowPitch + 220f;
     }
@@ -352,6 +388,13 @@ public sealed class GameDexView : SKCanvasView
                 _down = true;
                 _moved = _scrolling = false;
                 _press = _finger = e.Location;
+                _barDrag = MaxScroll > 0f && e.Location.X / K > 1030f && e.Location.Y / K > GridTop + Inset && e.Location.Y / K < ViewH - 200f;
+                if (_barDrag)
+                {
+                    _velocity = 0f;
+                    DragBar(e.Location.Y / K);
+                    break;
+                }
                 _velocity = 0f;
                 _samples.Clear();
                 _samples.Add((_clock.ElapsedMilliseconds, e.Location.Y));
@@ -360,6 +403,11 @@ public sealed class GameDexView : SKCanvasView
             case SKTouchAction.Moved:
             {
                 if (!_down) break;
+                if (_barDrag)
+                {
+                    DragBar(e.Location.Y / K);
+                    break;
+                }
                 var previous = _finger;
                 _finger = e.Location;
                 if (!_moved && (Math.Abs(e.Location.X - _press.X) / dp > 10f || Math.Abs(e.Location.Y - _press.Y) / dp > 10f))
@@ -382,6 +430,11 @@ public sealed class GameDexView : SKCanvasView
             {
                 if (!_down) break;
                 _down = false;
+                if (_barDrag)
+                {
+                    _barDrag = false;
+                    break;
+                }
                 var cancelled = e.ActionType == SKTouchAction.Cancelled;
                 if (_scrolling)
                 {
@@ -410,6 +463,14 @@ public sealed class GameDexView : SKCanvasView
                 break;
             }
         }
+    }
+
+    private void DragBar(float screenY)
+    {
+        var top = GridTop + Inset + 10f;
+        var bottom = ViewH - 220f;
+        _scroll = Math.Clamp((screenY - top) / Math.Max(1f, bottom - top), 0f, 1f) * MaxScroll;
+        InvalidateSurface();
     }
 
     private void StartFling()

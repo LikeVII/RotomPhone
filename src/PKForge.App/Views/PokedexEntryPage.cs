@@ -8,11 +8,11 @@ namespace PKForge.App.Views;
 /// <summary>The page of one Pokémon: swipe left or right for the previous or next one in the list, tap Quitter to go back.</summary>
 public sealed class PokedexEntryPage : ContentPage
 {
-    public PokedexEntryPage(IReadOnlyList<DexLine> list, int index, string? formSlug = null, Func<int, HashSet<int>>? knownMoves = null)
+    public PokedexEntryPage(IReadOnlyList<DexLine> list, int index, string? formSlug = null, Func<int, HashSet<int>>? knownMoves = null, string? startVersion = null)
     {
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
-        var view = new PokedexEntryView(list, index, formSlug) { OpenComparison = species => _ = Navigation.PushAsync(new ComparisonPage(species)), OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
+        var view = new PokedexEntryView(list, index, formSlug, startVersion) { OpenComparison = species => _ = Navigation.PushAsync(new ComparisonPage(species)), OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
         Content = view;
     }
 }
@@ -78,6 +78,7 @@ public sealed class PokedexEntryView : SKCanvasView
     private bool _shiny;
     private string _lang = "fr";
     private string? _version;
+    private readonly string? _startVersion;
     private bool _picker;
     private bool _female;
     private string? _pendingSlug;
@@ -99,9 +100,11 @@ public sealed class PokedexEntryView : SKCanvasView
     private SKPoint _press, _finger;
     private bool _down, _moved, _vertical, _horizontal;
 
-    public PokedexEntryView(IReadOnlyList<DexLine> list, int index, string? formSlug = null)
+    public PokedexEntryView(IReadOnlyList<DexLine> list, int index, string? formSlug = null, string? startVersion = null)
     {
         _list = list;
+        _startVersion = startVersion;
+        _version = startVersion;
         _pendingSlug = string.IsNullOrEmpty(formSlug) ? null : formSlug;
         _index = Math.Clamp(index, 0, Math.Max(0, list.Count - 1));
         EnableTouchEvents = true;
@@ -177,7 +180,7 @@ public sealed class PokedexEntryView : SKCanvasView
         _form = 0;
         _shiny = false;
         _female = false;
-        _version = null;
+        _version = _startVersion;
         _picker = false;
         Ensure(index);
     }
