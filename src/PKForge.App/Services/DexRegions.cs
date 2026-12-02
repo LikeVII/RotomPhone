@@ -1,7 +1,7 @@
 namespace PKForge.App.Services;
 
 /// <summary>A regional Pokédex of a game: its name and the species it lists in order.</summary>
-public sealed record RegionDex(int Id, string Name, IReadOnlyList<int> Species);
+public sealed record RegionDex(int Id, string Name, IReadOnlyList<int> Species, string Identifier = "");
 
 /// <summary>A game (or pair of games) with its Pokédexes. Versions are the PokeAPI version names, used for the stamps.</summary>
 public sealed record GameGroup(int Id, string Name, IReadOnlyList<string> Versions, IReadOnlyList<RegionDex> Dexes);
@@ -16,6 +16,55 @@ public static class DexRegions
     public static string? LastError { get; private set; }
 
     public static Task<List<GameGroup>?> LoadAsync() => _loading ??= BuildAsync();
+
+    /// <summary>One line of the "Pokédex par jeu" menu, as designed: its name, the games whose stamps show, and the PokeAPI Pokédexes it opens.</summary>
+    private sealed record Entry(string Name, string[] Versions, string[] Dexes);
+
+    private static readonly Entry[] Entries =
+    [
+        new("Pokédex de Kanto Originale", ["red", "blue", "yellow"], ["kanto"]),
+        new("Pokédex de Johto Originale", ["gold", "silver", "crystal"], ["original-johto"]),
+        new("Pokédex de Hoenn Originale", ["ruby", "sapphire", "emerald"], ["hoenn"]),
+        new("Pokédex de Kanto Remake", ["firered", "leafgreen"], ["kanto"]),
+        new("Pokédex de Sinnoh Originale", ["diamond", "pearl"], ["original-sinnoh"]),
+        new("Pokédex de Sinnoh Platine", ["platinum"], ["extended-sinnoh"]),
+        new("Pokédex de Johto Remake", ["heartgold", "soulsilver"], ["updated-johto"]),
+        new("Pokédex d'Unys", ["black", "white"], ["original-unova"]),
+        new("Pokédex d'Unys 2", ["black-2", "white-2"], ["updated-unova"]),
+        new("Pokédex de Kalos", ["x", "y"], ["kalos-central", "kalos-coastal", "kalos-mountain"]),
+        new("Pokédex de Hoenn Remake", ["omega-ruby", "alpha-sapphire"], ["updated-hoenn"]),
+        new("Pokédex d'Alola", ["sun", "moon"], ["original-alola", "original-melemele", "original-akala", "original-ulaula", "original-poni"]),
+        new("Pokédex d'Alola Ultra", ["ultra-sun", "ultra-moon"], ["updated-alola", "updated-melemele", "updated-akala", "updated-ulaula", "updated-poni"]),
+        new("Pokédex de Kanto Let's Go", ["lets-go-pikachu", "lets-go-eevee"], ["letsgo-kanto"]),
+        new("Pokédex de Galar", ["sword", "shield"], ["galar"]),
+        new("Pokédex d'Isolarmure", ["sword", "shield"], ["isle-of-armor"]),
+        new("Pokédex de Couronneige", ["sword", "shield"], ["crown-tundra"]),
+        new("Pokédex de Sinnoh Remake", ["brilliant-diamond", "shining-pearl"], ["original-sinnoh"]),
+        new("Pokédex d'Hisui", ["legends-arceus"], ["hisui"]),
+        new("Pokédex de Paldea", ["scarlet", "violet"], ["paldea"]),
+        new("Pokédex de Septentrila", ["scarlet", "violet"], ["kitakami"]),
+        new("Pokédex de Myrtille", ["scarlet", "violet"], ["blueberry"]),
+        new("Pokédex d'Illumis", ["legends-za"], ["lumiose-city"]),
+        new("Extra Dex", ["legends-za"], ["hyperspace"]),
+        new("Pokédex de Go", [], []),
+    ];
+
+    /// <summary>The menu lines of the design, each with its Pokédexes (none for Pokémon GO, whose list is not in the open data).</summary>
+    public static async Task<List<GameGroup>?> MenuAsync()
+    {
+        var groups = await LoadAsync().ConfigureAwait(false);
+        if (groups is null) return null;
+        var byName = new Dictionary<string, RegionDex>();
+        foreach (var dex in groups.SelectMany(g => g.Dexes))
+            if (dex.Identifier.Length > 0) byName[dex.Identifier] = dex;
+        var result = new List<GameGroup>();
+        for (var i = 0; i < Entries.Length; i++)
+        {
+            var entry = Entries[i];
+            result.Add(new GameGroup(i + 1, entry.Name, entry.Versions, entry.Dexes.Where(byName.ContainsKey).Select(d => byName[d]).ToList()));
+        }
+        return result;
+    }
 
     private static async Task<List<GameGroup>?> BuildAsync()
     {
@@ -73,7 +122,7 @@ public static class DexRegions
             {
                 var items = dexIds.Distinct().OrderBy(x => x).Select(id =>
                     new RegionDex(id, names.TryGetValue(id, out var n) && n.Length > 0 ? n : Capital(main[id].Replace('-', ' ')),
-                        species[id].OrderBy(x => x.Number).Select(x => x.Species).ToList())).ToList();
+                        species[id].OrderBy(x => x.Number).Select(x => x.Species).ToList(), main[id])).ToList();
                 var label = string.Join(" / ", (versionsOf.GetValueOrDefault(group) ?? []).Select(v => Capital(v.Replace('-', ' '))));
                 result.Add(new GameGroup(group, label.Length > 0 ? label : Capital(groupNames[group].Replace('-', ' ')), versionsOf.GetValueOrDefault(group) ?? [], items));
             }

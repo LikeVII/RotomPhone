@@ -29,7 +29,7 @@ public sealed class GameDexMenuPage : ContentPage
 
         _ = Task.Run(async () =>
         {
-            var groups = await DexRegions.LoadAsync();
+            var groups = await DexRegions.MenuAsync();
             MainThread.BeginInvokeOnMainThread(() =>
             {
                 if (groups is null)
@@ -44,29 +44,28 @@ public sealed class GameDexMenuPage : ContentPage
                     foreach (var version in group.Versions.Where(DexGames.Stamps.ContainsKey).Take(3))
                     {
                         var file = DexGames.Stamps[version];
-                        stamps.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync($"rotomphone/pokedex/stamp_{file}.png").GetAwaiter().GetResult()), WidthRequest = 44, HeightRequest = 44 });
+                        stamps.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync($"rotomphone/pokedex/stamp_{file}.png").GetAwaiter().GetResult()), WidthRequest = 50, HeightRequest = 50 });
                     }
-                    var text = new VerticalStackLayout
-                    {
-                        VerticalOptions = LayoutOptions.Center,
-                        Children =
-                        {
-                            new Label { Text = string.Join(" · ", group.Dexes.Select(d => d.Name).Take(2)) + (group.Dexes.Count > 2 ? " …" : ""), FontFamily = ShinyUi.FontName, FontSize = 18, TextColor = Color.FromArgb("#2B3A42"), LineBreakMode = LineBreakMode.TailTruncation },
-                            new Label { Text = group.Name, FontFamily = ShinyUi.FontName, FontSize = 12, TextColor = Color.FromArgb("#EA4A67"), LineBreakMode = LineBreakMode.TailTruncation },
-                        },
-                    };
-                    var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 0), ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) } };
+                    var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(20, 0, 80, 0), ColumnDefinitions = { new ColumnDefinition(120), new ColumnDefinition(GridLength.Star) } };
                     grid.Add(stamps, 0);
-                    grid.Add(text, 1);
+                    grid.Add(new Label { Text = group.Name, FontFamily = ShinyUi.FontName, FontSize = 19, TextColor = Color.FromArgb("#2B3A42"), HorizontalTextAlignment = TextAlignment.Center, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation }, 1);
                     var row = new Border
                     {
-                        BackgroundColor = Color.FromArgb("#F2D2D2"), StrokeThickness = 0, HeightRequest = 72,
+                        BackgroundColor = Colors.White, StrokeThickness = 0, HeightRequest = 72,
                         StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 36 },
                         Content = grid,
                     };
                     var tap = new TapGestureRecognizer();
                     var chosen = group;
-                    tap.Tapped += (_, _) => _ = Navigation.PushAsync(new GameDexPage(bank, chosen, knownMoves));
+                    tap.Tapped += async (_, _) =>
+                    {
+                        if (chosen.Dexes.Count == 0)
+                        {
+                            await DisplayAlertAsync(chosen.Name, "Cette liste n'est pas disponible dans les données ouvertes pour l'instant.", "OK");
+                            return;
+                        }
+                        await Navigation.PushAsync(new GameDexPage(bank, chosen, knownMoves));
+                    };
                     row.GestureRecognizers.Add(tap);
                     rows.Add(row);
                 }
@@ -276,6 +275,7 @@ public sealed class GameDexView : SKCanvasView
         }
 
         var dex = _group.Dexes[_dex];
+        var dexTitle = _group.Dexes.Count == 1 ? _group.Name : dex.Name;
 
         // Header: the stamps of the games, the name of the Pokédex, the switch.
         canvas.DrawRoundRect(new SKRect(30f, 94f, 1050f, 180f), 43f, 43f, pill);
@@ -286,8 +286,8 @@ public sealed class GameDexView : SKCanvasView
             stampX += 66f;
         }
         font.Size = 38f;
-        while (font.Size > 20f && font.MeasureText(dex.Name) > 640f) font.Size -= 1f;
-        canvas.DrawText(dex.Name, stampX + 14f, 152f, SKTextAlign.Left, font, white);
+        while (font.Size > 20f && font.MeasureText(dexTitle) > 640f) font.Size -= 1f;
+        canvas.DrawText(dexTitle, stampX + 14f, 152f, SKTextAlign.Left, font, white);
         if (_group.Dexes.Count > 1)
         {
             var swap = new SKRect(950f, 108f, 1032f, 166f);
