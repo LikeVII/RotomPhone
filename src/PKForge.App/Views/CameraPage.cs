@@ -173,6 +173,19 @@ public sealed class CameraPage : ContentPage
                     Say($"La reconnaissance a échoué : {_recognizer.RecogniseError}");
                     continue;
                 }
+                if (found.Species == 0)
+                {
+                    _last = null;
+                    Say("Montre un Pokémon à la caméra…");
+                    continue;
+                }
+                if (found.Species == 0)
+                {
+                    _last = null;
+                    unsure = 0;
+                    Say("Montre un Pokémon à la caméra…");
+                    continue;
+                }
                 var name = DexCatalog.All[Math.Clamp(found.Species, 1, DexCatalog.Last) - 1].NameFr;
                 if (found.Margin >= 4f || (found.Margin >= 1f && _last is not null && _last.Species == found.Species))
                 {

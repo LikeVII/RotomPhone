@@ -91,7 +91,6 @@ public sealed class CameraRecognizer
     {
         try
         {
-            _session ??= new InferenceSession(ModelPath);
             using var bitmap = Decode(picture);
             if (bitmap is null) return null;
             var side = Math.Min(bitmap.Width, bitmap.Height);
@@ -102,8 +101,20 @@ public sealed class CameraRecognizer
                 using var image = SKImage.FromBitmap(bitmap);
                 canvas.DrawImage(image, source, new SKRect(0, 0, Size, Size), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
             }
-            var tensor = new DenseTensor<float>([1, 3, Size, Size]);
             var pixels = small.Pixels;
+            // An empty, dark or flat picture (lens covered, blank wall) has nothing to recognise: do not even run the model.
+            double sumLuma = 0, sumSquares = 0;
+            foreach (var color in pixels)
+            {
+                var luma = 0.299 * color.Red + 0.587 * color.Green + 0.114 * color.Blue;
+                sumLuma += luma;
+                sumSquares += luma * luma;
+            }
+            var mean = sumLuma / pixels.Length;
+            var deviation = Math.Sqrt(Math.Max(0, sumSquares / pixels.Length - mean * mean));
+            if (mean < 18 || deviation < 9) return new Recognition(0, 0, 0);
+            _session ??= new InferenceSession(ModelPath);
+            var tensor = new DenseTensor<float>([1, 3, Size, Size]);
             for (var y = 0; y < Size; y++)
                 for (var x = 0; x < Size; x++)
                 {
@@ -129,9 +140,47 @@ public sealed class CameraRecognizer
         catch (Exception error)
         {
             AppLog.Warn("camera", $"Recognition failed: {error.Message}");
-            RecogniseError = $"{error.GetType().Name}: {error.Message}";
+            RecogniseError = Describe(error);
             return null;
         }
+    }
+
+    /// <summary>The whole chain of errors, and whether the engine's native library is in the app, to find out what went wrong.</summary>
+    private static string Describe(Exception error)
+    {
+        var text = new System.Text.StringBuilder();
+        for (var e = error; e is not null; e = e.InnerException)
+            text.Append(e.GetType().Name).Append(": ").Append(e.Message).Append(" | ");
+        try
+        {
+            var folder = Android.App.Application.Context.ApplicationInfo?.NativeLibraryDir;
+            if (folder is not null && Directory.Exists(folder))
+                text.Append("native libs: ").Append(string.Join(", ", Directory.GetFiles(folder).Select(Path.GetFileName)));
+            else text.Append("native folder: ").Append(folder ?? "?");
+        }
+        catch (Exception inner)
+        {
+            text.Append("native check failed: ").Append(inner.Message);
+        }
+        return text.ToString();
+    }
+
+    // Every error in the chain, plus the native libraries the app was installed with (to see whether the engine is there).
+    private static string Describe(Exception error)
+    {
+        var text = new System.Text.StringBuilder();
+        for (Exception? e = error; e is not null; e = e.InnerException)
+            text.Append(e.GetType().Name).Append(": ").Append(e.Message).Append(" | ");
+        try
+        {
+            var folder = Android.App.Application.Context.ApplicationInfo?.NativeLibraryDir;
+            text.Append("libs=").Append(folder is not null && Directory.Exists(folder) ? string.Join(",", Directory.GetFiles(folder).Select(Path.GetFileName)) : "none");
+        }
+        catch (Exception inner)
+        {
+            text.Append("libs? ").Append(inner.Message);
+        }
+        return text.ToString();
     }
 
     // Phone pictures are often stored sideways with a note saying how to turn them: do it.
