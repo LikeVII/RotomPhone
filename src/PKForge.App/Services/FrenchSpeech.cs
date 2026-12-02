@@ -23,33 +23,53 @@ public sealed class FrenchSpeech : Java.Lang.Object, TextToSpeech.IOnInitListene
 
     public void OnInit(OperationResult status) => _ready.TrySetResult(status);
 
-    /// <summary>Speaks the text and returns when it is finished or cancelled. Returns a message when no French voice could be used.</summary>
+    private sealed class Listener : UtteranceProgressListener
+    {
+        public TaskCompletionSource<string?> Done { get; set; } = new();
+        public override void OnStart(string? utteranceId) { }
+        public override void OnDone(string? utteranceId) => Done.TrySetResult(null);
+#pragma warning disable CS0672, CA1422
+        public override void OnError(string? utteranceId) => Done.TrySetResult("le moteur vocal a refusé de lire");
+#pragma warning restore CS0672, CA1422
+        public override void OnError(string? utteranceId, TextToSpeechError errorCode) => Done.TrySetResult("erreur vocale " + errorCode);
+    }
+
+    /// <summary>Speaks the text and returns when it is finished or cancelled. Returns a message when the speech failed.</summary>
     public async Task<string?> SpeakAsync(string text, CancellationToken cancel)
     {
         var status = await _ready.Task.ConfigureAwait(false);
         if (status != OperationResult.Success || _engine is null) return "moteur vocal indisponible";
         var engine = _engine;
-        var chosen = SelectVoice(engine);
-        if (chosen is not null) engine.SetVoice(chosen);
-        else
+        var notes = new System.Text.StringBuilder();
+        // Try the installed French voice first, then plain French, then give up with a message.
+        var voice = SelectVoice(engine);
+        var ready = false;
+        if (voice is not null)
+        {
+            ready = engine.SetVoice(voice) == OperationResult.Success;
+            notes.Append("voix ").Append(voice.Name);
+        }
+        if (!ready)
         {
             var result = engine.SetLanguage(Locale.ForLanguageTag("fr-FR")!);
-            if (result is LanguageAvailableResult.MissingData or LanguageAvailableResult.NotSupported)
-                return "aucune voix française installée";
+            ready = result is not (LanguageAvailableResult.MissingData or LanguageAvailableResult.NotSupported);
+            notes.Append(" langue ").Append(result);
         }
+        if (!ready) return "aucune voix française utilisable (" + notes + ")";
         engine.SetSpeechRate(1.0f);
-        using var stop = cancel.Register(() => engine.Stop());
-        var id = Guid.NewGuid().ToString();
-        // Android refuses very long texts in one go: cut at sentence ends.
-        var first = true;
-        foreach (var part in Cut(text, 3500))
+        var listener = new Listener();
+        engine.SetOnUtteranceProgressListener(listener);
+        using var stop = cancel.Register(() => { engine.Stop(); listener.Done.TrySetResult(null); });
+        var parts = Cut(text, 3000).ToList();
+        for (var i = 0; i < parts.Count; i++)
         {
-            engine.Speak(part, first ? QueueMode.Flush : QueueMode.Add, null, id);
-            first = false;
+            listener.Done = new TaskCompletionSource<string?>();
+            var started = engine.Speak(parts[i], QueueMode.Flush, null, "rotom" + i);
+            if (started != OperationResult.Success) return "lecture impossible (" + notes + ")";
+            var finished = await Task.WhenAny(listener.Done.Task, Task.Delay(TimeSpan.FromSeconds(90), cancel)).ConfigureAwait(false);
+            if (cancel.IsCancellationRequested) return null;
+            if (finished == listener.Done.Task && listener.Done.Task.Result is { } failure) return failure + " (" + notes + ")";
         }
-        await Task.Delay(500, cancel).ConfigureAwait(false);
-        while (engine.IsSpeaking && !cancel.IsCancellationRequested)
-            await Task.Delay(200, cancel).ConfigureAwait(false);
         return null;
     }
 
@@ -59,8 +79,8 @@ public sealed class FrenchSpeech : Java.Lang.Object, TextToSpeech.IOnInitListene
     {
         try
         {
-            var french = (engine.Voices ?? new HashSet<Voice>()).Where(v => v.Locale is not null && v.Locale.Language == "fr" && !v.IsNetworkConnectionRequired).ToList();
-            if (french.Count == 0) french = (engine.Voices ?? new HashSet<Voice>()).Where(v => v.Locale is not null && v.Locale.Language == "fr").ToList();
+            var french = (engine.Voices ?? new HashSet<Voice>()).Where(v => v.Locale is not null && v.Locale.Language == "fr" && !v.IsNetworkConnectionRequired && v.Features?.Contains("notInstalled") != true).ToList();
+            if (french.Count == 0) french = (engine.Voices ?? new HashSet<Voice>()).Where(v => v.Locale is not null && v.Locale.Language == "fr" && v.Features?.Contains("notInstalled") != true).ToList();
             return french.FirstOrDefault(v => v.Locale!.Country == "FR") ?? french.FirstOrDefault();
         }
         catch (Exception error)

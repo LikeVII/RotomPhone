@@ -225,7 +225,7 @@ public sealed class CameraPage : ContentPage
         _status.Text = $"C'est {line.NameFr} !";
         _speech = new CancellationTokenSource();
         var cancel = _speech.Token;
-        _ = Task.Run(() => SpeakAsync(species, cancel));
+        _ = Task.Run(() => SpeakAsync(species, cancel, problem => MainThread.BeginInvokeOnMainThread(() => _status.Text = "Voix : " + problem)));
         // Open on the first game that has a French entry (the first game it appeared in; gens 1-4 have none, so the first one that does).
         string? start = null;
         try
@@ -242,7 +242,7 @@ public sealed class CameraPage : ContentPage
     }
 
     // Name, category, types, the Pokémon it evolves from, then two Pokédex entries, as in the design.
-    private static async Task SpeakAsync(int species, CancellationToken cancel)
+    private static async Task SpeakAsync(int species, CancellationToken cancel, Action<string>? onProblem = null)
     {
         try
         {
@@ -269,7 +269,7 @@ public sealed class CameraPage : ContentPage
                 foreach (var entry in read) text.Append(". ").Append(entry);
             }
             var problem = await FrenchSpeech.Shared.SpeakAsync(text.ToString(), cancel);
-            if (problem is not null) AppLog.Warn("camera", "Speech: " + problem);
+            if (problem is not null) { AppLog.Warn("camera", "Speech: " + problem); onProblem?.Invoke(problem); }
         }
         catch (OperationCanceledException)
         {
