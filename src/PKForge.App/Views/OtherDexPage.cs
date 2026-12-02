@@ -43,7 +43,8 @@ public sealed class OtherDexPage : ContentPage
     private List<AbilityInfo> _abilityList = [];
 
     private readonly Label _status = new() { FontFamily = ShinyUi.FontName, FontSize = 18, TextColor = Colors.White, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24) };
-    private readonly VerticalStackLayout _rows = new() { Spacing = 10, Padding = new Thickness(18, 0, 18, 150) };
+    private readonly CollectionView _list = new() { SelectionMode = SelectionMode.None, Margin = new Thickness(18, 0), ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical) { ItemSpacing = 10 }, Footer = new BoxView { HeightRequest = 130, Color = Colors.Transparent } };
+    private static readonly Dictionary<string, ImageSource> Sources = [];
     private readonly VerticalStackLayout _searchBox = new() { IsVisible = false, Spacing = 10, Padding = new Thickness(16) };
     private readonly Border _searchCard;
     private readonly Label _kindPill;
@@ -84,10 +85,14 @@ public sealed class OtherDexPage : ContentPage
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 22 },
         };
 
-        var content = new VerticalStackLayout { Children = { title, pills, searchHeader, _searchCard, _status, _rows } };
+        _list.ItemTemplate = new DataTemplate(BuildRow);
+        var content = new VerticalStackLayout { Children = { title, pills, searchHeader, _searchCard, _status } };
+        var body = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
+        body.Add(content, 0, 0);
+        body.Add(_list, 0, 1);
         var root = new Grid();
         root.Add(new Image { Source = Asset("pokedex_pattern_background.webp"), Aspect = Aspect.AspectFill });
-        root.Add(new ScrollView { Content = content });
+        root.Add(body);
         var exit = new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/shell/menu_close_button.png").GetAwaiter().GetResult()), HeightRequest = 78, VerticalOptions = LayoutOptions.End, HorizontalOptions = LayoutOptions.Center, Margin = new Thickness(0, 0, 0, 18) };
         TapOn(exit, () => _ = Navigation.PopAsync());
         root.Add(exit);
@@ -278,67 +283,82 @@ public sealed class OtherDexPage : ContentPage
         return row;
     }
 
-    private static Image BallIcon() => new() { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/balls/ball_poke.png").GetAwaiter().GetResult()), WidthRequest = 26, HeightRequest = 26, VerticalOptions = LayoutOptions.Center };
+    /// <summary>One line of the list (a move or an ability).</summary>
+    private sealed record RowItem(string Name, bool Known, string? TypeFile, string? CategoryFile, Action Tap);
+
+    private static ImageSource Cached(string path)
+    {
+        lock (Sources)
+        {
+            if (!Sources.TryGetValue(path, out var source))
+                Sources[path] = source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync(path).GetAwaiter().GetResult());
+            return source;
+        }
+    }
+
+    // Only the lines on screen are built, so the 900 moves scroll smoothly.
+    private static View BuildRow()
+    {
+        var ball = new Image { Source = Cached("rotomphone/balls/ball_poke.png"), WidthRequest = 26, HeightRequest = 26, VerticalOptions = LayoutOptions.Center };
+        var type = new Image { WidthRequest = 44, HeightRequest = 44, VerticalOptions = LayoutOptions.Center };
+        var label = new Label { FontFamily = ShinyUi.FontName, FontSize = 19, TextColor = Ink, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
+        var category = new Image { WidthRequest = 66, HeightRequest = 32, VerticalOptions = LayoutOptions.Center };
+        var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(14, 0), ColumnDefinitions = { new ColumnDefinition(30), new ColumnDefinition(54), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
+        grid.Add(ball, 0);
+        grid.Add(type, 1);
+        grid.Add(label, 2);
+        grid.Add(category, 3);
+        var row = new Border
+        {
+            BackgroundColor = Colors.White, StrokeThickness = 0, HeightRequest = 62,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 31 },
+            Content = grid,
+        };
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) => (row.BindingContext as RowItem)?.Tap();
+        row.GestureRecognizers.Add(tap);
+        row.BindingContextChanged += (_, _) =>
+        {
+            if (row.BindingContext is not RowItem item) return;
+            ball.IsVisible = item.Known;
+            label.Text = item.Name;
+            type.IsVisible = item.TypeFile is not null;
+            type.Source = item.TypeFile is null ? null : Cached($"rotomphone/shell/home_type_{item.TypeFile}.png");
+            category.IsVisible = item.CategoryFile is not null;
+            category.Source = item.CategoryFile is null ? null : Cached($"rotomphone/pokedex/move_category_{item.CategoryFile}.png");
+            grid.ColumnDefinitions[1].Width = item.TypeFile is null ? new GridLength(0) : new GridLength(54);
+        };
+        return row;
+    }
 
     private void Refresh()
     {
-        _rows.Children.Clear();
         var generation = _game >= 0 ? Games[_game].Generation : 99;
-        var count = 0;
+        List<RowItem> items;
         if (_abilities)
         {
-            var items = _abilityList
+            items = _abilityList
                 .Where(a => a.Generation <= generation)
                 .Where(a => _search.Length == 0 || a.NameFr.Contains(_search, StringComparison.OrdinalIgnoreCase))
                 .Where(a => _registered is not { } wanted || _knownAbilities.Contains(a.Id) == wanted)
                 .OrderBy(a => a.NameFr, StringComparer.CurrentCultureIgnoreCase)
+                .Select(a => new RowItem(a.NameFr, _knownAbilities.Contains(a.Id), null, null, () => ShowSheet(a.NameFr, null, () => DexAbilities.DescriptionAsync(a.Id))))
                 .ToList();
-            count = items.Count;
-            foreach (var a in items)
-            {
-                var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(14, 0), ColumnDefinitions = { new ColumnDefinition(30), new ColumnDefinition(GridLength.Star) } };
-                if (_knownAbilities.Contains(a.Id)) grid.Add(BallIcon(), 0);
-                grid.Add(new Label { Text = a.NameFr, FontFamily = ShinyUi.FontName, FontSize = 19, TextColor = Ink, VerticalOptions = LayoutOptions.Center }, 1);
-                var ability = a;
-                _rows.Add(Row(grid, () => ShowSheet(ability.NameFr, null, () => DexAbilities.DescriptionAsync(ability.Id))));
-            }
         }
         else
         {
-            var items = DexMoves.All
+            items = DexMoves.All
                 .Where(m => DexMoves.GenerationOf(m.Id) <= generation)
                 .Where(m => _search.Length == 0 || m.NameFr.Contains(_search, StringComparison.OrdinalIgnoreCase))
                 .Where(m => _registered is not { } wanted || _knownMoves.Contains(m.Id) == wanted)
                 .Where(m => _type < 0 || m.Type == _type)
                 .Where(m => _category == 0 || m.Category == _category)
                 .OrderBy(m => m.NameFr, StringComparer.CurrentCultureIgnoreCase)
+                .Select(m => new RowItem(m.NameFr, _knownMoves.Contains(m.Id), TypeFiles[m.Type], m.Category is >= 1 and <= 3 ? CategoryFiles[m.Category] : null, () => ShowSheet(m.NameFr, m, () => DexMoves.DescriptionAsync(m.Id))))
                 .ToList();
-            count = items.Count;
-            foreach (var m in items)
-            {
-                var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(14, 0), ColumnDefinitions = { new ColumnDefinition(30), new ColumnDefinition(54), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-                if (_knownMoves.Contains(m.Id)) grid.Add(BallIcon(), 0);
-                grid.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync($"rotomphone/shell/home_type_{TypeFiles[m.Type]}.png").GetAwaiter().GetResult()), WidthRequest = 44, HeightRequest = 44, VerticalOptions = LayoutOptions.Center }, 1);
-                grid.Add(new Label { Text = m.NameFr, FontFamily = ShinyUi.FontName, FontSize = 19, TextColor = Ink, VerticalOptions = LayoutOptions.Center }, 2);
-                if (m.Category is >= 1 and <= 3)
-                    grid.Add(new Image { Source = Asset($"move_category_{CategoryFiles[m.Category]}.png"), WidthRequest = 66, HeightRequest = 32, VerticalOptions = LayoutOptions.Center }, 3);
-                var move = m;
-                _rows.Add(Row(grid, () => ShowSheet(move.NameFr, move, () => DexMoves.DescriptionAsync(move.Id))));
-            }
         }
-        _status.Text = count == 0 ? (_abilities ? "Aucun talent." : "Aucune capacité.") : "";
-    }
-
-    private static Border Row(Grid content, Action tapped)
-    {
-        var row = new Border
-        {
-            BackgroundColor = Colors.White, StrokeThickness = 0, HeightRequest = 62,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 31 },
-            Content = content,
-        };
-        TapOn(row, tapped);
-        return row;
+        _list.ItemsSource = items;
+        _status.Text = items.Count == 0 ? (_abilities ? "Aucun talent." : "Aucune capacité.") : "";
     }
 
     private async void ShowSheet(string name, MoveInfo? move, Func<Task<string?>> describe)

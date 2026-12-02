@@ -12,7 +12,7 @@ public sealed class PokedexEntryPage : ContentPage
     {
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
-        var view = new PokedexEntryView(list, index, formSlug) { OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
+        var view = new PokedexEntryView(list, index, formSlug) { OpenComparison = species => _ = Navigation.PushAsync(new ComparisonPage(species)), OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
         Content = view;
     }
 }
@@ -113,6 +113,8 @@ public sealed class PokedexEntryView : SKCanvasView
     public Action? Close { get; set; }
 
     public Action<int, string, int>? OpenMoves { get; set; }
+
+    public Action<int>? OpenComparison { get; set; }
 
     private DexLine Entry => _list[_index];
 
@@ -485,6 +487,7 @@ public sealed class PokedexEntryView : SKCanvasView
         Draw(Pok + "icon_height.png", new SKRect(190f, 1540f, 225f, 1585f));
         Text("/", 540f, 1578f, 44f, white);
         Draw(Pok + "icon_weight.png", new SKRect(603f, 1544f, 641f, 1582f));
+        Hit(new SKRect(180f, 1525f, 500f, 1600f), () => OpenComparison?.Invoke(entry.Number));
         if (detail is not null)
         {
             var height = form?.HeightM ?? detail.HeightM;
