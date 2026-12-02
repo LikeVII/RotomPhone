@@ -82,7 +82,7 @@ public sealed class MainShellPage : ContentPage
             new("menu_home_compteur", "Compteur", 104f, 1919f, false, () => OpenShinyAsync(0)),
             new("menu_home_shiny", "Shiny", 329f, 1776f, false, () => OpenShinyAsync(1)),
             new("menu_home_equipe", "Équipe", 609f, 1776f, false, () => SoonAsync("Équipe")),
-            new("menu_home_camera", "Caméra", 832f, 1919f, false, () => SoonAsync("Caméra")),
+            new("menu_home_camera", "Caméra", 832f, 1919f, false, () => Navigation.PushAsync(new CameraPage(KnownMoves))),
             new("menu_home_pokewalker", "Pokéwalker", 469f, 1461f, false, () => SoonAsync("Pokéwalker")),
             new("menu_home_parametres", "Paramètres", 789f, 1531f, false, OpenSettingsAsync),
             new("menu_home_carte", "Cartes", 149f, 1531f, false, () => SoonAsync("Cartes")),

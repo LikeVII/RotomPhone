@@ -1,0 +1,243 @@
+using CommunityToolkit.Maui.Core;
+using CommunityToolkit.Maui.Views;
+using PKForge.App.Services;
+
+namespace PKForge.App.Views;
+
+/// <summary>"Caméra": point the phone at anything showing a Pokémon; when it is recognised the Pokédex page opens and the entry is read aloud.</summary>
+public sealed class CameraPage : ContentPage
+{
+    private static readonly string[] TypeNames =
+    [
+        "normal", "combat", "vol", "poison", "sol", "roche", "insecte", "spectre", "acier",
+        "feu", "eau", "plante", "électrik", "psy", "glace", "dragon", "ténèbres", "fée",
+    ];
+
+    // Oldest games first: the first French text found is read first.
+    private static readonly string[] VersionOrder =
+    [
+        "red", "blue", "yellow", "gold", "silver", "crystal", "ruby", "sapphire", "emerald", "firered", "leafgreen",
+        "diamond", "pearl", "platinum", "heartgold", "soulsilver", "black", "white", "black-2", "white-2", "x", "y",
+        "omega-ruby", "alpha-sapphire", "sun", "moon", "ultra-sun", "ultra-moon", "lets-go-pikachu", "lets-go-eevee",
+        "sword", "shield", "brilliant-diamond", "shining-pearl", "legends-arceus", "scarlet", "violet", "legends-za",
+    ];
+
+    private readonly Func<int, HashSet<int>>? _knownMoves;
+    private readonly CameraRecognizer _recognizer = new();
+    private readonly CameraView _camera = new() { VerticalOptions = LayoutOptions.Fill, HorizontalOptions = LayoutOptions.Fill };
+    private readonly Slider _zoom = new() { Minimum = 1, Maximum = 2, Value = 1, HorizontalOptions = LayoutOptions.Fill, MinimumTrackColor = Color.FromArgb("#EA4A67"), MaximumTrackColor = Colors.White, ThumbColor = Colors.White };
+    private readonly Label _status = new() { FontFamily = ShinyUi.FontName, FontSize = 18, TextColor = Colors.White, HorizontalTextAlignment = TextAlignment.Center, Padding = new Thickness(18, 10), BackgroundColor = Color.FromArgb("#99000000"), VerticalOptions = LayoutOptions.Start, Margin = new Thickness(18, 52, 18, 0) };
+    private TaskCompletionSource<Stream?>? _capture;
+    private CancellationTokenSource? _loop;
+    private CancellationTokenSource? _speech;
+    private double _pinchStart = 1;
+    private Recognition? _last;
+    private bool _running;
+
+    public CameraPage(Func<int, HashSet<int>>? knownMoves)
+    {
+        _knownMoves = knownMoves;
+        NavigationPage.SetHasNavigationBar(this, false);
+        BackgroundColor = Colors.Black;
+        _camera.MediaCaptured += (_, e) =>
+        {
+            var copy = new MemoryStream();
+            e.Media.CopyTo(copy);
+            copy.Position = 0;
+            _capture?.TrySetResult(copy);
+        };
+        _camera.MediaCaptureFailed += (_, _) => _capture?.TrySetResult(null);
+        _zoom.ValueChanged += (_, e) => _camera.ZoomFactor = (float)e.NewValue;
+        var pinch = new PinchGestureRecognizer();
+        pinch.PinchUpdated += (_, e) =>
+        {
+            if (e.Status == GestureStatus.Started) _pinchStart = _zoom.Value;
+            else if (e.Status == GestureStatus.Running) _zoom.Value = Math.Clamp(_pinchStart * e.Scale, _zoom.Minimum, _zoom.Maximum);
+        };
+        _camera.GestureRecognizers.Add(pinch);
+
+        var minus = new Label { Text = "−", FontSize = 26, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
+        var plus = new Label { Text = "+", FontSize = 26, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
+        var sliderRow = new Grid { ColumnSpacing = 12, Margin = new Thickness(28, 0), ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
+        sliderRow.Add(minus, 0);
+        sliderRow.Add(_zoom, 1);
+        sliderRow.Add(plus, 2);
+        var exit = new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/shell/menu_close_button.png").GetAwaiter().GetResult()), HeightRequest = 78, HorizontalOptions = LayoutOptions.Center };
+        var back = new TapGestureRecognizer();
+        back.Tapped += (_, _) => _ = Navigation.PopAsync();
+        exit.GestureRecognizers.Add(back);
+        var bottom = new VerticalStackLayout { Spacing = 14, VerticalOptions = LayoutOptions.End, Margin = new Thickness(0, 0, 0, 18), Children = { sliderRow, exit } };
+
+        var root = new Grid();
+        root.Add(_camera);
+        root.Add(_status);
+        root.Add(bottom);
+        Content = root;
+    }
+
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        _speech?.Cancel();
+        if (_running) return;
+        _running = true;
+        _loop = new CancellationTokenSource();
+        var cancel = _loop.Token;
+        try
+        {
+            var permission = await Permissions.RequestAsync<Permissions.Camera>();
+            if (permission != PermissionStatus.Granted)
+            {
+                _status.Text = "Autorise la caméra dans les réglages du téléphone.";
+                _running = false;
+                return;
+            }
+            _status.Text = "Ouverture de la caméra…";
+            var cameras = await _camera.GetAvailableCameras(cancel);
+            var chosen = cameras.FirstOrDefault(c => c.Position == CameraPosition.Rear) ?? cameras.FirstOrDefault();
+            if (chosen is null)
+            {
+                _status.Text = "Aucune caméra trouvée.";
+                _running = false;
+                return;
+            }
+            _camera.SelectedCamera = chosen;
+            _zoom.Maximum = Math.Max(2.0, Math.Min(10.0, chosen.MaximumZoomFactor));
+            await _camera.StartCameraPreview(cancel);
+
+            if (!_recognizer.IsDownloaded)
+            {
+                var progress = new Progress<double>(p => _status.Text = $"Téléchargement du modèle de reconnaissance… {p:P0}");
+                _status.Text = "Téléchargement du modèle de reconnaissance…";
+                if (!await _recognizer.EnsureModelAsync(progress, cancel))
+                {
+                    _status.Text = "Le modèle n'a pas pu être téléchargé. Vérifie la connexion puis rouvre la caméra.";
+                    _running = false;
+                    return;
+                }
+            }
+            _ = Task.Run(() => LoopAsync(cancel), cancel);
+        }
+        catch (OperationCanceledException)
+        {
+            _running = false;
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("camera", $"Camera failed: {error.Message}");
+            _status.Text = "La caméra n'a pas pu démarrer.";
+            _running = false;
+        }
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _loop?.Cancel();
+        _running = false;
+        try { _camera.StopCameraPreview(); }
+        catch (Exception error) { AppLog.Warn("camera", $"Stop failed: {error.Message}"); }
+    }
+
+    // Looks at the picture about once a second; two identical, confident guesses in a row count as recognised.
+    private async Task LoopAsync(CancellationToken cancel)
+    {
+        MainThread.BeginInvokeOnMainThread(() => _status.Text = "Montre un Pokémon à la caméra…");
+        _last = null;
+        while (!cancel.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(900, cancel);
+                _capture = new TaskCompletionSource<Stream?>();
+                await MainThread.InvokeOnMainThreadAsync(async () => await _camera.CaptureImage(cancel));
+                var finished = await Task.WhenAny(_capture.Task, Task.Delay(4000, cancel));
+                if (finished != _capture.Task) continue;
+                var stream = await _capture.Task;
+                if (stream is null) continue;
+                var found = _recognizer.Recognise(stream);
+                stream.Dispose();
+                if (found is null || found.Species < 1 || found.Species > DexCatalog.Last) continue;
+                var sure = found.Margin >= 1.5f;
+                if (sure && _last is not null && _last.Species == found.Species)
+                {
+                    await MainThread.InvokeOnMainThreadAsync(() => OnRecognisedAsync(found.Species));
+                    _last = null;
+                    return;
+                }
+                _last = sure ? found : null;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("camera", $"Scan failed: {error.Message}");
+            }
+        }
+    }
+
+    private async Task OnRecognisedAsync(int species)
+    {
+        _loop?.Cancel();
+        _running = false;
+        var line = DexCatalog.All[species - 1];
+        _status.Text = $"C'est {line.NameFr} !";
+        _speech = new CancellationTokenSource();
+        var cancel = _speech.Token;
+        _ = Task.Run(() => SpeakAsync(species, cancel));
+        await Navigation.PushAsync(new PokedexEntryPage(DexCatalog.All, species - 1, null, _knownMoves));
+    }
+
+    // Name, category, types, the Pokémon it evolves from, then two Pokédex entries, as in the design.
+    private static async Task SpeakAsync(int species, CancellationToken cancel)
+    {
+        try
+        {
+            var line = DexCatalog.All[species - 1];
+            var detail = await DexInfo.GetAsync(species);
+            var text = new System.Text.StringBuilder(line.NameFr);
+            var genus = detail?.Genus.GetValueOrDefault("fr");
+            if (!string.IsNullOrWhiteSpace(genus)) text.Append($", le {genus}");
+            var first = line.Type1 is >= 0 and < 18 ? TypeNames[line.Type1] : null;
+            var second = line.Type2 is >= 0 and < 18 && line.Type2 != line.Type1 ? TypeNames[line.Type2] : null;
+            if (first is not null) text.Append(second is null ? $". Il est de type {first}" : $". Il est de types {first} et {second}");
+            if (detail is not null)
+            {
+                var parent = ParentOf(detail.Evolution, species);
+                if (parent is > 0 and <= DexCatalog.Last) text.Append($". Il est la forme évoluée de {DexCatalog.All[parent - 1].NameFr}");
+                var french = detail.Texts.GetValueOrDefault("fr") ?? [];
+                var read = new List<string>();
+                foreach (var version in VersionOrder)
+                {
+                    if (!french.TryGetValue(version, out var entry) || read.Contains(entry)) continue;
+                    read.Add(entry);
+                    if (read.Count == 2) break;
+                }
+                foreach (var entry in read) text.Append(". ").Append(entry);
+            }
+            var locales = await TextToSpeech.Default.GetLocalesAsync();
+            var voice = locales.FirstOrDefault(l => string.Equals(l.Language, "fr", StringComparison.OrdinalIgnoreCase));
+            await TextToSpeech.Default.SpeakAsync(text.ToString(), new SpeechOptions { Locale = voice }, cancel);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("camera", $"Speech failed: {error.Message}");
+        }
+    }
+
+    private static int ParentOf(EvoNode node, int species)
+    {
+        foreach (var next in node.Next)
+        {
+            if (next.Species == species) return node.Species;
+            var deeper = ParentOf(next, species);
+            if (deeper > 0) return deeper;
+        }
+        return 0;
+    }
+}

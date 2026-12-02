@@ -32,6 +32,8 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="SkiaSharp.Views.Maui.Controls" Version="3.116.1" />
     <PackageReference Include="ZXing.Net" Version="0.16.10" />
+    <PackageReference Include="CommunityToolkit.Maui.Camera" Version="6.1.0" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.0" />
     <PackageReference Include="Plugin.Maui.Rive" Version="1.0.0-preview4" />
   </ItemGroup>
   <ItemGroup>
