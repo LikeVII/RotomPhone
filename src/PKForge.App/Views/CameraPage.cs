@@ -269,11 +269,8 @@ public sealed class CameraPage : ContentPage
                 foreach (var entry in read) text.Append(". ").Append(entry);
             }
             var locales = await TextToSpeech.Default.GetLocalesAsync();
-            // Android may name the language "fr" or "fra": take any French voice, France first.
-            var french_ = locales.Where(l => l.Language.StartsWith("fr", StringComparison.OrdinalIgnoreCase)).ToList();
-            var voice = french_.FirstOrDefault(l => l.Country.StartsWith("FR", StringComparison.OrdinalIgnoreCase)) ?? french_.FirstOrDefault();
-            if (voice is null) AppLog.Warn("camera", "No French voice installed: " + string.Join(", ", locales.Select(l => $"{l.Language}-{l.Country}")));
-            await TextToSpeech.Default.SpeakAsync(text.ToString(), new SpeechOptions { Locale = voice }, cancel);
+            var problem = await FrenchSpeech.Shared.SpeakAsync(text.ToString(), cancel);
+            if (problem is not null) AppLog.Warn("camera", "Speech: " + problem);
         }
         catch (OperationCanceledException)
         {
