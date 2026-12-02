@@ -268,8 +268,18 @@ public sealed class CameraPage : ContentPage
                 }
                 foreach (var entry in read) text.Append(". ").Append(entry);
             }
-            var problem = await FrenchSpeech.Shared.SpeakAsync(text.ToString(), cancel);
-            if (problem is not null) { AppLog.Warn("camera", "Speech: " + problem); onProblem?.Invoke(problem); }
+            var problem = await FrenchSpeech.Shared.SpeakAsync(text.ToString(), cancel, note => onProblem?.Invoke(note));
+            if (problem is not null)
+            {
+                AppLog.Warn("camera", "Speech: " + problem);
+                onProblem?.Invoke(problem + " : essai avec la lecture standard");
+                // Fall back to the standard reader with whichever French voice it lists.
+                var locales = await TextToSpeech.Default.GetLocalesAsync();
+                var french = locales.Where(l => l.Language.StartsWith("fr", StringComparison.OrdinalIgnoreCase)).ToList();
+                var voice = french.FirstOrDefault(l => l.Country.StartsWith("FR", StringComparison.OrdinalIgnoreCase)) ?? french.FirstOrDefault();
+                onProblem?.Invoke($"{locales.Count()} voix, {french.Count} françaises");
+                await TextToSpeech.Default.SpeakAsync(text.ToString(), new SpeechOptions { Locale = voice }, cancel);
+            }
         }
         catch (OperationCanceledException)
         {

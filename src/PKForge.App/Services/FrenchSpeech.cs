@@ -35,10 +35,13 @@ public sealed class FrenchSpeech : Java.Lang.Object, TextToSpeech.IOnInitListene
     }
 
     /// <summary>Speaks the text and returns when it is finished or cancelled. Returns a message when the speech failed.</summary>
-    public async Task<string?> SpeakAsync(string text, CancellationToken cancel)
+    public async Task<string?> SpeakAsync(string text, CancellationToken cancel, Action<string>? note = null)
     {
-        var status = await _ready.Task.ConfigureAwait(false);
-        if (status != OperationResult.Success || _engine is null) return "moteur vocal indisponible";
+        var first = await Task.WhenAny(_ready.Task, Task.Delay(4000, cancel)).ConfigureAwait(false);
+        if (first != _ready.Task) return "le moteur vocal ne répond pas";
+        var status = _ready.Task.Result;
+        if (status != OperationResult.Success || _engine is null) return "moteur vocal indisponible (" + status + ")";
+        note?.Invoke("moteur " + _engine.DefaultEngine);
         var engine = _engine;
         var notes = new System.Text.StringBuilder();
         // Try the installed French voice first, then plain French, then give up with a message.
@@ -55,6 +58,7 @@ public sealed class FrenchSpeech : Java.Lang.Object, TextToSpeech.IOnInitListene
             ready = result is not (LanguageAvailableResult.MissingData or LanguageAvailableResult.NotSupported);
             notes.Append(" langue ").Append(result);
         }
+        note?.Invoke(notes.ToString());
         if (!ready) return "aucune voix française utilisable (" + notes + ")";
         engine.SetSpeechRate(1.0f);
         var listener = new Listener();
@@ -65,6 +69,7 @@ public sealed class FrenchSpeech : Java.Lang.Object, TextToSpeech.IOnInitListene
         {
             listener.Done = new TaskCompletionSource<string?>();
             var started = engine.Speak(parts[i], QueueMode.Flush, null, "rotom" + i);
+            note?.Invoke("lecture " + (i + 1) + "/" + parts.Count + " lancée");
             if (started != OperationResult.Success) return "lecture impossible (" + notes + ")";
             var finished = await Task.WhenAny(listener.Done.Task, Task.Delay(TimeSpan.FromSeconds(90), cancel)).ConfigureAwait(false);
             if (cancel.IsCancellationRequested) return null;
