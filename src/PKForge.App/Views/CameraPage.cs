@@ -226,7 +226,19 @@ public sealed class CameraPage : ContentPage
         _speech = new CancellationTokenSource();
         var cancel = _speech.Token;
         _ = Task.Run(() => SpeakAsync(species, cancel));
-        await Navigation.PushAsync(new PokedexEntryPage(DexCatalog.All, species - 1, null, _knownMoves));
+        // Open on the first game that has a French entry (the first game it appeared in; gens 1-4 have none, so the first one that does).
+        string? start = null;
+        try
+        {
+            var detail = await DexInfo.GetAsync(species);
+            var french = detail?.Texts.GetValueOrDefault("fr");
+            if (french is not null) start = VersionOrder.FirstOrDefault(french.ContainsKey);
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("camera", $"Start version failed: {error.Message}");
+        }
+        await Navigation.PushAsync(new PokedexEntryPage(DexCatalog.All, species - 1, null, _knownMoves, start));
     }
 
     // Name, category, types, the Pokémon it evolves from, then two Pokédex entries, as in the design.
@@ -257,7 +269,10 @@ public sealed class CameraPage : ContentPage
                 foreach (var entry in read) text.Append(". ").Append(entry);
             }
             var locales = await TextToSpeech.Default.GetLocalesAsync();
-            var voice = locales.FirstOrDefault(l => string.Equals(l.Language, "fr", StringComparison.OrdinalIgnoreCase));
+            // Android may name the language "fr" or "fra": take any French voice, France first.
+            var french_ = locales.Where(l => l.Language.StartsWith("fr", StringComparison.OrdinalIgnoreCase)).ToList();
+            var voice = french_.FirstOrDefault(l => l.Country.StartsWith("FR", StringComparison.OrdinalIgnoreCase)) ?? french_.FirstOrDefault();
+            if (voice is null) AppLog.Warn("camera", "No French voice installed: " + string.Join(", ", locales.Select(l => $"{l.Language}-{l.Country}")));
             await TextToSpeech.Default.SpeakAsync(text.ToString(), new SpeechOptions { Locale = voice }, cancel);
         }
         catch (OperationCanceledException)
