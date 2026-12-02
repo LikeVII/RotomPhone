@@ -99,4 +99,17 @@
     <ProjectReference Include="../PKForge.Engine/PKForge.Engine.csproj" />
     <ProjectReference Include="../PKForge.Infrastructure/PKForge.Infrastructure.csproj" />
   </ItemGroup>
+  <!-- ONNX Runtime ships a Linux (glibc) copy of its native library beside the Android one. Android picked the Linux one,
+       which cannot load on a phone, so remove every Linux copy and keep the Android library from the .aar. -->
+  <Target Name="DropLinuxOnnxRuntime" AfterTargets="ResolvePackageAssets;ResolveRuntimePackAssets">
+    <ItemGroup>
+      <_LinuxNative Include="@(NativeCopyLocalItems)" Condition="$([System.String]::new('%(NativeCopyLocalItems.FullPath)').Replace('\', '/').Contains('/runtimes/linux'))" />
+      <_LinuxNative Include="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.String]::new('%(RuntimeTargetsCopyLocalItems.FullPath)').Replace('\', '/').Contains('/runtimes/linux'))" />
+      <_LinuxNative Include="@(ResolvedFileToPublish)" Condition="$([System.String]::new('%(ResolvedFileToPublish.FullPath)').Replace('\', '/').Contains('/runtimes/linux'))" />
+      <NativeCopyLocalItems Remove="@(_LinuxNative)" />
+      <RuntimeTargetsCopyLocalItems Remove="@(_LinuxNative)" />
+      <ResolvedFileToPublish Remove="@(_LinuxNative)" />
+      <ReferenceCopyLocalPaths Remove="@(_LinuxNative)" />
+    </ItemGroup>
+  </Target>
 </Project>
