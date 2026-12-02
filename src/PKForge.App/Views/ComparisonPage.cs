@@ -158,7 +158,7 @@ public sealed class ComparisonView : SKCanvasView
                     using var bitmap = SKBitmap.Decode(path);
                     if (bitmap is not null)
                     {
-                        var (minX, minY, maxX, maxY) = Bounds(bitmap);
+                        var (minX, minY, maxX, maxY) = OpaqueBox(bitmap);
                         if (maxX >= minX && maxY >= minY)
                         {
                             using var full = SKImage.FromBitmap(bitmap);
@@ -190,7 +190,7 @@ public sealed class ComparisonView : SKCanvasView
     }
 
     // The box around the visible pixels. The transparency bytes are read straight from memory: a call per pixel was far too slow and froze the app.
-    private static (int MinX, int MinY, int MaxX, int MaxY) Bounds(SKBitmap bitmap)
+    private static (int MinX, int MinY, int MaxX, int MaxY) OpaqueBox(SKBitmap bitmap)
     {
         int minX = bitmap.Width, minY = bitmap.Height, maxX = -1, maxY = -1;
         if (bitmap.BytesPerPixel != 4) return (minX, minY, maxX, maxY);
