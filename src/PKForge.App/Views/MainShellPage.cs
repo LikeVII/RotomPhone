@@ -734,9 +734,17 @@ public sealed class MainShellPage : ContentPage
             foreach (var entry in _bank.GetAll())
             {
                 var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
-                if (pk is null || !OriginGames.TryGetValue((int)pk.Version, out var game)) continue;
-                if (!result.TryGetValue(game, out var set)) result[game] = set = [];
-                set.Add(entry.Info.Species);
+                if (pk is null) continue;
+                // Game Boy Pokémon have no usable origin game number: the first two generations count for all their games.
+                var games = OriginGames.TryGetValue((int)pk.Version, out var game) ? [game]
+                    : entry.Info.Generation == 1 ? new[] { "red", "blue", "yellow" }
+                    : entry.Info.Generation == 2 ? ["gold", "silver", "crystal"]
+                    : Array.Empty<string>();
+                foreach (var name in games)
+                {
+                    if (!result.TryGetValue(name, out var set)) result[name] = set = [];
+                    set.Add(entry.Info.Species);
+                }
             }
         }
         catch (Exception error)

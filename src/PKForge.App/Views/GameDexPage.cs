@@ -107,6 +107,7 @@ public sealed class GameDexView : SKCanvasView
     private readonly HashSet<string> _loading = [];
     private readonly Dictionary<int, SKImage> _art = [];
     private readonly HashSet<int> _artLoading = [];
+    private readonly List<int> _artOrder = [];
     private readonly List<(SKRect Rect, Action Tap)> _hits = [];
     private readonly List<(SKRect Rect, Action Tap)> _fixed = [];
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -234,8 +235,18 @@ public sealed class GameDexView : SKCanvasView
                 _artLoading.Remove(species);
                 if (loaded is not null)
                 {
-                    if (_art.Count > 160) _art.Clear();
+                    if (_art.Count > 160)
+                    {
+                        // Drop the oldest ones but never the Pokémon on show, so it does not blink.
+                        var keep = _lines.Count > 0 ? _lines[Math.Clamp(_selected, 0, _lines.Count - 1)].Number : -1;
+                        foreach (var old in _artOrder.Where(n => n != keep).Take(60).ToList())
+                        {
+                            _art.Remove(old);
+                            _artOrder.Remove(old);
+                        }
+                    }
                     _art[species] = loaded;
+                    _artOrder.Add(species);
                     InvalidateSurface();
                 }
             });
