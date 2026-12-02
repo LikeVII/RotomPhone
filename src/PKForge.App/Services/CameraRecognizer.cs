@@ -165,24 +165,6 @@ public sealed class CameraRecognizer
         return text.ToString();
     }
 
-    // Every error in the chain, plus the native libraries the app was installed with (to see whether the engine is there).
-    private static string Describe(Exception error)
-    {
-        var text = new System.Text.StringBuilder();
-        for (Exception? e = error; e is not null; e = e.InnerException)
-            text.Append(e.GetType().Name).Append(": ").Append(e.Message).Append(" | ");
-        try
-        {
-            var folder = Android.App.Application.Context.ApplicationInfo?.NativeLibraryDir;
-            text.Append("libs=").Append(folder is not null && Directory.Exists(folder) ? string.Join(",", Directory.GetFiles(folder).Select(Path.GetFileName)) : "none");
-        }
-        catch (Exception inner)
-        {
-            text.Append("libs? ").Append(inner.Message);
-        }
-        return text.ToString();
-    }
-
     // Phone pictures are often stored sideways with a note saying how to turn them: do it.
     private static SKBitmap? Decode(Stream picture)
     {
