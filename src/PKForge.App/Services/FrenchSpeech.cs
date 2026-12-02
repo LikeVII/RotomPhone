@@ -1,6 +1,6 @@
 using Android.Speech.Tts;
 using TextToSpeech = Android.Speech.Tts.TextToSpeech;
-using Java.Util;
+using Locale = Java.Util.Locale;
 
 namespace PKForge.App.Services;
 
