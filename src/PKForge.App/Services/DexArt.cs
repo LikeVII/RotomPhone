@@ -19,9 +19,9 @@ public static class DexArt
     }
 
     /// <summary>Local path of the artwork, or null (offline the first time, or unknown).</summary>
-    public static async Task<string?> GetAsync(int species, bool shiny = false, bool female = false)
+    public static async Task<string?> GetAsync(int species, bool shiny = false, bool female = false, bool home = false)
     {
-        var cache = Path.Combine(Folder, $"{species}{(female ? "_f" : "")}{(shiny ? "_s" : "")}.png");
+        var cache = Path.Combine(Folder, $"{species}{(female ? "_f" : "")}{(shiny ? "_s" : "")}{(home && !female ? "_h" : "")}.png");
         var miss = cache + ".miss";
         if (File.Exists(cache)) return cache;
         if (IsFreshMiss(miss)) return null;
@@ -34,7 +34,9 @@ public static class DexArt
             var bytes = await Http.GetByteArrayAsync(
                 (female
                     ? $"https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/home/{(shiny ? "shiny/" : "")}female/{species}.png"
-                    : $"https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{(shiny ? "shiny/" : "")}{species}.png")).ConfigureAwait(false);
+                    : home
+                        ? $"https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/home/{(shiny ? "shiny/" : "")}{species}.png"
+                        : $"https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{(shiny ? "shiny/" : "")}{species}.png")).ConfigureAwait(false);
             await File.WriteAllBytesAsync(cache, bytes).ConfigureAwait(false);
             return cache;
         }

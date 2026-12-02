@@ -72,6 +72,7 @@ public sealed class MainShellPage : ContentPage
     public MainShellPage(IBankService bank, TrainerProfileStore profiles, ISpriteService sprites)
     {
         _bank = bank;
+        ComparisonView.Owned = () => [.. _bank.GetAll().Select(e => e.Info.Species)];
         _sprites = sprites;
         BackgroundColor = Color.FromArgb("#9ADDDA");
         NavigationPage.SetHasNavigationBar(this, false);
