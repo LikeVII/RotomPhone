@@ -20,7 +20,8 @@ public sealed class ComparisonView : SKCanvasView
 {
     private const float DesignW = 1080f, Baseline = 1860f, ManMetres = 1.4f, ManPixels = 355f, BarX = 162f, BarW = 756f, ThumbW = 173f;
     private const float PixelsPerMetre = ManPixels / ManMetres; // the 1.40 m man of the design is 355 px tall, so 1 m = 253.6 px for everyone
-    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear);
+    private static readonly SemaphoreSlim Cutting = new(2);
 
     /// <summary>The species found in the collection, set by the main screen.</summary>
     public static Func<HashSet<int>>? Owned { get; set; }
@@ -149,6 +150,7 @@ public sealed class ComparisonView : SKCanvasView
         _ = Task.Run(async () =>
         {
             Art? loaded = null;
+            await Cutting.WaitAsync().ConfigureAwait(false);
             try
             {
                 if (await DexArt.GetAsync(species, home: true) is { } path)
@@ -156,16 +158,7 @@ public sealed class ComparisonView : SKCanvasView
                     using var bitmap = SKBitmap.Decode(path);
                     if (bitmap is not null)
                     {
-                        int minX = bitmap.Width, minY = bitmap.Height, maxX = -1, maxY = -1;
-                        for (var y = 0; y < bitmap.Height; y++)
-                            for (var x = 0; x < bitmap.Width; x++)
-                            {
-                                if (bitmap.GetPixel(x, y).Alpha <= 24) continue;
-                                if (x < minX) minX = x;
-                                if (x > maxX) maxX = x;
-                                if (y < minY) minY = y;
-                                if (y > maxY) maxY = y;
-                            }
+                        var (minX, minY, maxX, maxY) = Bounds(bitmap);
                         if (maxX >= minX && maxY >= minY)
                         {
                             using var full = SKImage.FromBitmap(bitmap);
@@ -180,6 +173,10 @@ public sealed class ComparisonView : SKCanvasView
             {
                 AppLog.Warn("dex", $"Artwork {species} failed: {error.Message}");
             }
+            finally
+            {
+                Cutting.Release();
+            }
             MainThread.BeginInvokeOnMainThread(() =>
             {
                 _artLoading.Remove(species);
@@ -190,6 +187,28 @@ public sealed class ComparisonView : SKCanvasView
             });
         });
         return null;
+    }
+
+    // The box around the visible pixels. The transparency bytes are read straight from memory: a call per pixel was far too slow and froze the app.
+    private static (int MinX, int MinY, int MaxX, int MaxY) Bounds(SKBitmap bitmap)
+    {
+        int minX = bitmap.Width, minY = bitmap.Height, maxX = -1, maxY = -1;
+        if (bitmap.BytesPerPixel != 4) return (minX, minY, maxX, maxY);
+        var pixels = bitmap.GetPixelSpan();
+        var stride = bitmap.RowBytes;
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            var row = y * stride;
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                if (pixels[row + x * 4 + 3] <= 24) continue;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+        return (minX, minY, maxX, maxY);
     }
 
     private static void DrawArt(SKCanvas canvas, Art art, float centreX, double heightMetres, SKPaint? paint)
