@@ -33,7 +33,7 @@ public sealed class FrenchSpeech : Java.Lang.Object, TextToSpeech.IOnInitListene
         if (chosen is not null) engine.SetVoice(chosen);
         else
         {
-            var result = engine.SetLanguage(new Locale("fr", "FR"));
+            var result = engine.SetLanguage(Locale.ForLanguageTag("fr-FR")!);
             if (result is LanguageAvailableResult.MissingData or LanguageAvailableResult.NotSupported)
                 return "aucune voix française installée";
         }
