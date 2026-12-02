@@ -18,7 +18,16 @@ public sealed class FrenchSpeech : Java.Lang.Object, TextToSpeech.IOnInitListene
 
     private FrenchSpeech()
     {
-        _engine = new TextToSpeech(Android.App.Application.Context, this);
+        // Prefer Google's speech engine (it has the French voices); the phone's default one may be another with English only.
+        try
+        {
+            Android.App.Application.Context.PackageManager?.GetPackageInfo("com.google.android.tts", 0);
+            _engine = new TextToSpeech(Android.App.Application.Context, this, "com.google.android.tts");
+        }
+        catch (Exception)
+        {
+            _engine = new TextToSpeech(Android.App.Application.Context, this);
+        }
     }
 
     public void OnInit(OperationResult status) => _ready.TrySetResult(status);
