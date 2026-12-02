@@ -1,0 +1,279 @@
+# Artworks personnalisés (femelles, formes…)
+
+Dépose ici (`design-assets/dexart/`, sur la branche `main`) tes images **PNG, fond transparent, carrées (~512×512 ou plus)**.
+Je les copie ensuite dans l'app. **Le nom du fichier est tout : il doit être écrit exactement comme dans les listes ci-dessous** (minuscules, tirets, pas d'espaces ni d'accents).
+
+Tant qu'une image manque : les formes de jeu (Méga, Gigamax, régionales, Deoxys…) gardent l'artwork officiel de l'API, les formes purement cosmétiques (Arceus, Silvally, Zarbi…) affichent « Artwork introuvable », et les femelles utilisent le rendu HOME. Rien ne casse.
+
+## 1. Versions femelles
+Nom : `<numéro Pokédex sur 4 chiffres>_female.png`. Exemples : Pikachu → `0025_female.png`, Hippopotas → `0449_female.png`.
+Pokémon dont le dimorphisme femelle existe officiellement (102) :
+
+
+`0003_female` (venusaur), `0012_female` (butterfree), `0019_female` (rattata), `0020_female` (raticate), `0025_female` (pikachu), `0026_female` (raichu), `0041_female` (zubat), `0042_female` (golbat), `0044_female` (gloom), `0045_female` (vileplume), `0064_female` (kadabra), `0065_female` (alakazam), `0084_female` (doduo), `0085_female` (dodrio), `0097_female` (hypno), `0111_female` (rhyhorn), `0112_female` (rhydon), `0118_female` (goldeen), `0119_female` (seaking), `0123_female` (scyther), `0129_female` (magikarp), `0130_female` (gyarados), `0133_female` (eevee), `0154_female` (meganium), `0165_female` (ledyba), `0166_female` (ledian), `0178_female` (xatu), `0185_female` (sudowoodo), `0186_female` (politoed), `0190_female` (aipom), `0194_female` (wooper), `0195_female` (quagsire), `0198_female` (murkrow), `0202_female` (wobbuffet), `0203_female` (girafarig), `0207_female` (gligar), `0208_female` (steelix), `0212_female` (scizor), `0214_female` (heracross), `0215_female` (sneasel), `0217_female` (ursaring), `0221_female` (piloswine), `0224_female` (octillery), `0229_female` (houndoom), `0232_female` (donphan), `0255_female` (torchic), `0256_female` (combusken), `0257_female` (blaziken), `0267_female` (beautifly), `0269_female` (dustox), `0272_female` (ludicolo), `0274_female` (nuzleaf), `0275_female` (shiftry), `0307_female` (meditite), `0308_female` (medicham), `0315_female` (roselia), `0316_female` (gulpin), `0317_female` (swalot), `0322_female` (numel), `0323_female` (camerupt), `0332_female` (cacturne), `0350_female` (milotic), `0369_female` (relicanth), `0396_female` (starly), `0397_female` (staravia), `0398_female` (staraptor), `0399_female` (bidoof), `0400_female` (bibarel), `0401_female` (kricketot), `0402_female` (kricketune), `0403_female` (shinx), `0404_female` (luxio), `0405_female` (luxray), `0407_female` (roserade), `0415_female` (combee), `0417_female` (pachirisu), `0418_female` (buizel), `0419_female` (floatzel), `0424_female` (ambipom), `0443_female` (gible), `0444_female` (gabite), `0445_female` (garchomp), `0449_female` (hippopotas), `0450_female` (hippowdon), `0453_female` (croagunk), `0454_female` (toxicroak), `0456_female` (finneon), `0457_female` (lumineon), `0459_female` (snover), `0460_female` (abomasnow), `0461_female` (weavile), `0464_female` (rhyperior), `0465_female` (tangrowth), `0473_female` (mamoswine), `0521_female` (unfezant), `0592_female` (frillish), `0593_female` (jellicent), `0668_female` (pyroar), `0678_female` (meowstic), `0876_female` (indeedee), `0902_female` (basculegion), `0916_female` (oinkologne)
+
+
+## 2. Formes cosmétiques (sans changement de stats)
+Nom : `<nom de la forme>.png`, tel qu'écrit entre accolades ci-dessous (identifiant PokeAPI).
+
+
+- **0172 pichu** : `pichu-spiky-eared`
+- **0201 unown** : `unown-b`, `unown-c`, `unown-d`, `unown-e`, `unown-f`, `unown-g`, `unown-h`, `unown-i`, `unown-j`, `unown-k`, `unown-l`, `unown-m`, `unown-n`, `unown-o`, `unown-p`, `unown-q`, `unown-r`, `unown-s`, `unown-t`, `unown-u`, `unown-v`, `unown-w`, `unown-x`, `unown-y`, `unown-z`, `unown-exclamation`, `unown-question`
+- **0412 burmy** : `burmy-sandy`, `burmy-trash`
+- **0414 mothim** : `mothim-sandy`, `mothim-trash`
+- **0421 cherrim** : `cherrim-sunshine`
+- **0422 shellos** : `shellos-east`
+- **0423 gastrodon** : `gastrodon-east`
+- **0493 arceus** : `arceus-bug`, `arceus-dark`, `arceus-dragon`, `arceus-electric`, `arceus-fighting`, `arceus-fire`, `arceus-flying`, `arceus-ghost`, `arceus-grass`, `arceus-ground`, `arceus-ice`, `arceus-poison`, `arceus-psychic`, `arceus-rock`, `arceus-steel`, `arceus-water`, `arceus-unknown`, `arceus-fairy`
+- **0585 deerling** : `deerling-summer`, `deerling-autumn`, `deerling-winter`
+- **0586 sawsbuck** : `sawsbuck-summer`, `sawsbuck-autumn`, `sawsbuck-winter`
+- **0592 frillish** : `frillish-female`
+- **0593 jellicent** : `jellicent-female`
+- **0649 genesect** : `genesect-douse`, `genesect-shock`, `genesect-burn`, `genesect-chill`
+- **0664 scatterbug** : `scatterbug-polar`, `scatterbug-tundra`, `scatterbug-continental`, `scatterbug-garden`, `scatterbug-elegant`, `scatterbug-meadow`, `scatterbug-modern`, `scatterbug-marine`, `scatterbug-archipelago`, `scatterbug-high-plains`, `scatterbug-sandstorm`, `scatterbug-river`, `scatterbug-monsoon`, `scatterbug-savanna`, `scatterbug-sun`, `scatterbug-ocean`, `scatterbug-jungle`, `scatterbug-fancy`, `scatterbug-poke-ball`
+- **0665 spewpa** : `spewpa-polar`, `spewpa-tundra`, `spewpa-continental`, `spewpa-garden`, `spewpa-elegant`, `spewpa-meadow`, `spewpa-modern`, `spewpa-marine`, `spewpa-archipelago`, `spewpa-high-plains`, `spewpa-sandstorm`, `spewpa-river`, `spewpa-monsoon`, `spewpa-savanna`, `spewpa-sun`, `spewpa-ocean`, `spewpa-jungle`, `spewpa-fancy`, `spewpa-poke-ball`
+- **0666 vivillon** : `vivillon-icy-snow`, `vivillon-polar`, `vivillon-tundra`, `vivillon-continental`, `vivillon-garden`, `vivillon-elegant`, `vivillon-modern`, `vivillon-marine`, `vivillon-archipelago`, `vivillon-high-plains`, `vivillon-sandstorm`, `vivillon-river`, `vivillon-monsoon`, `vivillon-savanna`, `vivillon-sun`, `vivillon-ocean`, `vivillon-jungle`, `vivillon-fancy`, `vivillon-poke-ball`
+- **0668 pyroar** : `pyroar-female`
+- **0669 flabebe** : `flabebe-yellow`, `flabebe-orange`, `flabebe-blue`, `flabebe-white`
+- **0670 floette** : `floette-yellow`, `floette-orange`, `floette-blue`, `floette-white`
+- **0671 florges** : `florges-yellow`, `florges-orange`, `florges-blue`, `florges-white`
+- **0676 furfrou** : `furfrou-heart`, `furfrou-star`, `furfrou-diamond`, `furfrou-debutante`, `furfrou-matron`, `furfrou-dandy`, `furfrou-la-reine`, `furfrou-kabuki`, `furfrou-pharaoh`
+- **0716 xerneas** : `xerneas-active`
+- **0773 silvally** : `silvally-fighting`, `silvally-flying`, `silvally-poison`, `silvally-ground`, `silvally-rock`, `silvally-bug`, `silvally-ghost`, `silvally-steel`, `silvally-fire`, `silvally-water`, `silvally-grass`, `silvally-electric`, `silvally-psychic`, `silvally-ice`, `silvally-dragon`, `silvally-dark`, `silvally-fairy`
+- **0854 sinistea** : `sinistea-antique`
+- **0855 polteageist** : `polteageist-antique`
+- **0869 alcremie** : `alcremie-ruby-cream-strawberry-sweet`, `alcremie-matcha-cream-strawberry-sweet`, `alcremie-mint-cream-strawberry-sweet`, `alcremie-lemon-cream-strawberry-sweet`, `alcremie-salted-cream-strawberry-sweet`, `alcremie-ruby-swirl-strawberry-sweet`, `alcremie-caramel-swirl-strawberry-sweet`, `alcremie-rainbow-swirl-strawberry-sweet`, `alcremie-vanilla-cream-berry-sweet`, `alcremie-ruby-cream-berry-sweet`, `alcremie-matcha-cream-berry-sweet`, `alcremie-mint-cream-berry-sweet`, `alcremie-lemon-cream-berry-sweet`, `alcremie-salted-cream-berry-sweet`, `alcremie-ruby-swirl-berry-sweet`, `alcremie-caramel-swirl-berry-sweet`, `alcremie-rainbow-swirl-berry-sweet`, `alcremie-vanilla-cream-love-sweet`, `alcremie-ruby-cream-love-sweet`, `alcremie-matcha-cream-love-sweet`, `alcremie-mint-cream-love-sweet`, `alcremie-lemon-cream-love-sweet`, `alcremie-salted-cream-love-sweet`, `alcremie-ruby-swirl-love-sweet`, `alcremie-caramel-swirl-love-sweet`, `alcremie-rainbow-swirl-love-sweet`, `alcremie-vanilla-cream-star-sweet`, `alcremie-ruby-cream-star-sweet`, `alcremie-matcha-cream-star-sweet`, `alcremie-mint-cream-star-sweet`, `alcremie-lemon-cream-star-sweet`, `alcremie-salted-cream-star-sweet`, `alcremie-ruby-swirl-star-sweet`, `alcremie-caramel-swirl-star-sweet`, `alcremie-rainbow-swirl-star-sweet`, `alcremie-vanilla-cream-clover-sweet`, `alcremie-ruby-cream-clover-sweet`, `alcremie-matcha-cream-clover-sweet`, `alcremie-mint-cream-clover-sweet`, `alcremie-lemon-cream-clover-sweet`, `alcremie-salted-cream-clover-sweet`, `alcremie-ruby-swirl-clover-sweet`, `alcremie-caramel-swirl-clover-sweet`, `alcremie-rainbow-swirl-clover-sweet`, `alcremie-vanilla-cream-flower-sweet`, `alcremie-ruby-cream-flower-sweet`, `alcremie-matcha-cream-flower-sweet`, `alcremie-mint-cream-flower-sweet`, `alcremie-lemon-cream-flower-sweet`, `alcremie-salted-cream-flower-sweet`, `alcremie-ruby-swirl-flower-sweet`, `alcremie-caramel-swirl-flower-sweet`, `alcremie-rainbow-swirl-flower-sweet`, `alcremie-vanilla-cream-ribbon-sweet`, `alcremie-ruby-cream-ribbon-sweet`, `alcremie-matcha-cream-ribbon-sweet`, `alcremie-mint-cream-ribbon-sweet`, `alcremie-lemon-cream-ribbon-sweet`, `alcremie-salted-cream-ribbon-sweet`, `alcremie-ruby-swirl-ribbon-sweet`, `alcremie-caramel-swirl-ribbon-sweet`, `alcremie-rainbow-swirl-ribbon-sweet`
+- **1012 poltchageist** : `poltchageist-artisan`
+- **1013 sinistcha** : `sinistcha-masterpiece`
+
+## 3. Formes de jeu (Méga, Gigamax, régionales, Deoxys, Rotom…)
+Même règle : `<identifiant>.png`. Pour ces formes un artwork officiel est déjà utilisé, donc ces images sont **facultatives** (seulement si tu veux un style à toi).
+
+
+- **0386 deoxys** : `deoxys-attack`, `deoxys-defense`, `deoxys-speed`
+- **0413 wormadam** : `wormadam-sandy`, `wormadam-trash`
+- **0492 shaymin** : `shaymin-sky`
+- **0487 giratina** : `giratina-origin`
+- **0479 rotom** : `rotom-heat`, `rotom-wash`, `rotom-frost`, `rotom-fan`, `rotom-mow`
+- **0351 castform** : `castform-sunny`, `castform-rainy`, `castform-snowy`
+- **0550 basculin** : `basculin-blue-striped`, `basculin-white-striped`
+- **0555 darmanitan** : `darmanitan-zen`, `darmanitan-galar-standard`, `darmanitan-galar-zen`
+- **0648 meloetta** : `meloetta-pirouette`
+- **0641 tornadus** : `tornadus-therian`
+- **0642 thundurus** : `thundurus-therian`
+- **0645 landorus** : `landorus-therian`
+- **0646 kyurem** : `kyurem-black`, `kyurem-white`
+- **0647 keldeo** : `keldeo-resolute`
+- **0678 meowstic** : `meowstic-female`, `meowstic-male-mega`, `meowstic-female-mega`
+- **0681 aegislash** : `aegislash-blade`
+- **0710 pumpkaboo** : `pumpkaboo-small`, `pumpkaboo-large`, `pumpkaboo-super`
+- **0711 gourgeist** : `gourgeist-small`, `gourgeist-large`, `gourgeist-super`
+- **0003 venusaur** : `venusaur-mega`, `venusaur-gmax`
+- **0006 charizard** : `charizard-mega-x`, `charizard-mega-y`, `charizard-gmax`
+- **0009 blastoise** : `blastoise-mega`, `blastoise-gmax`
+- **0065 alakazam** : `alakazam-mega`
+- **0094 gengar** : `gengar-mega`, `gengar-gmax`
+- **0115 kangaskhan** : `kangaskhan-mega`
+- **0127 pinsir** : `pinsir-mega`
+- **0130 gyarados** : `gyarados-mega`
+- **0142 aerodactyl** : `aerodactyl-mega`
+- **0150 mewtwo** : `mewtwo-mega-x`, `mewtwo-mega-y`
+- **0181 ampharos** : `ampharos-mega`
+- **0212 scizor** : `scizor-mega`
+- **0214 heracross** : `heracross-mega`
+- **0229 houndoom** : `houndoom-mega`
+- **0248 tyranitar** : `tyranitar-mega`
+- **0257 blaziken** : `blaziken-mega`
+- **0282 gardevoir** : `gardevoir-mega`
+- **0303 mawile** : `mawile-mega`
+- **0306 aggron** : `aggron-mega`
+- **0308 medicham** : `medicham-mega`
+- **0310 manectric** : `manectric-mega`
+- **0354 banette** : `banette-mega`
+- **0359 absol** : `absol-mega`, `absol-mega-z`
+- **0445 garchomp** : `garchomp-mega`, `garchomp-mega-z`
+- **0448 lucario** : `lucario-mega`, `lucario-mega-z`
+- **0460 abomasnow** : `abomasnow-mega`
+- **0670 floette** : `floette-eternal`, `floette-mega`
+- **0380 latias** : `latias-mega`
+- **0381 latios** : `latios-mega`
+- **0260 swampert** : `swampert-mega`
+- **0254 sceptile** : `sceptile-mega`
+- **0302 sableye** : `sableye-mega`
+- **0334 altaria** : `altaria-mega`
+- **0475 gallade** : `gallade-mega`
+- **0531 audino** : `audino-mega`
+- **0319 sharpedo** : `sharpedo-mega`
+- **0080 slowbro** : `slowbro-mega`, `slowbro-galar`
+- **0208 steelix** : `steelix-mega`
+- **0018 pidgeot** : `pidgeot-mega`
+- **0362 glalie** : `glalie-mega`
+- **0719 diancie** : `diancie-mega`
+- **0376 metagross** : `metagross-mega`
+- **0382 kyogre** : `kyogre-primal`
+- **0383 groudon** : `groudon-primal`
+- **0384 rayquaza** : `rayquaza-mega`
+- **0025 pikachu** : `pikachu-rock-star`, `pikachu-belle`, `pikachu-pop-star`, `pikachu-phd`, `pikachu-libre`, `pikachu-cosplay`, `pikachu-original-cap`, `pikachu-hoenn-cap`, `pikachu-sinnoh-cap`, `pikachu-unova-cap`, `pikachu-kalos-cap`, `pikachu-alola-cap`, `pikachu-partner-cap`, `pikachu-starter`, `pikachu-world-cap`, `pikachu-gmax`
+- **0720 hoopa** : `hoopa-unbound`
+- **0323 camerupt** : `camerupt-mega`
+- **0428 lopunny** : `lopunny-mega`
+- **0373 salamence** : `salamence-mega`
+- **0015 beedrill** : `beedrill-mega`
+- **0019 rattata** : `rattata-alola`
+- **0020 raticate** : `raticate-alola`, `raticate-totem-alola`
+- **0026 raichu** : `raichu-alola`, `raichu-mega-x`, `raichu-mega-y`
+- **0027 sandshrew** : `sandshrew-alola`
+- **0028 sandslash** : `sandslash-alola`
+- **0037 vulpix** : `vulpix-alola`
+- **0038 ninetales** : `ninetales-alola`
+- **0050 diglett** : `diglett-alola`
+- **0051 dugtrio** : `dugtrio-alola`
+- **0052 meowth** : `meowth-alola`, `meowth-galar`, `meowth-gmax`
+- **0053 persian** : `persian-alola`
+- **0074 geodude** : `geodude-alola`
+- **0075 graveler** : `graveler-alola`
+- **0076 golem** : `golem-alola`
+- **0088 grimer** : `grimer-alola`
+- **0089 muk** : `muk-alola`
+- **0103 exeggutor** : `exeggutor-alola`
+- **0105 marowak** : `marowak-alola`, `marowak-totem`
+- **0658 greninja** : `greninja-battle-bond`, `greninja-ash`, `greninja-mega`
+- **0718 zygarde** : `zygarde-10-power-construct`, `zygarde-50-power-construct`, `zygarde-complete`, `zygarde-10`, `zygarde-mega`
+- **0735 gumshoos** : `gumshoos-totem`
+- **0738 vikavolt** : `vikavolt-totem`
+- **0741 oricorio** : `oricorio-pom-pom`, `oricorio-pau`, `oricorio-sensu`
+- **0745 lycanroc** : `lycanroc-midnight`, `lycanroc-dusk`
+- **0746 wishiwashi** : `wishiwashi-school`
+- **0754 lurantis** : `lurantis-totem`
+- **0758 salazzle** : `salazzle-totem`
+- **0774 minior** : `minior-orange-meteor`, `minior-yellow-meteor`, `minior-green-meteor`, `minior-blue-meteor`, `minior-indigo-meteor`, `minior-violet-meteor`, `minior-red`, `minior-orange`, `minior-yellow`, `minior-green`, `minior-blue`, `minior-indigo`, `minior-violet`
+- **0778 mimikyu** : `mimikyu-busted`, `mimikyu-totem-disguised`, `mimikyu-totem-busted`
+- **0784 kommo-o** : `kommo-o-totem`
+- **0801 magearna** : `magearna-original`, `magearna-mega`, `magearna-original-mega`
+- **0743 ribombee** : `ribombee-totem`
+- **0744 rockruff** : `rockruff-own-tempo`
+- **0752 araquanid** : `araquanid-totem`
+- **0777 togedemaru** : `togedemaru-totem`
+- **0800 necrozma** : `necrozma-dusk`, `necrozma-dawn`, `necrozma-ultra`
+- **0133 eevee** : `eevee-starter`, `eevee-gmax`
+- **0077 ponyta** : `ponyta-galar`
+- **0078 rapidash** : `rapidash-galar`
+- **0079 slowpoke** : `slowpoke-galar`
+- **0083 farfetchd** : `farfetchd-galar`
+- **0110 weezing** : `weezing-galar`
+- **0122 mr-mime** : `mr-mime-galar`
+- **0144 articuno** : `articuno-galar`
+- **0145 zapdos** : `zapdos-galar`
+- **0146 moltres** : `moltres-galar`
+- **0199 slowking** : `slowking-galar`
+- **0222 corsola** : `corsola-galar`
+- **0263 zigzagoon** : `zigzagoon-galar`
+- **0264 linoone** : `linoone-galar`
+- **0554 darumaka** : `darumaka-galar`
+- **0562 yamask** : `yamask-galar`
+- **0618 stunfisk** : `stunfisk-galar`
+- **0845 cramorant** : `cramorant-gulping`, `cramorant-gorging`
+- **0849 toxtricity** : `toxtricity-low-key`, `toxtricity-amped-gmax`, `toxtricity-low-key-gmax`
+- **0875 eiscue** : `eiscue-noice`
+- **0876 indeedee** : `indeedee-female`
+- **0877 morpeko** : `morpeko-hangry`
+- **0888 zacian** : `zacian-crowned`
+- **0889 zamazenta** : `zamazenta-crowned`
+- **0890 eternatus** : `eternatus-eternamax`
+- **0892 urshifu** : `urshifu-rapid-strike`, `urshifu-single-strike-gmax`, `urshifu-rapid-strike-gmax`
+- **0893 zarude** : `zarude-dada`
+- **0898 calyrex** : `calyrex-ice`, `calyrex-shadow`
+- **0012 butterfree** : `butterfree-gmax`
+- **0068 machamp** : `machamp-gmax`
+- **0099 kingler** : `kingler-gmax`
+- **0131 lapras** : `lapras-gmax`
+- **0143 snorlax** : `snorlax-gmax`
+- **0569 garbodor** : `garbodor-gmax`
+- **0809 melmetal** : `melmetal-gmax`
+- **0812 rillaboom** : `rillaboom-gmax`
+- **0815 cinderace** : `cinderace-gmax`
+- **0818 inteleon** : `inteleon-gmax`
+- **0823 corviknight** : `corviknight-gmax`
+- **0826 orbeetle** : `orbeetle-gmax`
+- **0834 drednaw** : `drednaw-gmax`
+- **0839 coalossal** : `coalossal-gmax`
+- **0841 flapple** : `flapple-gmax`
+- **0842 appletun** : `appletun-gmax`
+- **0844 sandaconda** : `sandaconda-gmax`
+- **0851 centiskorch** : `centiskorch-gmax`
+- **0858 hatterene** : `hatterene-gmax`
+- **0861 grimmsnarl** : `grimmsnarl-gmax`
+- **0869 alcremie** : `alcremie-gmax`
+- **0879 copperajah** : `copperajah-gmax`
+- **0884 duraludon** : `duraludon-gmax`
+- **0058 growlithe** : `growlithe-hisui`
+- **0059 arcanine** : `arcanine-hisui`
+- **0100 voltorb** : `voltorb-hisui`
+- **0101 electrode** : `electrode-hisui`
+- **0157 typhlosion** : `typhlosion-hisui`
+- **0211 qwilfish** : `qwilfish-hisui`
+- **0215 sneasel** : `sneasel-hisui`
+- **0503 samurott** : `samurott-hisui`
+- **0549 lilligant** : `lilligant-hisui`
+- **0570 zorua** : `zorua-hisui`
+- **0571 zoroark** : `zoroark-hisui`
+- **0628 braviary** : `braviary-hisui`
+- **0705 sliggoo** : `sliggoo-hisui`
+- **0706 goodra** : `goodra-hisui`
+- **0713 avalugg** : `avalugg-hisui`
+- **0724 decidueye** : `decidueye-hisui`
+- **0483 dialga** : `dialga-origin`
+- **0484 palkia** : `palkia-origin`
+- **0902 basculegion** : `basculegion-female`
+- **0905 enamorus** : `enamorus-therian`
+- **0128 tauros** : `tauros-paldea-combat-breed`, `tauros-paldea-blaze-breed`, `tauros-paldea-aqua-breed`
+- **0194 wooper** : `wooper-paldea`
+- **0916 oinkologne** : `oinkologne-female`
+- **0982 dudunsparce** : `dudunsparce-three-segment`
+- **0964 palafin** : `palafin-hero`
+- **0925 maushold** : `maushold-family-of-three`
+- **0978 tatsugiri** : `tatsugiri-droopy`, `tatsugiri-stretchy`, `tatsugiri-curly-mega`, `tatsugiri-droopy-mega`, `tatsugiri-stretchy-mega`
+- **0931 squawkabilly** : `squawkabilly-blue-plumage`, `squawkabilly-yellow-plumage`, `squawkabilly-white-plumage`
+- **0999 gimmighoul** : `gimmighoul-roaming`
+- **1007 koraidon** : `koraidon-limited-build`, `koraidon-sprinting-build`, `koraidon-swimming-build`, `koraidon-gliding-build`
+- **1008 miraidon** : `miraidon-low-power-mode`, `miraidon-drive-mode`, `miraidon-aquatic-mode`, `miraidon-glide-mode`
+- **0901 ursaluna** : `ursaluna-bloodmoon`
+- **1017 ogerpon** : `ogerpon-wellspring-mask`, `ogerpon-hearthflame-mask`, `ogerpon-cornerstone-mask`
+- **1024 terapagos** : `terapagos-terastal`, `terapagos-stellar`
+- **0036 clefable** : `clefable-mega`
+- **0071 victreebel** : `victreebel-mega`
+- **0121 starmie** : `starmie-mega`
+- **0149 dragonite** : `dragonite-mega`
+- **0154 meganium** : `meganium-mega`
+- **0160 feraligatr** : `feraligatr-mega`
+- **0227 skarmory** : `skarmory-mega`
+- **0478 froslass** : `froslass-mega`
+- **0500 emboar** : `emboar-mega`
+- **0530 excadrill** : `excadrill-mega`
+- **0545 scolipede** : `scolipede-mega`
+- **0560 scrafty** : `scrafty-mega`
+- **0604 eelektross** : `eelektross-mega`
+- **0609 chandelure** : `chandelure-mega`
+- **0652 chesnaught** : `chesnaught-mega`
+- **0655 delphox** : `delphox-mega`
+- **0668 pyroar** : `pyroar-mega`
+- **0687 malamar** : `malamar-mega`
+- **0689 barbaracle** : `barbaracle-mega`
+- **0691 dragalge** : `dragalge-mega`
+- **0701 hawlucha** : `hawlucha-mega`
+- **0780 drampa** : `drampa-mega`
+- **0870 falinks** : `falinks-mega`
+- **0358 chimecho** : `chimecho-mega`
+- **0398 staraptor** : `staraptor-mega`
+- **0485 heatran** : `heatran-mega`
+- **0491 darkrai** : `darkrai-mega`
+- **0623 golurk** : `golurk-mega`
+- **0740 crabominable** : `crabominable-mega`
+- **0768 golisopod** : `golisopod-mega`
+- **0807 zeraora** : `zeraora-mega`
+- **0952 scovillain** : `scovillain-mega`
+- **0970 glimmora** : `glimmora-mega`
+- **0998 baxcalibur** : `baxcalibur-mega`
+
+## Formes que tu veux créer plus tard (Pichu spiky-eared, customs GO…)
+Même principe : un nom en minuscules avec tirets, par ex. `pichu-spiky-eared.png`. On les ajoutera quand tu seras prêt.

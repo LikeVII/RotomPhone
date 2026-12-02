@@ -31,6 +31,7 @@ public sealed class MainShellPage : ContentPage
         "menu_close_button", "rotom_menu_body", "menu_home_compteur", "menu_home_shiny", "menu_home_equipe",
         "menu_home_camera", "menu_home_carte", "menu_home_pokewalker", "menu_home_parametres",
         "shell_tabbar_background", "menu_pokemon_recherche", "menu_pokemon_boites", "menu_pokemon_ajouter",
+        "menu_pokedex_rechercher", "menu_pokedex_trier", "menu_pokedex_autres", "menu_pokedex_par_jeu",
     ];
 
     private readonly Grid _host = new() { IsClippedToBounds = true };
@@ -53,6 +54,10 @@ public sealed class MainShellPage : ContentPage
     private readonly SKCanvasView _menu;
     private readonly MenuButton[] _homeButtons;
     private readonly MenuButton[] _pokemonButtons;
+    private readonly MenuButton[] _pokedexButtons;
+    private readonly PokedexView _dex;
+    private readonly Grid _pokedexPane;
+    private PokedexPanel? _dexSearch, _dexSort;
     private readonly PokemonBoxesView _boxes;
     private readonly Grid _pokemonPane;
     private PokemonSearchPanel? _search;
@@ -67,6 +72,7 @@ public sealed class MainShellPage : ContentPage
     public MainShellPage(IBankService bank, TrainerProfileStore profiles, ISpriteService sprites)
     {
         _bank = bank;
+        ComparisonView.Owned = () => [.. _bank.GetAll().Select(e => e.Info.Species)];
         _sprites = sprites;
         BackgroundColor = Color.FromArgb("#9ADDDA");
         NavigationPage.SetHasNavigationBar(this, false);
@@ -96,9 +102,25 @@ public sealed class MainShellPage : ContentPage
             new("menu_pokemon_ajouter", "Ajouter", 766f, 1870f, false, () => { _boxes.AddBox(); return Task.CompletedTask; }),
         ];
 
+        _pokedexButtons =
+        [
+            new("menu_pokedex_rechercher", "Rechercher", 104f, 1919f, false, () => OpenDexPanel(DexPanelMode.Search)),
+            new("menu_pokedex_trier", "Trier", 329f, 1776f, false, () => OpenDexPanel(DexPanelMode.Sort)),
+            new("menu_pokedex_autres", "Autres Dex", 609f, 1776f, false, () => Navigation.PushAsync(new OtherDexPage(KnownEverything))),
+            new("menu_pokedex_par_jeu", "Pokédex par jeu", 832f, 1919f, false, () => Navigation.PushAsync(new GameDexMenuPage(_bank, KnownMoves, OwnedByGame))),
+        ];
+
         // The three screens, side by side in one strip.
         for (var i = 0; i < 3; i++) _strip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-        AddPane(Pokedex, BuildPane("#7FB6D9", "Pokédex", "En construction.", null, null));
+        _dex = new PokedexView(bank)
+        {
+            OpenEntry = (list, index, slug) => _ = Navigation.PushAsync(new PokedexEntryPage(list, index, slug, KnownMoves)),
+            DragBegan = BeginPan,
+            DragMoved = MovePan,
+            DragEnded = total => EndPan(total),
+        };
+        _pokedexPane = new Grid { BackgroundColor = Color.FromArgb("#E5435F"), Children = { _dex } };
+        AddPane(Pokedex, _pokedexPane);
         _homeTop = new HomeTopView(bank, profiles) { VerticalOptions = LayoutOptions.Start };
         var homePane = (Grid)BuildPane("#9ADDDA", "Accueil", "", "Ancien accueil (temporaire)", () => OpenAsync<RotomHomePage>());
         _scene = new HomeSceneView(bank, sprites)
@@ -167,7 +189,7 @@ public sealed class MainShellPage : ContentPage
         root.Add(_menu);
         Content = root;
 
-        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath).Concat(HomeTopView.AssetNames).Concat(HomeSceneView.AssetNames).Concat(PokemonBoxesView.AssetNames)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
+        _ = RotomAssets.WarmAsync(AssetNames.Select(AssetPath).Concat(HomeTopView.AssetNames).Concat(HomeSceneView.AssetNames).Concat(PokemonBoxesView.AssetNames).Concat(PokedexView.AssetNames)).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
         _ = RotomFont.WarmAsync().ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Redraw));
     }
 
@@ -329,6 +351,7 @@ public sealed class MainShellPage : ContentPage
         await _strip.FadeToAsync(0, 90, Easing.CubicIn);
         _index = index;
         if (index == Pokemon) _boxes.Refresh();
+        if (index == Pokedex) _dex.Refresh();
         this.AbortAnimation("shellPager");
         SetOffset(-index * _width);
         await _strip.FadeToAsync(1, 130, Easing.CubicOut);
@@ -338,6 +361,7 @@ public sealed class MainShellPage : ContentPage
     {
         _index = index;
         if (index == Pokemon) _boxes.Refresh();
+        if (index == Pokedex) _dex.Refresh();
         this.AbortAnimation("shellPager");
         var from = _strip.TranslationX;
         var to = -index * _width;
@@ -347,7 +371,7 @@ public sealed class MainShellPage : ContentPage
 
     // ── The Rotom button and the circular menu ───────────────────────────────
 
-    private MenuButton[] CurrentButtons => _index switch { Home => _homeButtons, Pokemon => _pokemonButtons, _ => Array.Empty<MenuButton>() };
+    private MenuButton[] CurrentButtons => _index switch { Home => _homeButtons, Pokemon => _pokemonButtons, Pokedex => _pokedexButtons, _ => Array.Empty<MenuButton>() };
 
     private void Redraw()
     {
@@ -419,7 +443,7 @@ public sealed class MainShellPage : ContentPage
         })
         {
             canvas.DrawCircle(539f, 2294f, 462.5f, ring);
-            if (_index != Pokemon) canvas.DrawCircle(538.5f, 2282.5f, 747f, ring);
+            if (_index == Home) canvas.DrawCircle(538.5f, 2282.5f, 747f, ring);
         }
 
         // The buttons, each with its name above it.
@@ -522,6 +546,7 @@ public sealed class MainShellPage : ContentPage
         _homeTop.Refresh();
         _scene.Refresh();
         _boxes.Refresh();
+        _dex.Refresh();
         AttachRive();
         _timer ??= Dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(100);
@@ -535,6 +560,7 @@ public sealed class MainShellPage : ContentPage
         _timer?.Stop();
         _scene.Pause();
         _boxes.Pause();
+        _dex.Pause();
         DetachRive();
         base.OnDisappearing();
     }
@@ -664,6 +690,102 @@ public sealed class MainShellPage : ContentPage
             _pokemonPane.Add(_search);
         }
         _search.Open();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The moves currently known by the Pokémon of a species in the collection (a move is "registered" when one of them has it).</summary>
+    private HashSet<int> KnownMoves(int species)
+    {
+        var moves = new HashSet<int>();
+        try
+        {
+            foreach (var entry in _bank.GetAll().Where(e => e.Info.Species == species))
+            {
+                var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                if (pk is null) continue;
+                foreach (var move in new[] { pk.Move1, pk.Move2, pk.Move3, pk.Move4 })
+                    if (move > 0) moves.Add(move);
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("dex", $"Could not read the moves of the collection: {error.Message}");
+        }
+        return moves;
+    }
+
+    // The game each Pokémon of the collection comes from, as PokeAPI version names (PKHeX origin game numbers).
+    private static readonly Dictionary<int, string> OriginGames = new()
+    {
+        [1] = "sapphire", [2] = "ruby", [3] = "emerald", [4] = "firered", [5] = "leafgreen", [7] = "heartgold", [8] = "soulsilver",
+        [10] = "diamond", [11] = "pearl", [12] = "platinum", [20] = "white", [21] = "black", [22] = "white-2", [23] = "black-2",
+        [24] = "x", [25] = "y", [26] = "alpha-sapphire", [27] = "omega-ruby", [30] = "sun", [31] = "moon", [32] = "ultra-sun", [33] = "ultra-moon",
+        [35] = "red", [36] = "red", [37] = "blue", [38] = "yellow", [39] = "gold", [40] = "silver", [41] = "crystal",
+        [42] = "lets-go-pikachu", [43] = "lets-go-eevee", [44] = "sword", [45] = "shield", [47] = "legends-arceus",
+        [48] = "brilliant-diamond", [49] = "shining-pearl", [50] = "scarlet", [51] = "violet", [52] = "legends-za",
+    };
+
+    /// <summary>For each game, the species found in the collection that come from it (a Bulbasaur from Red does not fill Sword's Pokédex).</summary>
+    private Dictionary<string, HashSet<int>> OwnedByGame()
+    {
+        var result = new Dictionary<string, HashSet<int>>();
+        try
+        {
+            foreach (var entry in _bank.GetAll())
+            {
+                var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                if (pk is null) continue;
+                // Game Boy Pokémon have no usable origin game number: the first two generations count for all their games.
+                var games = OriginGames.TryGetValue((int)pk.Version, out var game) ? [game]
+                    : entry.Info.Generation == 1 ? new[] { "red", "blue", "yellow" }
+                    : entry.Info.Generation == 2 ? ["gold", "silver", "crystal"]
+                    : Array.Empty<string>();
+                foreach (var name in games)
+                {
+                    if (!result.TryGetValue(name, out var set)) result[name] = set = [];
+                    set.Add(entry.Info.Species);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("dex", $"Could not read the origin games: {error.Message}");
+        }
+        return result;
+    }
+
+    /// <summary>Every move and ability found on a Pokémon of the collection.</summary>
+    private (HashSet<int> Moves, HashSet<int> Abilities) KnownEverything()
+    {
+        var moves = new HashSet<int>();
+        var abilities = new HashSet<int>();
+        try
+        {
+            foreach (var entry in _bank.GetAll())
+            {
+                var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                if (pk is null) continue;
+                foreach (var move in new[] { pk.Move1, pk.Move2, pk.Move3, pk.Move4 })
+                    if (move > 0) moves.Add(move);
+                if (pk.Ability > 0) abilities.Add(pk.Ability);
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("dex", $"Could not read the collection: {error.Message}");
+        }
+        return (moves, abilities);
+    }
+
+    private Task OpenDexPanel(DexPanelMode mode)
+    {
+        ref var panel = ref (mode == DexPanelMode.Search ? ref _dexSearch : ref _dexSort);
+        if (panel is null)
+        {
+            panel = new PokedexPanel(_dex.Query, mode, _dex.Rebuild);
+            _pokedexPane.Add(panel);
+        }
+        panel.Open();
         return Task.CompletedTask;
     }
 
