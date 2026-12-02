@@ -13,6 +13,8 @@
     <ApplicationVersion>303</ApplicationVersion>
     <ApplicationDisplayVersion>3.0.3</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <!-- The camera and the recognition model need Android 7.0 (API 24) or newer. -->
+    <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(DiagnosticBuild)' == 'true'">
     <!-- Diagnostic builds install beside production and cannot overwrite its app-private data. -->
