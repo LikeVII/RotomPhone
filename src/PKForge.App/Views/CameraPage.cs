@@ -268,7 +268,6 @@ public sealed class CameraPage : ContentPage
                 }
                 foreach (var entry in read) text.Append(". ").Append(entry);
             }
-            var locales = await TextToSpeech.Default.GetLocalesAsync();
             var problem = await FrenchSpeech.Shared.SpeakAsync(text.ToString(), cancel);
             if (problem is not null) AppLog.Warn("camera", "Speech: " + problem);
         }
