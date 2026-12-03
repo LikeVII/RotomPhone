@@ -657,10 +657,9 @@ public sealed class MainShellPage : ContentPage
         {
             var engine = Provider.GetRequiredService<ISaveEngine>();
             var summaries = Provider.GetRequiredService<IMonSummaryService>();
-            var deck = new SummaryDeck(1, _ => true, 0,
-                (_, legality) => SummaryLoaders.FromBank(_bank, engine, summaries, entry, legality),
-                "Banque");
-            await MonSummaryScreen.ShowAsync(_rootGrid, _sprites, deck);
+            var summary = await SummaryLoaders.FromBank(_bank, engine, summaries, entry, false);
+            if (summary is null) return;
+            await Navigation.PushAsync(new PokemonSummaryPage(summary));
         }
         catch (Exception error)
         {
