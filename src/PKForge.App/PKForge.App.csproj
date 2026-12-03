@@ -13,6 +13,8 @@
     <ApplicationVersion>303</ApplicationVersion>
     <ApplicationDisplayVersion>3.0.3</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <!-- The camera and the recognition model need Android 7.0 (API 24) or newer. -->
+    <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(DiagnosticBuild)' == 'true'">
     <!-- Diagnostic builds install beside production and cannot overwrite its app-private data. -->
@@ -28,10 +30,12 @@
     <AndroidStoreUncompressedFileExtensions>.so;$(AndroidStoreUncompressedFileExtensions)</AndroidStoreUncompressedFileExtensions>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.60" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
     <PackageReference Include="SkiaSharp.Views.Maui.Controls" Version="3.116.1" />
     <PackageReference Include="ZXing.Net" Version="0.16.10" />
+    <PackageReference Include="CommunityToolkit.Maui.Camera" Version="6.1.0" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.0" />
     <PackageReference Include="Plugin.Maui.Rive" Version="1.0.0-preview4" />
   </ItemGroup>
   <ItemGroup>
@@ -95,4 +99,17 @@
     <ProjectReference Include="../PKForge.Engine/PKForge.Engine.csproj" />
     <ProjectReference Include="../PKForge.Infrastructure/PKForge.Infrastructure.csproj" />
   </ItemGroup>
+  <!-- ONNX Runtime ships a Linux (glibc) copy of its native library beside the Android one. Android picked the Linux one,
+       which cannot load on a phone, so remove every Linux copy and keep the Android library from the .aar. -->
+  <Target Name="DropLinuxOnnxRuntime" AfterTargets="ResolvePackageAssets;ResolveRuntimePackAssets">
+    <ItemGroup>
+      <_LinuxNative Include="@(NativeCopyLocalItems)" Condition="$([System.String]::new('%(NativeCopyLocalItems.FullPath)').Replace('\', '/').Contains('/runtimes/linux'))" />
+      <_LinuxNative Include="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.String]::new('%(RuntimeTargetsCopyLocalItems.FullPath)').Replace('\', '/').Contains('/runtimes/linux'))" />
+      <_LinuxNative Include="@(ResolvedFileToPublish)" Condition="$([System.String]::new('%(ResolvedFileToPublish.FullPath)').Replace('\', '/').Contains('/runtimes/linux'))" />
+      <NativeCopyLocalItems Remove="@(_LinuxNative)" />
+      <RuntimeTargetsCopyLocalItems Remove="@(_LinuxNative)" />
+      <ResolvedFileToPublish Remove="@(_LinuxNative)" />
+      <ReferenceCopyLocalPaths Remove="@(_LinuxNative)" />
+    </ItemGroup>
+  </Target>
 </Project>

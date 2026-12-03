@@ -1,0 +1,55 @@
+name: Camera model
+
+# Converts the open Pokémon recognition model (skshmjn/Pokemon-classifier-gen9-1025, Apache-2.0, 1025 Pokémon)
+# to a small ONNX file and publishes it as a release, which the app downloads once on first use.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/camera-model.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install tools
+        run: |
+          pip install --quiet torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet "transformers<5" "optimum[onnxruntime]" onnx onnxruntime pillow
+      - name: Convert to ONNX and shrink
+        run: |
+          python - <<'PY'
+          import json, os
+          from optimum.onnxruntime import ORTModelForImageClassification, ORTQuantizer
+          from optimum.onnxruntime.configuration import AutoQuantizationConfig
+          from transformers import AutoConfig, AutoImageProcessor
+          repo = "skshmjn/Pokemon-classifier-gen9-1025"
+          model = ORTModelForImageClassification.from_pretrained(repo, export=True)
+          model.save_pretrained("onnx_fp32")
+          quantizer = ORTQuantizer.from_pretrained("onnx_fp32")
+          quantizer.quantize(save_dir="onnx_int8", quantization_config=AutoQuantizationConfig.avx2(is_static=False, per_channel=False))
+          cfg = AutoConfig.from_pretrained(repo)
+          labels = [cfg.id2label[i] for i in range(len(cfg.id2label))]
+          open("labels.txt", "w").write("\n".join(labels))
+          proc = AutoImageProcessor.from_pretrained(repo)
+          json.dump({"size": proc.size, "mean": proc.image_mean, "std": proc.image_std, "classes": len(labels)}, open("preprocess.json", "w"))
+          print(len(labels), proc.size, proc.image_mean, proc.image_std)
+          PY
+          ls -la onnx_int8 labels.txt preprocess.json
+          head -5 labels.txt; tail -3 labels.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp onnx_int8/model_quantized.onnx model.onnx
+          gh release delete camera-model --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create camera-model --repo "$GITHUB_REPOSITORY" --title "Camera model" \
+            --notes "Pokémon recognition model for the camera screen: skshmjn/Pokemon-classifier-gen9-1025 (Apache-2.0), converted to ONNX int8." \
+            model.onnx labels.txt preprocess.json

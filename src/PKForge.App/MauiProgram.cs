@@ -1,3 +1,4 @@
+using CommunityToolkit.Maui;
 using Microsoft.Extensions.Logging;
 using PKForge.App.Services;
 using PKForge.App.Theme;
@@ -22,7 +23,7 @@ public static class MauiProgram
 #if ANDROID
         Views.CapsuleSkin.Register();
 #endif
-        builder.UseMauiApp<App>().UseSkiaSharp().UseRive()
+        builder.UseMauiApp<App>().UseSkiaSharp().UseRive().UseMauiCommunityToolkitCamera()
             .ConfigureFonts(fonts =>
             {
                 fonts.AddFont("MPLUSRounded1c-Regular.ttf", "Rounded");
