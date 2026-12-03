@@ -48,6 +48,73 @@ public sealed class PokemonSummaryView : SKCanvasView
         "beast", "strange", "la_poke", "la_great", "la_ultra", "la_feather", "la_wing", "la_jet", "la_heavy", "la_leaden", "la_gigaton", "la_origin",
     ];
 
+    private const string Sum = "rotomphone/summary/summary_";
+
+    private static readonly HashSet<string> RibbonKeys =
+    [
+        "alert", "alola_champion", "artist", "battle_champion", "battle_memory", "battle_royal_master", "battle_tree_great", "battle_tree_master",
+        "beauty_master", "best_friends", "birthday", "careless", "champion", "classic", "cleverness_master", "contest_memory", "contest_star",
+        "coolness_master", "country", "cuteness_master", "downcast", "earth", "effort", "event", "footprint", "galar_champion", "gorgeous",
+        "gorgeous_royal", "hisui", "hoenn_champion", "kalos_champion", "legend", "master_rank", "national_champion", "national",
+        "once_in_a_lifetime", "paldea_champion", "partner", "premier", "record", "regional_champion", "relax", "royal", "shock",
+        "sinnoh_champion", "skillful_battler", "smile", "snooze", "souvenir", "special", "toughness_master", "tower_master", "training",
+        "twinkling_star", "wishing", "world_champion", "world",
+    ];
+
+    private static readonly string[] MarkKeys =
+    [
+        "absent_minded", "alpha", "angry", "blizzard", "calmness", "charismatic", "cloudy", "crafty", "curry", "dawn", "destiny", "dry", "dusk",
+        "ferocious", "fishing", "flustered", "gourmand", "humble", "intellectual", "intense", "itemfinder", "jittery", "joyful", "jumbo", "kindly",
+        "lunchtime", "mightiest", "mini", "misty", "partner", "peeved", "prideful", "pumped_up", "rainy", "rare", "rowdy", "sandstorm", "scowling",
+        "sleepy_time", "slump", "smiley", "snowy", "stormy", "teary", "thorny", "titan", "uncommon", "unsure", "upbeat", "vigor", "zero_energy", "zoned_out",
+    ];
+
+    // Language number (PKHeX) → label picture.
+    private static string LangFile(int language) => language switch
+    {
+        1 => "jpn", 2 => "eng", 3 => "fra", 4 => "ita", 5 => "ger", 7 => "spa", 8 => "kor", 9 => "chs", 10 => "cht", _ => "unknown",
+    };
+
+    // Origin game (PKHeX game number, or the name for the newest games) → origin-mark picture.
+    private static string? OriginMark(int version, string name)
+    {
+        if (name.Contains("Z-A", StringComparison.OrdinalIgnoreCase)) return "legendsza";
+        return version switch
+        {
+            35 or 36 or 37 or 38 or 39 or 40 or 41 => "1g2g",
+            4 or 5 => "frlgremake",
+            24 or 25 or 26 or 27 => "6g",
+            30 or 31 or 32 or 33 => "7g",
+            34 => "pogo",
+            42 or 43 => "letsgo",
+            44 or 45 => "8g",
+            48 or 49 => "dpremake",
+            47 => "legendsa",
+            50 or 51 => "9g",
+            _ => null,
+        };
+    }
+
+    private static string Letters(string text)
+    {
+        var result = new System.Text.StringBuilder();
+        foreach (var c in text) if (char.IsLetter(c)) result.Append(char.ToLowerInvariant(c));
+        return result.ToString();
+    }
+
+    // The picture of a ribbon or mark from its name ("Kalos Champion Ribbon", "Lunchtime Mark"), or null when none was drawn.
+    private static string? AwardFile(string name)
+    {
+        var plain = Letters(name);
+        if (plain.EndsWith("mark", StringComparison.Ordinal))
+        {
+            var key = plain[..^4];
+            return MarkKeys.FirstOrDefault(k => Letters(k) == key) is { } m ? $"{Sum}mark_{m}.png" : null;
+        }
+        if (plain.EndsWith("ribbon", StringComparison.Ordinal)) plain = plain[..^6];
+        return RibbonKeys.FirstOrDefault(k => Letters(k) == plain) is { } r ? $"{Sum}ribbon_{r}_ribbon.png" : null;
+    }
+
     private static readonly string[] StatLabels = ["PV", "Attaque", "Défense", "Atq. Spé", "Déf. Spé.", "Vitesse"];
 
     private readonly MonSummary _mon;
@@ -227,12 +294,14 @@ public sealed class PokemonSummaryView : SKCanvasView
 
         // ── Top: the model on the background of its first type, with the header on it.
         var tint = SKColor.Parse(TypeColors[Math.Clamp(type1, 0, 17)]);
+        Draw($"{Sum}page_background.png", new SKRect(6f, 719f, 1074f, 5011f));
         using (var shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, 790f), [tint.WithAlpha(255), Lighten(tint)], SKShaderTileMode.Clamp))
         {
             paint.Shader = shader;
-            canvas.DrawRect(new SKRect(0, 0, DesignW, 790f), paint);
+            canvas.DrawRect(new SKRect(0, 0, DesignW, 807f), paint);
             paint.Shader = null;
         }
+        Draw($"{Sum}bg_{TypeFiles[Math.Clamp(type1, 0, 17)]}.png", new SKRect(0f, 0f, 1080f, 807f));
         if (_art is { } art)
         {
             var scale = Math.Min(575f / art.Width, 575f / art.Height);
@@ -240,7 +309,6 @@ public sealed class PokemonSummaryView : SKCanvasView
             var h = art.Height * scale;
             canvas.DrawImage(art, new SKRect(540f - w / 2f, 700f - h, 540f + w / 2f, 700f), Smooth);
         }
-        Fill(new SKRect(0, 0, DesignW, 150f), SKColors.Black.WithAlpha(55));
         var ball = Balls[Math.Clamp(mon.Ball, 0, Balls.Length - 1)];
         Draw($"rotomphone/balls/ball_{ball}.png", new SKRect(32f, 67f, 97f, 132f));
         var name = mon.DisplayName;
@@ -249,21 +317,14 @@ public sealed class PokemonSummaryView : SKCanvasView
         var nameEnd = 108f + Math.Min(330f, font.MeasureText(name));
         if (mon.Gender is 0 or 1) Draw(mon.Gender == 0 ? "rotomphone/shell/icon_gender_male.png" : "rotomphone/shell/icon_gender_female.png", new SKRect(nameEnd + 16f, 78f, nameEnd + 62f, 124f));
         Text($"N. {mon.Level}", 505f, 64f, 48f, SKColors.White);
-        var language = mon.Met?.LanguageName is { Length: > 0 } l ? l : "";
-        if (language.Length > 0)
-        {
-            Stroke(new SKRect(675f, 73f, 795f, 123f), SKColors.White, 4f, 6f);
-            Text(language.Length > 3 ? language[..3].ToUpperInvariant() : language.ToUpperInvariant(), 735f, 81f, 36f, SKColors.White, SKTextAlign.Center);
-        }
-        if (mon.IsShiny) Draw("rotomphone/shell/icon_shiny_star.png", new SKRect(930f, 52f, 1029f, 151f));
+        Draw($"{Sum}lang_{LangFile(mon.Met?.Language ?? 0)}.png", new SKRect(675f, 73f, 795f, 123f));
+        var origin = OriginMark(mon.Met?.Version ?? 0, mon.Met?.VersionName ?? "");
+        if (origin is not null) Draw($"{Sum}region_{origin}.png", new SKRect(828f, 70f, 898f, 140f));
+        Draw($"{Sum}star_off.png", new SKRect(930f, 52f, 1019f, 137f));
 
         // Mega / Giga buttons: greyed until the forms the Pokémon has been through are recorded.
-        foreach (var x in new[] { 29f, 120f })
-        {
-            Fill(new SKRect(x, 728f, x + 70f, 798f), SKColors.White.WithAlpha(150), 35f);
-        }
-        Text("M", 64f, 741f, 38f, SKColor.Parse("#9AB7C2"), SKTextAlign.Center);
-        Text("G", 155f, 741f, 38f, SKColor.Parse("#9AB7C2"), SKTextAlign.Center);
+        Draw($"{Sum}form_mega_off.png", new SKRect(29f, 728f, 99f, 798f));
+        Draw($"{Sum}form_gmax_off.png", new SKRect(120f, 728f, 190f, 798f));
 
         // ── Number, name and types.
         Fill(new SKRect(17f, 839f, 580f, 941f), SKColors.White.WithAlpha(235), 22f);
@@ -275,17 +336,21 @@ public sealed class PokemonSummaryView : SKCanvasView
         for (var i = 0; i < typeList.Length; i++)
             Draw($"rotomphone/pokedex/type_pill_{TypeFiles[Math.Clamp(typeList[i], 0, 17)]}.png", new SKRect(typeX[i], 866f, typeX[i] + 235f, 913f));
 
-        // ── Markings (the five shapes) and the colour boxes.
-        Fill(new SKRect(312f, 982f, 644f, 1078f), SKColors.White.WithAlpha(200), 48f);
+        // ── Pokérus, shiny and origin marks, then the marking shapes and the colour boxes.
+        if (mon.Pokerus is { Supported: true } rus && rus.Status != PokerusStatus.Susceptible)
+            Draw($"{Sum}pkrs_{(rus.Status == PokerusStatus.Infectious ? "infected" : "cured")}.png", new SKRect(63f, 1006f, 123f, 1066f));
+        if (mon.IsShiny) Draw("rotomphone/shell/icon_shiny_star.png", new SKRect(133f, 1006f, 193f, 1066f));
+        Fill(new SKRect(312f, 982f, 644f, 1078f), SKColor.Parse("#B6DEE9"), 48f);
         var marks = mon.Markings;
+        string[] shapes = ["circle", "triangle", "square", "heart", "star", "diamond"];
         for (var i = 0; i < 6; i++)
         {
             var on = i < marks.Count && marks[i].Value > 0;
-            var cx = 356f + i * 52f;
-            DrawMark(canvas, paint, i, cx, 1030f, on ? SKColor.Parse("#2F6FA0") : SKColor.Parse("#A9C9D6"));
+            Draw($"{Sum}mark_{shapes[i]}_{(on ? "on" : "off")}.png", new SKRect(326f + i * 51f, 1006f, 326f + i * 51f + 44f, 1050f));
         }
-        for (var i = 0; i < 5; i++) Fill(new SKRect(675f + i * 76f, 995f, 735f + i * 76f, 1055f), SKColors.White.WithAlpha(235), 10f);
-        if (mon.Pokerus is { Supported: true } rus && rus.Status != PokerusStatus.Susceptible) Text("PKRS", 88f, 1012f, 30f, SKColor.Parse("#C0408A"), SKTextAlign.Center);
+        Fill(new SKRect(675f, 982f, 1050f, 1074f), SKColor.Parse("#B6DEE9"), 46f);
+        string[] markColors = ["#E8505B", "#F59E42", "#F7D24A", "#54BD7A", "#4A8FE0"];
+        for (var i = 0; i < 5; i++) Fill(new SKRect(718f + i * 60f, 1003f, 767f + i * 60f, 1052f), SKColor.Parse(markColors[i]), 6f);
 
         // ── Stats: hexagon.
         var up = mon.NatureUp;
@@ -339,12 +404,9 @@ public sealed class PokemonSummaryView : SKCanvasView
                 Fill(rect, SKColors.White.WithAlpha(120), 40f);
                 continue;
             }
-            var color = SKColor.Parse(TypeColors[Math.Clamp(move.Type, 0, 17)]);
-            Fill(rect, color, 40f);
-            Stroke(rect, SKColors.White.WithAlpha(190), 3f, 40f);
+            Draw($"{Sum}movebutton_{TypeFiles[Math.Clamp(move.Type, 0, 17)]}.png", new SKRect(669f, top - 5f, 1058f, top + 102f));
             var moveName = move.Id < French.movelist.Length && French.movelist[move.Id].Length > 0 ? French.movelist[move.Id] : move.Name;
             Text(moveName, 870f, top + 12f, 32f, SKColor.Parse("#F2F9FA"), SKTextAlign.Center, 330f);
-            Draw($"rotomphone/pokedex/type_pill_{TypeFiles[Math.Clamp(move.Type, 0, 17)]}.png", new SKRect(694f, top + 62f, 842f, top + 90f));
             Text($"PP {move.PP}/{move.MaxPP}", 956f, top + 54f, 30f, SKColor.Parse("#F2F9FA"), SKTextAlign.Center);
             var text = move.Effect;
             if (text.Length > 0) Hit(rect, () => { _popup = $"{moveName} : {text}"; InvalidateSurface(); });
@@ -385,38 +447,53 @@ public sealed class PokemonSummaryView : SKCanvasView
             Text(c.Value, c.X + 110f + (c.W - 110f) / 2f, 2250f, 34f, SKColors.White, SKTextAlign.Center, c.W - 130f);
         }
 
-        // ── Trainer memo.
+        // ── Trainer memo, on the map of the region it was met in.
         Text("Mémo Dresseur", 540f, 2475f, 36f, Teal, SKTextAlign.Center);
         var memo = new SKRect(61f, 2548f, 1025f, 3096f);
         Fill(memo, SKColors.White.WithAlpha(230), 6f);
+        Draw($"{Sum}map_{MapOf(mon)}.png", memo);
+        Fill(memo, SKColors.Black.WithAlpha(110));
         float memoY = 2575f;
         font.Size = 38f;
         foreach (var line in Wrap(MemoText(mon), font, 900f).Take(11))
         {
-            Text(line, 90f, memoY, 38f, Ink);
+            Text(line, 90f, memoY, 38f, SKColors.White);
             memoY += 46f;
         }
+        Draw($"{Sum}memo_corner_tl.png", new SKRect(41f, 2468f, 93f, 2520f));
+        canvas.Save(); canvas.Scale(-1f, 1f, 540f, 0f);
+        Draw($"{Sum}memo_corner_tl.png", new SKRect(41f, 2468f, 93f, 2520f));
+        canvas.Restore();
+        canvas.Save(); canvas.Scale(1f, -1f, 0f, 2788f);
+        Draw($"{Sum}memo_corner_tl.png", new SKRect(41f, 2468f, 93f, 2520f));
+        canvas.Restore();
+        canvas.Save(); canvas.Scale(-1f, -1f, 540f, 2788f);
+        Draw($"{Sum}memo_corner_tl.png", new SKRect(41f, 2468f, 93f, 2520f));
+        canvas.Restore();
+        if (mon.Met is { } eggMet && (eggMet.WasEgg || eggMet.IsEgg)) Draw($"{Sum}egg_badge.png", new SKRect(852f, 2841f, 1080f, 3003f));
 
-        // ── Games visited.
+        // ── Games visited: the game it came from, and Bank / Home.
         Bar("Jeux Visité", 3226f);
-        var game = mon.Met is { VersionName.Length: > 0 } met ? met.VersionName : "Origine inconnue";
-        Pill(new SKRect(80f, 3340f, 560f, 3420f), game, 34f);
+        var visited = new List<string>();
+        if (OriginMark(mon.Met?.Version ?? 0, mon.Met?.VersionName ?? "") is { } om) visited.Add($"{Sum}region_{om}.png");
+        for (var i = 0; i < visited.Count; i++) Draw(visited[i], new SKRect(60f + i * 120f, 3320f, 160f + i * 120f, 3420f));
+        if (visited.Count == 0) Text(mon.Met is { VersionName.Length: > 0 } mv ? mv.VersionName : "Origine inconnue", 540f, 3350f, 34f, SKColor.Parse("#7FB4C4"), SKTextAlign.Center);
 
-        // ── Ribbons and marks.
+        // ── Ribbons and marks, seven to a line.
         Bar("Rubans & Emblèmes", 3758f);
         var ribbons = mon.RibbonNames;
         if (ribbons.Count == 0) Text("Aucun ruban", 540f, 3860f, 34f, SKColor.Parse("#7FB4C4"), SKTextAlign.Center);
-        var ribbonY = 3850f;
-        for (var i = 0; i < ribbons.Count; i += 2)
+        for (var i = 0; i < ribbons.Count; i++)
         {
-            for (var j = 0; j < 2 && i + j < ribbons.Count; j++)
+            var label = ribbons[i];
+            var cell = new SKRect(138f + i % 7 * 112f, 3852f + i / 7 * 112f, 138f + i % 7 * 112f + 100f, 3852f + i / 7 * 112f + 100f);
+            if (AwardFile(label) is { } file) Draw(file, cell);
+            else
             {
-                var label = ribbons[i + j];
-                var cell = new SKRect(70f + j * 480f, ribbonY, 530f + j * 480f, ribbonY + 64f);
-                Pill(cell, label, 28f);
-                Hit(cell, () => { _popup = label; InvalidateSurface(); });
+                Fill(cell, SKColors.White.WithAlpha(200), 20f);
+                Text(label.Length > 8 ? label[..8] : label, cell.MidX, cell.MidY - 12f, 22f, Teal, SKTextAlign.Center, 90f);
             }
-            ribbonY += 76f;
+            Hit(cell, () => { _popup = label; InvalidateSurface(); });
         }
 
         // ── Gimmicks.
@@ -425,7 +502,21 @@ public sealed class PokemonSummaryView : SKCanvasView
         if (mon.HiddenPowerType is { } hp && hp is >= 0 and < 18)
             Draw($"rotomphone/pokedex/type_pill_{TypeFiles[hp]}.png", new SKRect(660f, 4387f, 895f, 4434f));
         Text("Type Téracristal", 40f, 4330f, 32f, Teal);
-        Pill(new SKRect(40f, 4387f, 500f, 4476f), mon.TeraTypeName ?? "—", 32f);
+        if (mon.TeraType is { } tera && tera is >= 0 and < 18) Draw($"{Sum}tera_{TypeFiles[tera]}.png", new SKRect(40f, 4380f, 100f, 4440f));
+        else Text("—", 40f, 4390f, 34f, Teal);
+    }
+
+    // The region of the map behind the memo: where the Pokémon was met.
+    private static string MapOf(MonSummary mon)
+    {
+        var game = (mon.Met?.VersionName ?? "") + " " + (mon.Met?.MetLocationName ?? "");
+        string[] regions = ["Kanto", "Johto", "Hoenn", "Sinnoh", "Unova", "Kalos", "Alola", "Galar", "Paldea", "Hisui"];
+        string[] files = ["kanto", "johto", "hoenn", "sinnoh", "unys", "kalos", "alola", "galar", "paldea", "hisui"];
+        for (var i = 0; i < regions.Length; i++)
+            if (game.Contains(regions[i], StringComparison.OrdinalIgnoreCase)) return files[i];
+        if (game.Contains("Kitakami", StringComparison.OrdinalIgnoreCase) || game.Contains("Septentria", StringComparison.OrdinalIgnoreCase)) return "septentria";
+        if (game.Contains("Blueberry", StringComparison.OrdinalIgnoreCase) || game.Contains("Myrtille", StringComparison.OrdinalIgnoreCase)) return "myrtille";
+        return mon.Generation switch { 1 => "kanto", 2 => "johto", 3 => "hoenn", 4 => "sinnoh", 5 => "unys", 6 => "kalos", 7 => "alola", 8 => "galar", 9 => "paldea", _ => "unknown" };
     }
 
     private static string MemoText(MonSummary mon)
