@@ -25,7 +25,7 @@ public sealed class CameraPage : ContentPage
     private readonly Func<int, HashSet<int>>? _knownMoves;
     private readonly CameraRecognizer _recognizer = new();
     private readonly CameraView _camera = new() { VerticalOptions = LayoutOptions.Fill, HorizontalOptions = LayoutOptions.Fill };
-    private readonly Slider _zoom = new() { Minimum = 1, Maximum = 2, Value = 1, HorizontalOptions = LayoutOptions.Fill, MinimumTrackColor = Color.FromArgb("#EA4A67"), MaximumTrackColor = Colors.White, ThumbColor = Colors.White };
+    private readonly ZoomSlider _zoom = new() { HorizontalOptions = LayoutOptions.Fill };
     private readonly Label _status = new() { FontFamily = ShinyUi.FontName, FontSize = 18, TextColor = Colors.White, HorizontalTextAlignment = TextAlignment.Center, Padding = new Thickness(18, 10), BackgroundColor = Color.FromArgb("#99000000"), VerticalOptions = LayoutOptions.Start, Margin = new Thickness(18, 52, 18, 0) };
     private TaskCompletionSource<Stream?>? _capture;
     private CancellationTokenSource? _loop;
@@ -56,12 +56,7 @@ public sealed class CameraPage : ContentPage
         };
         _camera.GestureRecognizers.Add(pinch);
 
-        var minus = new Label { Text = "−", FontSize = 26, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
-        var plus = new Label { Text = "+", FontSize = 26, TextColor = Colors.White, VerticalOptions = LayoutOptions.Center };
-        var sliderRow = new Grid { ColumnSpacing = 12, Margin = new Thickness(28, 0), ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-        sliderRow.Add(minus, 0);
-        sliderRow.Add(_zoom, 1);
-        sliderRow.Add(plus, 2);
+        var sliderRow = new Grid { Margin = new Thickness(28, 0), Children = { _zoom } };
         var exit = new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/shell/menu_close_button.png").GetAwaiter().GetResult()), HeightRequest = 78, HorizontalOptions = LayoutOptions.Center };
         var back = new TapGestureRecognizer();
         back.Tapped += (_, _) => _ = Navigation.PopAsync();
