@@ -86,7 +86,7 @@ public sealed class PokemonSummaryView : SKCanvasView
     {
         try
         {
-            if (await DexArt.GetAsync(_mon.Species, _mon.IsShiny, _mon.Gender == 1) is { } path)
+            if (await DexArt.GetAsync(_mon.Species, _mon.IsShiny, _mon.Gender == 1, true) is { } path)
             {
                 using var bitmap = SKBitmap.Decode(path);
                 if (bitmap is not null) _art = SKImage.FromBitmap(bitmap);
