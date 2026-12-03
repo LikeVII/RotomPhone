@@ -33,8 +33,6 @@ public sealed class MainActivity : MauiAppCompatActivity
                     attributes.LayoutInDisplayCutoutMode = OperatingSystem.IsAndroidVersionAtLeast(30) ? LayoutInDisplayCutoutMode.Always : LayoutInDisplayCutoutMode.ShortEdges;
                     window.Attributes = attributes;
                 }
-                window.SetStatusBarColor(Android.Graphics.Color.Transparent);
-                window.SetNavigationBarColor(Android.Graphics.Color.Transparent);
             }
         }
         catch (Exception error)
