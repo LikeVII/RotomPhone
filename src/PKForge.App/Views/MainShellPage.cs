@@ -657,9 +657,10 @@ public sealed class MainShellPage : ContentPage
         {
             var engine = Provider.GetRequiredService<ISaveEngine>();
             var summaries = Provider.GetRequiredService<IMonSummaryService>();
-            var summary = await SummaryLoaders.FromBank(_bank, engine, summaries, entry, false);
-            if (summary is null) return;
-            await Navigation.PushAsync(new PokemonSummaryPage(summary));
+            // The Pokémon in the order of the boxes, so a swipe goes to the next one.
+            var all = _bank.GetAll().OrderBy(e => e.Box).ThenBy(e => e.Slot).ToList();
+            var index = Math.Max(0, all.FindIndex(e => e.Id == entry.Id));
+            await Navigation.PushAsync(new PokemonSummaryPage(all, index, e => SummaryLoaders.FromBank(_bank, engine, summaries, e, false), _sprites));
         }
         catch (Exception error)
         {

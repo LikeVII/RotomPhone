@@ -6,14 +6,14 @@ using SkiaSharp.Views.Maui.Controls;
 
 namespace PKForge.App.Views;
 
-/// <summary>The Pokémon summary screen of the design (Figma "Pokemon Summery"): opens when a Pokémon is tapped in the boxes or on the home screen.</summary>
+/// <summary>The Pokémon summary screen of the design (Figma "Pokemon Summery"): opens when a Pokémon is tapped in the boxes or on the home screen. Swipe to the next or previous Pokémon of the boxes.</summary>
 public sealed class PokemonSummaryPage : ContentPage
 {
-    public PokemonSummaryPage(MonSummary summary)
+    public PokemonSummaryPage(IReadOnlyList<BankEntry> entries, int index, Func<BankEntry, Task<MonSummary?>> load, ISpriteService sprites)
     {
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#CFEAF3");
-        Content = new PokemonSummaryView(summary) { Close = () => _ = Navigation.PopAsync() };
+        Content = new PokemonSummaryView(entries, index, load, sprites) { Close = () => _ = Navigation.PopAsync() };
     }
 }
 
@@ -95,6 +95,23 @@ public sealed class PokemonSummaryView : SKCanvasView
         };
     }
 
+    // Origin game (PKHeX game number) → the game's stamp.
+    private static string? StampOf(int version, string name)
+    {
+        if (name.Contains("Z-A", StringComparison.OrdinalIgnoreCase)) return "rotomphone/pokedex/stamp_legends_za.png";
+        if (version == 34) return $"{Sum}stamp_go.png";
+        var stamp = version switch
+        {
+            1 => "saphir", 2 => "rubis", 3 => "emeraude", 4 => "rouge_feu", 5 => "vert_feuille", 7 => "heart_gold", 8 => "soul_silver",
+            10 => "diamant", 11 => "perle", 12 => "platine", 20 => "blanc", 21 => "noir", 22 => "blanc2", 23 => "noir2",
+            24 => "x", 25 => "y", 26 => "saphir_alpha", 27 => "rubis_omega", 30 => "soleil", 31 => "lune", 32 => "ultra_soleil", 33 => "ultra_lune",
+            35 => "rouge", 36 => "vert", 37 => "bleu", 38 => "jaune", 39 => "or", 40 => "argent", 41 => "cristal",
+            42 => "letsgo_pikachu", 43 => "letsgo_evolie", 44 => "epee", 45 => "bouclier", 47 => "legends_arceus",
+            48 => "diamant_etincelant", 49 => "perle_scintillante", 50 => "ecarlate", 51 => "violet", _ => null,
+        };
+        return stamp is null ? null : $"rotomphone/pokedex/stamp_{stamp}.png";
+    }
+
     private static string Letters(string text)
     {
         var result = new System.Text.StringBuilder();
@@ -117,10 +134,28 @@ public sealed class PokemonSummaryView : SKCanvasView
 
     private static readonly string[] StatLabels = ["PV", "Attaque", "Défense", "Atq. Spé", "Déf. Spé.", "Vitesse"];
 
-    private readonly MonSummary _mon;
+    private sealed class Card
+    {
+        public MonSummary? Mon;
+        public SKImage? Art;
+        public SKImage? Item;
+        public bool Asked;
+    }
+
+    private readonly IReadOnlyList<BankEntry> _entries;
+    private readonly Func<BankEntry, Task<MonSummary?>> _load;
+    private readonly ISpriteService _sprites;
+    private readonly Dictionary<int, Card> _cards = [];
+    private readonly Dictionary<SKBitmap, SKImage> _frames = [];
+    private int _index;
+    private float _offset;
+    private bool _animating, _horizontal, _vertical;
+    private IDispatcherTimer? _slide;
+    private IDispatcherTimer? _tick;
+    private long _elapsed;
+    private bool _spriteMoving;
     private readonly Dictionary<string, SKImage> _images = [];
     private readonly HashSet<string> _loading = [];
-    private SKImage? _art;
     private readonly List<(SKRect Rect, Action Tap)> _hits = [];
     private readonly List<(SKRect Rect, Action Tap)> _fixed = [];
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -132,13 +167,18 @@ public sealed class PokemonSummaryView : SKCanvasView
     private bool _down, _moved;
     private string? _popup;
 
-    public PokemonSummaryView(MonSummary mon)
+    public PokemonSummaryView(IReadOnlyList<BankEntry> entries, int index, Func<BankEntry, Task<MonSummary?>> load, ISpriteService sprites)
     {
-        _mon = mon;
+        _entries = entries;
+        _load = load;
+        _sprites = sprites;
+        _index = Math.Clamp(index, 0, Math.Max(0, entries.Count - 1));
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
         Touch += OnTouch;
-        _ = LoadArtAsync();
+        Loaded += (_, _) => StartTicking();
+        Unloaded += (_, _) => { _tick?.Stop(); _tick = null; };
+        Ensure(_index);
     }
 
     public Action? Close { get; set; }
@@ -149,19 +189,55 @@ public sealed class PokemonSummaryView : SKCanvasView
 
     private float MaxScroll => Math.Max(0f, DesignH - ViewH);
 
-    private async Task LoadArtAsync()
+    // The animated model moves, so the page repaints about 25 times a second while one is on screen.
+    private void StartTicking()
+    {
+        if (_tick is not null) return;
+        _tick = Dispatcher.CreateTimer();
+        _tick.Interval = TimeSpan.FromMilliseconds(40);
+        _tick.Tick += (_, _) =>
+        {
+            _elapsed += 40;
+            if (_spriteMoving) InvalidateSurface();
+        };
+        _tick.Start();
+    }
+
+    /// <summary>Loads a Pokémon of the boxes (and its neighbours, so a swipe shows them at once).</summary>
+    private void Ensure(int index)
+    {
+        for (var i = index - 1; i <= index + 1; i++)
+        {
+            if (i < 0 || i >= _entries.Count) continue;
+            if (!_cards.TryGetValue(i, out var card)) _cards[i] = card = new Card();
+            if (card.Asked) continue;
+            card.Asked = true;
+            var slot = i;
+            _ = LoadCardAsync(card, _entries[slot]);
+        }
+    }
+
+    private async Task LoadCardAsync(Card card, BankEntry entry)
     {
         try
         {
-            if (await DexArt.GetAsync(_mon.Species, _mon.IsShiny, _mon.Gender == 1, true) is { } path)
+            card.Mon = await _load(entry);
+            MainThread.BeginInvokeOnMainThread(InvalidateSurface);
+            if (card.Mon is not { } mon) return;
+            if (await DexArt.GetAsync(mon.Species, mon.IsShiny, mon.Gender == 1, true) is { } path)
             {
                 using var bitmap = SKBitmap.Decode(path);
-                if (bitmap is not null) _art = SKImage.FromBitmap(bitmap);
+                if (bitmap is not null) card.Art = SKImage.FromBitmap(bitmap);
+            }
+            if (mon.HeldItemName is { Length: > 0 } itemName && await ItemArt.GetAsync(itemName) is { } itemPath)
+            {
+                using var bitmap = SKBitmap.Decode(itemPath);
+                if (bitmap is not null) card.Item = SKImage.FromBitmap(bitmap);
             }
         }
         catch (Exception error)
         {
-            AppLog.Warn("summary", $"Artwork failed: {error.Message}");
+            AppLog.Warn("summary", $"Loading a Pokémon failed: {error.Message}");
         }
         MainThread.BeginInvokeOnMainThread(InvalidateSurface);
     }
@@ -201,10 +277,24 @@ public sealed class PokemonSummaryView : SKCanvasView
         canvas.Clear(SKColor.Parse("#D4EEF6"));
         _hits.Clear();
         _fixed.Clear();
+        _spriteMoving = false;
         canvas.Save();
         canvas.Scale(k);
-        canvas.Translate(0f, -_scroll);
-        DrawPage(canvas);
+        canvas.Save();
+        canvas.Translate(_offset, -_scroll);
+        if (_cards.TryGetValue(_index, out var current)) DrawPage(canvas, current, true);
+        canvas.Restore();
+        if (_offset != 0f)
+        {
+            var side = _offset < 0f ? 1 : -1;
+            if (_cards.TryGetValue(_index + side, out var other))
+            {
+                canvas.Save();
+                canvas.Translate(_offset + side * DesignW, -_scroll);
+                DrawPage(canvas, other, false);
+                canvas.Restore();
+            }
+        }
         canvas.Restore();
 
         // The popup (item, talent, nature, ribbon…) stays on screen and closes on a tap.
@@ -215,10 +305,12 @@ public sealed class PokemonSummaryView : SKCanvasView
             using var shade = new SKPaint { Color = SKColors.Black.WithAlpha(150), IsAntialias = true };
             using var font = new SKFont(RotomFont.Face, 36f) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
             using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
-            var box = new SKRect(80f, ViewH - 560f, 1000f, ViewH - 260f);
+            var lines = Wrap(_popup, font, 840f).Take(6).ToList();
+            var height = 70f + lines.Count * 46f;
+            var box = new SKRect(80f, ViewH - 260f - height, 1000f, ViewH - 260f);
             canvas.DrawRoundRect(box, 28f, 28f, shade);
             var y = box.Top + 66f;
-            foreach (var line in Wrap(_popup, font, box.Width - 80f).Take(6))
+            foreach (var line in lines)
             {
                 canvas.DrawText(line, box.Left + 40f, y, SKTextAlign.Left, font, white);
                 y += 46f;
@@ -234,9 +326,15 @@ public sealed class PokemonSummaryView : SKCanvasView
         canvas.Restore();
     }
 
-    private void DrawPage(SKCanvas canvas)
+    private void DrawPage(SKCanvas canvas, Card card, bool live)
     {
-        var mon = _mon;
+        if (card.Mon is not { } mon)
+        {
+            using var wait = new SKFont(RotomFont.Face, 44f) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
+            using var ink = new SKPaint { Color = SKColor.Parse("#7FB4C4"), IsAntialias = true };
+            canvas.DrawText(card.Asked ? "Chargement…" : "", 540f, 900f, SKTextAlign.Center, wait, ink);
+            return;
+        }
         using var font = new SKFont(RotomFont.Face, 40f) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
         using var paint = new SKPaint { IsAntialias = true };
 
@@ -274,7 +372,7 @@ public sealed class PokemonSummaryView : SKCanvasView
             canvas.DrawImage(image, rect, Smooth, p);
         }
 
-        void Hit(SKRect rect, Action tap) => _hits.Add((rect, tap));
+        void Hit(SKRect rect, Action tap) { if (live) _hits.Add((rect, tap)); }
 
         void Bar(string title, float top)
         {
@@ -294,7 +392,6 @@ public sealed class PokemonSummaryView : SKCanvasView
 
         // ── Top: the model on the background of its first type, with the header on it.
         var tint = SKColor.Parse(TypeColors[Math.Clamp(type1, 0, 17)]);
-        Draw($"{Sum}page_background.png", new SKRect(6f, 719f, 1074f, 5011f));
         using (var shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, 790f), [tint.WithAlpha(255), Lighten(tint)], SKShaderTileMode.Clamp))
         {
             paint.Shader = shader;
@@ -302,13 +399,9 @@ public sealed class PokemonSummaryView : SKCanvasView
             paint.Shader = null;
         }
         Draw($"{Sum}bg_{TypeFiles[Math.Clamp(type1, 0, 17)]}.png", new SKRect(0f, 0f, 1080f, 807f));
-        if (_art is { } art)
-        {
-            var scale = Math.Min(575f / art.Width, 575f / art.Height);
-            var w = art.Width * scale;
-            var h = art.Height * scale;
-            canvas.DrawImage(art, new SKRect(540f - w / 2f, 700f - h, 540f + w / 2f, 700f), Smooth);
-        }
+        // The page's own background goes over the type background (it has two bumps at its top that must show).
+        Draw($"{Sum}page_background.png", new SKRect(6f, 719f, 1074f, 5011f));
+        DrawModel(canvas, card, mon, live);
         var ball = Balls[Math.Clamp(mon.Ball, 0, Balls.Length - 1)];
         Draw($"rotomphone/balls/ball_{ball}.png", new SKRect(32f, 67f, 97f, 132f));
         var name = mon.DisplayName;
@@ -318,13 +411,16 @@ public sealed class PokemonSummaryView : SKCanvasView
         if (mon.Gender is 0 or 1) Draw(mon.Gender == 0 ? "rotomphone/shell/icon_gender_male.png" : "rotomphone/shell/icon_gender_female.png", new SKRect(nameEnd + 16f, 78f, nameEnd + 62f, 124f));
         Text($"N. {mon.Level}", 505f, 64f, 48f, SKColors.White);
         Draw($"{Sum}lang_{LangFile(mon.Met?.Language ?? 0)}.png", new SKRect(675f, 73f, 795f, 123f));
-        var origin = OriginMark(mon.Met?.Version ?? 0, mon.Met?.VersionName ?? "");
-        if (origin is not null) Draw($"{Sum}region_{origin}.png", new SKRect(828f, 70f, 898f, 140f));
+        var stamp = StampOf(mon.Met?.Version ?? 0, mon.Met?.VersionName ?? "");
+        // Top: the last game it came from (for now the game it was met in).
+        if (stamp is not null) Draw(stamp, new SKRect(800f, 62f, 880f, 142f));
         Draw($"{Sum}star_off.png", new SKRect(930f, 52f, 1019f, 137f));
 
         // Mega / Giga buttons: greyed until the forms the Pokémon has been through are recorded.
         Draw($"{Sum}form_mega_off.png", new SKRect(29f, 728f, 99f, 798f));
         Draw($"{Sum}form_gmax_off.png", new SKRect(120f, 728f, 190f, 798f));
+        // Right: the game it originates from.
+        if (stamp is not null) Draw(stamp, new SKRect(965f, 718f, 1055f, 808f));
 
         // ── Number, name and types.
         Fill(new SKRect(17f, 839f, 580f, 941f), SKColors.White.WithAlpha(235), 22f);
@@ -340,6 +436,7 @@ public sealed class PokemonSummaryView : SKCanvasView
         if (mon.Pokerus is { Supported: true } rus && rus.Status != PokerusStatus.Susceptible)
             Draw($"{Sum}pkrs_{(rus.Status == PokerusStatus.Infectious ? "infected" : "cured")}.png", new SKRect(63f, 1006f, 123f, 1066f));
         if (mon.IsShiny) Draw("rotomphone/shell/icon_shiny_star.png", new SKRect(133f, 1006f, 193f, 1066f));
+        if (OriginMark(mon.Met?.Version ?? 0, mon.Met?.VersionName ?? "") is { } originMark) Draw($"{Sum}region_{originMark}.png", new SKRect(203f, 1006f, 263f, 1066f));
         Fill(new SKRect(312f, 982f, 644f, 1078f), SKColor.Parse("#B6DEE9"), 48f);
         var marks = mon.Markings;
         string[] shapes = ["circle", "triangle", "square", "heart", "star", "diamond"];
@@ -349,8 +446,7 @@ public sealed class PokemonSummaryView : SKCanvasView
             Draw($"{Sum}mark_{shapes[i]}_{(on ? "on" : "off")}.png", new SKRect(326f + i * 51f, 1006f, 326f + i * 51f + 44f, 1050f));
         }
         Fill(new SKRect(675f, 982f, 1050f, 1074f), SKColor.Parse("#B6DEE9"), 46f);
-        string[] markColors = ["#E8505B", "#F59E42", "#F7D24A", "#54BD7A", "#4A8FE0"];
-        for (var i = 0; i < 5; i++) Fill(new SKRect(718f + i * 60f, 1003f, 767f + i * 60f, 1052f), SKColor.Parse(markColors[i]), 6f);
+        for (var i = 0; i < 5; i++) Fill(new SKRect(718f + i * 60f, 1003f, 767f + i * 60f, 1052f), SKColor.Parse("#F2F9FA"), 6f);
 
         // ── Stats: hexagon.
         var up = mon.NatureUp;
@@ -414,7 +510,9 @@ public sealed class PokemonSummaryView : SKCanvasView
 
         // ── Held item.
         var item = mon.HeldItem > 0 && mon.HeldItem < French.itemlist.Length ? French.itemlist[mon.HeldItem] : null;
-        Pill(new SKRect(708f, 1731f, 1017f, 1831f), item ?? "Aucun objet", 32f);
+        Pill(new SKRect(708f, 1731f, 1017f, 1831f), "", 32f);
+        if (card.Item is { } itemIcon) canvas.DrawImage(itemIcon, new SKRect(722f, 1741f, 792f, 1821f), Smooth);
+        Text(item ?? "Aucun objet", 905f, 1766f, 30f, Ink, SKTextAlign.Center, 190f);
         if (item is not null && mon.HeldItemEffect is { Length: > 0 } itemEffect) Hit(new SKRect(708f, 1731f, 1017f, 1831f), () => { _popup = $"{item} : {itemEffect}"; InvalidateSurface(); });
 
         // ── Ability and nature.
@@ -431,6 +529,7 @@ public sealed class PokemonSummaryView : SKCanvasView
         var filled = Math.Clamp(mon.Friendship / 255f, 0f, 1f) * 5f;
         Fill(new SKRect(398f, 2105f, 664f, 2185f), SKColors.White.WithAlpha(220), 40f);
         for (var i = 0; i < 5; i++) DrawStar(canvas, paint, 436f + i * 52f, 2145f, 22f, Math.Clamp(filled - i, 0f, 1f));
+        Hit(new SKRect(398f, 2105f, 664f, 2185f), () => { _popup = $"Bonheur : {mon.Friendship} / 255"; InvalidateSurface(); });
 
         // ── Trainer: D.O., name, ID and secret ID.
         var cells = new (string Label, string Value, float X, float W)[]
@@ -475,8 +574,8 @@ public sealed class PokemonSummaryView : SKCanvasView
         // ── Games visited: the game it came from, and Bank / Home.
         Bar("Jeux Visité", 3226f);
         var visited = new List<string>();
-        if (OriginMark(mon.Met?.Version ?? 0, mon.Met?.VersionName ?? "") is { } om) visited.Add($"{Sum}region_{om}.png");
-        for (var i = 0; i < visited.Count; i++) Draw(visited[i], new SKRect(60f + i * 120f, 3320f, 160f + i * 120f, 3420f));
+        if (stamp is not null) visited.Add(stamp);
+        for (var i = 0; i < visited.Count; i++) Draw(visited[i], new SKRect(45f + i * 121f, 3323f, 145f + i * 121f, 3423f));
         if (visited.Count == 0) Text(mon.Met is { VersionName.Length: > 0 } mv ? mv.VersionName : "Origine inconnue", 540f, 3350f, 34f, SKColor.Parse("#7FB4C4"), SKTextAlign.Center);
 
         // ── Ribbons and marks, seven to a line.
@@ -504,6 +603,45 @@ public sealed class PokemonSummaryView : SKCanvasView
         Text("Type Téracristal", 40f, 4330f, 32f, Teal);
         if (mon.TeraType is { } tera && tera is >= 0 and < 18) Draw($"{Sum}tera_{TypeFiles[tera]}.png", new SKRect(40f, 4380f, 100f, 4440f));
         else Text("—", 40f, 4390f, 34f, Teal);
+    }
+
+    // The model: the animated one when there is one (tap: its cry), else the HOME render.
+    private void DrawModel(SKCanvas canvas, Card card, MonSummary mon, bool live)
+    {
+        SKImage? image = null;
+        var animated = false;
+        if (_sprites.TryGetShowdown(mon.Look, out var sprite))
+        {
+            if (sprite is not null)
+            {
+                var frame = sprite.FrameAt(_elapsed);
+                if (!_frames.TryGetValue(frame, out image))
+                {
+                    if (_frames.Count > 400) _frames.Clear();
+                    _frames[frame] = image = SKImage.FromBitmap(frame);
+                }
+                animated = true;
+                if (live) _spriteMoving = true;
+            }
+            else image = card.Art;
+        }
+        else _sprites.WarmShowdown(mon.Look, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
+        if (image is not null)
+        {
+            var scale = Math.Min(575f / image.Width, 575f / image.Height);
+            var w = image.Width * scale;
+            var h = image.Height * scale;
+            canvas.DrawImage(image, new SKRect(540f - w / 2f, 700f - h, 540f + w / 2f, 700f), animated ? new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None) : Smooth);
+        }
+        if (live)
+            _hits.Add((new SKRect(190f, 125f, 890f, 720f), () =>
+            {
+                if (IPlatformApplication.Current?.Services.GetService<CryService>() is { } cries)
+                {
+                    var look = mon.Look;
+                    _ = Task.Run(() => cries.PlayAsync(look));
+                }
+            }));
     }
 
     // The region of the map behind the memo: where the Pokémon was met.
@@ -644,15 +782,17 @@ public sealed class PokemonSummaryView : SKCanvasView
         if (line.Length > 0) yield return line;
     }
 
-    // ── Touch: vertical scroll with a fling, taps on the parts that open a description.
+    // ── Touch: vertical scroll with a fling, swipe sideways to the next Pokémon, taps on the parts that open something.
     private void OnTouch(object? sender, SKTouchEventArgs e)
     {
         e.Handled = true;
+        if (_animating) return;
+        var dp = Width > 0 ? (float)(CanvasSize.Width / Width) : 1f;
         switch (e.ActionType)
         {
             case SKTouchAction.Pressed:
                 _down = true;
-                _moved = false;
+                _moved = _horizontal = _vertical = false;
                 _press = _finger = e.Location;
                 _velocity = 0f;
                 _samples.Clear();
@@ -661,10 +801,23 @@ public sealed class PokemonSummaryView : SKCanvasView
             case SKTouchAction.Moved:
             {
                 if (!_down) break;
+                var dx = (e.Location.X - _press.X) / dp;
+                var dy = (e.Location.Y - _press.Y) / dp;
                 var previous = _finger;
                 _finger = e.Location;
-                if (!_moved && Math.Abs(e.Location.Y - _press.Y) / K > 10f) _moved = true;
-                if (_moved)
+                if (!_moved && (Math.Abs(dx) > 10f || Math.Abs(dy) > 10f))
+                {
+                    _moved = true;
+                    if (Math.Abs(dx) > Math.Abs(dy)) _horizontal = true; else _vertical = true;
+                }
+                if (_horizontal)
+                {
+                    var raw = (e.Location.X - _press.X) / K;
+                    var blocked = (raw > 0 && _index == 0) || (raw < 0 && _index >= _entries.Count - 1);
+                    _offset = blocked ? raw * 0.25f : raw;
+                    InvalidateSurface();
+                }
+                else if (_vertical)
                 {
                     _scroll = Math.Clamp(_scroll - (e.Location.Y - previous.Y) / K, 0f, MaxScroll);
                     _samples.Add((_clock.ElapsedMilliseconds, e.Location.Y));
@@ -678,34 +831,81 @@ public sealed class PokemonSummaryView : SKCanvasView
             {
                 if (!_down) break;
                 _down = false;
-                if (e.ActionType == SKTouchAction.Cancelled) break;
-                if (_moved) { StartFling(); break; }
-                var x = e.Location.X / K;
-                var screenY = e.Location.Y / K;
-                var y = screenY + _scroll;
-                var done = false;
-                for (var i = _fixed.Count - 1; i >= 0 && !done; i--)
+                var cancelled = e.ActionType == SKTouchAction.Cancelled;
+                if (_horizontal)
                 {
-                    if (!_fixed[i].Rect.Contains(x, screenY)) continue;
-                    try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
-                    _fixed[i].Tap();
-                    done = true;
+                    var side = _offset < -240f && _index < _entries.Count - 1 ? 1 : _offset > 240f && _index > 0 ? -1 : 0;
+                    if (cancelled) side = 0;
+                    Slide(side);
                 }
-                for (var i = _hits.Count - 1; i >= 0 && !done; i--)
+                else if (_vertical)
                 {
-                    if (!_hits[i].Rect.Contains(x, y)) continue;
-                    _hits[i].Tap();
-                    done = true;
+                    if (!cancelled) StartFling();
+                }
+                else if (!cancelled && !_moved)
+                {
+                    var x = e.Location.X / K;
+                    var screenY = e.Location.Y / K;
+                    var y = screenY + _scroll;
+                    var done = false;
+                    for (var i = _fixed.Count - 1; i >= 0 && !done; i--)
+                    {
+                        if (!_fixed[i].Rect.Contains(x, screenY)) continue;
+                        try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
+                        _fixed[i].Tap();
+                        done = true;
+                    }
+                    for (var i = _hits.Count - 1; i >= 0 && !done; i--)
+                    {
+                        if (!_hits[i].Rect.Contains(x, y)) continue;
+                        try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
+                        _hits[i].Tap();
+                        done = true;
+                    }
                 }
                 break;
             }
         }
     }
 
+    /// <summary>Finishes a swipe: the pages slide the rest of the way (or back) so the neighbour follows the finger.</summary>
+    private void Slide(int side)
+    {
+        var from = _offset;
+        var to = side == 0 ? 0f : -side * DesignW;
+        _animating = true;
+        var start = _clock.ElapsedMilliseconds;
+        const float Duration = 230f;
+        _slide ??= Dispatcher.CreateTimer();
+        _slide.Interval = TimeSpan.FromMilliseconds(16);
+        void Tick(object? s, EventArgs a)
+        {
+            var t = Math.Min(1f, (_clock.ElapsedMilliseconds - start) / Duration);
+            var eased = 1f - (1f - t) * (1f - t) * (1f - t);
+            _offset = from + (to - from) * eased;
+            if (t >= 1f)
+            {
+                _slide!.Stop();
+                _slide.Tick -= Tick;
+                if (side != 0)
+                {
+                    _index += side;
+                    _scroll = 0f;
+                    Ensure(_index);
+                }
+                _offset = 0f;
+                _animating = false;
+            }
+            InvalidateSurface();
+        }
+        _slide.Tick += Tick;
+        _slide.Start();
+    }
+
     private void StartFling()
     {
         var now = _clock.ElapsedMilliseconds;
-        var recent = _samples.Where(s => now - s.T < 120).ToList();
+        var recent = _samples.Where(x => now - x.T < 120).ToList();
         var velocity = 0f;
         if (recent.Count >= 2)
         {
