@@ -34,10 +34,10 @@ public sealed class MainShellPage : ContentPage
         "menu_pokedex_rechercher", "menu_pokedex_trier", "menu_pokedex_autres", "menu_pokedex_par_jeu",
     ];
 
-    private readonly Grid _host = new() { IsClippedToBounds = true };
-    private readonly Grid _strip = new() { HorizontalOptions = LayoutOptions.Start };
-    private readonly AbsoluteLayout _tabLayer = new();
-    private readonly Grid _bar = new();
+    private readonly Grid _host = new() { IsClippedToBounds = true, SafeAreaEdges = SafeAreaEdges.None };
+    private readonly Grid _strip = new() { HorizontalOptions = LayoutOptions.Start, SafeAreaEdges = SafeAreaEdges.None };
+    private readonly AbsoluteLayout _tabLayer = new() { SafeAreaEdges = SafeAreaEdges.None };
+    private readonly Grid _bar = new() { SafeAreaEdges = SafeAreaEdges.None };
     private readonly Label[] _tabLabels = new Label[3];
     private readonly BoxView _underline = new() { Color = TabRed };
     private readonly SKCanvasView _barBack = new();
@@ -120,7 +120,7 @@ public sealed class MainShellPage : ContentPage
             DragMoved = MovePan,
             DragEnded = total => EndPan(total),
         };
-        _pokedexPane = new Grid { BackgroundColor = Color.FromArgb("#E5435F"), Children = { _dex } };
+        _pokedexPane = new Grid { SafeAreaEdges = SafeAreaEdges.None, BackgroundColor = Color.FromArgb("#E5435F"), Children = { _dex } };
         AddPane(Pokedex, _pokedexPane);
         _homeTop = new HomeTopView(bank, profiles) { VerticalOptions = LayoutOptions.Start };
         var homePane = (Grid)BuildPane("#9ADDDA", "Accueil", "", "Ancien accueil (temporaire)", () => OpenAsync<RotomHomePage>());
@@ -137,7 +137,7 @@ public sealed class MainShellPage : ContentPage
         homePane.Add(_homeTop);
         _homePane = homePane;
         AddPane(Home, homePane);
-        _pokemonPane = new Grid { BackgroundColor = Color.FromArgb("#8FD0B5"), Children = { _boxes } };
+        _pokemonPane = new Grid { SafeAreaEdges = SafeAreaEdges.None, BackgroundColor = Color.FromArgb("#8FD0B5"), Children = { _boxes } };
         AddPane(Pokemon, _pokemonPane);
         _host.Add(_strip);
         var pan = new PanGestureRecognizer();
@@ -182,7 +182,7 @@ public sealed class MainShellPage : ContentPage
         _menu.PaintSurface += OnPaintMenu;
         _menu.Touch += OnMenuTouch;
 
-        var root = new Grid();
+        var root = new Grid { SafeAreaEdges = SafeAreaEdges.None };
         _rootGrid = root;
         root.Add(_host);
         root.Add(_bar);
@@ -239,7 +239,7 @@ public sealed class MainShellPage : ContentPage
             stack.Add(button);
         }
         if (title == "Accueil") { stack.VerticalOptions = LayoutOptions.End; stack.HorizontalOptions = LayoutOptions.Start; stack.Margin = new Thickness(12, 0, 0, 16); stack.Children.RemoveAt(0); }
-        return new Grid { BackgroundColor = Color.FromArgb(colour), Children = { stack } };
+        return new Grid { SafeAreaEdges = SafeAreaEdges.None, BackgroundColor = Color.FromArgb(colour), Children = { stack } };
     }
 
     private void Relayout(double width)
