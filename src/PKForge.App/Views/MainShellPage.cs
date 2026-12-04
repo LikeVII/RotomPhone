@@ -75,6 +75,7 @@ public sealed class MainShellPage : ContentPage
         ComparisonView.Owned = () => [.. _bank.GetAll().Select(e => e.Info.Species)];
         _sprites = sprites;
         BackgroundColor = Color.FromArgb("#9ADDDA");
+        SafeAreaEdges = SafeAreaEdges.None; // the screens go all the way to the top of the phone
         NavigationPage.SetHasNavigationBar(this, false);
 
         _homeButtons =
@@ -650,6 +651,34 @@ public sealed class MainShellPage : ContentPage
         catch (Exception error) { AppLog.Warn("shell", $"Opening a page failed: {error.Message}"); }
     }
 
+    // From the summary: show the boxes with the Pokémon that have a move, a talent or a category highlighted.
+    private void FindInBoxes(SummarySearch request)
+    {
+        HashSet<Guid> found = [];
+        try
+        {
+            if (request.Kind == "category") found = SummaryNotes.Shared.EntriesWith(request.Category);
+            else
+            {
+                foreach (var entry in _bank.GetAll())
+                {
+                    var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                    if (pk is null) continue;
+                    var has = request.Kind == "move"
+                        ? pk.Move1 == request.Id || pk.Move2 == request.Id || pk.Move3 == request.Id || pk.Move4 == request.Id
+                        : pk.Ability == request.Id;
+                    if (has) found.Add(entry.Id);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("shell", $"Searching the boxes failed: {error.Message}");
+        }
+        _boxes.SetMatches(found);
+        GoTo(Pokemon);
+    }
+
     private async Task OpenSummaryAsync(BankEntry entry)
     {
         if (_rootGrid is null) return;
@@ -660,7 +689,7 @@ public sealed class MainShellPage : ContentPage
             // The Pokémon in the order of the boxes, so a swipe goes to the next one.
             var all = _bank.GetAll().OrderBy(e => e.Box).ThenBy(e => e.Slot).ToList();
             var index = Math.Max(0, all.FindIndex(e => e.Id == entry.Id));
-            await Navigation.PushAsync(new PokemonSummaryPage(all, index, e => SummaryLoaders.FromBank(_bank, engine, summaries, e, false), _sprites));
+            await Navigation.PushAsync(new PokemonSummaryPage(all, index, e => SummaryLoaders.FromBank(_bank, engine, summaries, e, false), _sprites, FindInBoxes));
         }
         catch (Exception error)
         {
