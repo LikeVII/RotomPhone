@@ -652,8 +652,16 @@ public sealed class PokemonSummaryView : SKCanvasView
         Draw($"{Sum}star_off.png", new SKRect(930f, 52f, 1019f, 137f));
 
         // Mega / Giga buttons: greyed until the forms the Pokémon has been through are recorded.
-        Draw($"{Sum}form_mega_off.png", new SKRect(29f, 728f, 99f, 798f));
-        Draw($"{Sum}form_gmax_off.png", new SKRect(120f, 728f, 190f, 798f));
+        var cosmetics = mon.Cosmetics;
+        Draw($"{Sum}form_mega_{(CanMega(mon) ? "on" : "off")}.png", new SKRect(29f, 728f, 99f, 798f));
+        Draw($"{Sum}form_gmax_{(cosmetics is { CanGigantamax: true } ? "on" : "off")}.png", new SKRect(120f, 728f, 190f, 798f));
+        // XXL / XXS: the extreme sizes (the scale of the newest games, the height of Sword / Shield and Legends).
+        if (cosmetics is { } sized)
+        {
+            var sizeValue = sized.SupportsScale ? sized.Scale : sized.SupportsSize ? sized.HeightScalar : -1;
+            if (sizeValue == 255) Draw($"{Sum}size_xxl.png", new SKRect(211f, 728f, 281f, 798f));
+            else if (sizeValue == 0) Draw($"{Sum}size_xxs.png", new SKRect(211f, 728f, 281f, 798f));
+        }
         // Right: the game it originates from.
         if (stamp is not null) Draw(stamp, new SKRect(965f, 718f, 1055f, 808f));
 
@@ -854,6 +862,11 @@ public sealed class PokemonSummaryView : SKCanvasView
         Text("Type Téracristal", 40f, 4330f, 32f, Teal);
         if (mon.TeraType is { } tera && tera is >= 0 and < 18) Draw($"{Sum}tera_{TypeFiles[tera]}.png", new SKRect(40f, 4380f, 100f, 4440f));
         else Text("—", 40f, 4390f, 34f, Teal);
+        if (cosmetics is { SupportsDynamax: true } dyna)
+        {
+            Text("Niveau Dynamax", 470f, 4330f, 32f, Teal, SKTextAlign.Center);
+            Text($"{dyna.DynamaxLevel} / 10", 470f, 4390f, 40f, Ink, SKTextAlign.Center);
+        }
     }
 
     // The model: the animated one when there is one (tap: its cry), else the HOME render.
@@ -893,6 +906,19 @@ public sealed class PokemonSummaryView : SKCanvasView
                     _ = Task.Run(() => cries.PlayAsync(look));
                 }
             }));
+    }
+
+    // A Mega Evolution is never saved in the file (the Pokémon goes back to its normal form), so the button lights up
+    // when the Pokémon holds its own Mega Stone (the stone's name starts like the species and ends in "ite") or is stored in a Mega form.
+    private static bool CanMega(MonSummary mon)
+    {
+        if (mon.FormName.Contains("Mega", StringComparison.OrdinalIgnoreCase)) return true;
+        var stone = mon.HeldItemName;
+        var species = mon.SpeciesName;
+        if (stone is not { Length: > 5 } || species.Length < 5) return false;
+        var stem = species[..5];
+        if (!stone.StartsWith(stem, StringComparison.OrdinalIgnoreCase)) return false;
+        return stone.EndsWith("ite", StringComparison.OrdinalIgnoreCase) || stone.EndsWith("ite X", StringComparison.OrdinalIgnoreCase) || stone.EndsWith("ite Y", StringComparison.OrdinalIgnoreCase);
     }
 
     // The game a Pokémon comes from, as a generation (0 = unknown).

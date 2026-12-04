@@ -82,6 +82,7 @@ public sealed class MonSummaryService(IGameDataService data, IMonInfoService inf
             Try(() => MonFieldService.Describe(session, box, slot)),
             SummaryTraits(session, box, slot, d, entity))
         {
+            Cosmetics = cosmetics,
             // The MOVES page marks each move legal / not legal with the engine's reason.
             MoveVerdicts = legal is null || entity is null ? null : Try(() => LegalityAssistService.GetMoveLegality(entity)),
         };
