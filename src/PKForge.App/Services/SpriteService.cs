@@ -430,7 +430,7 @@ public sealed class SpriteService : ISpriteService
                 _eviction.Enqueue("bdsp-" + file);
                 TrimCache();
             }
-            Finish(key, onLoaded);
+            onLoaded();
         });
         return false;
     }
