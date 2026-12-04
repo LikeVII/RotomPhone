@@ -96,6 +96,22 @@ public sealed class SpriteService : ISpriteService
     private const int MaxAnimatedEntries = 160;
     private readonly Dictionary<string, SKBitmap?> _cache = new(StringComparer.Ordinal);
     private readonly HashSet<string> _loading = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Action>> _waiters = [];
+
+    // Several screens may ask for the same picture while it loads: every one of them must hear when it is ready.
+    private void JoinWaiter(string key, Action callback)
+    {
+        if (!_waiters.TryGetValue(key, out var list)) _waiters[key] = list = [];
+        if (list.Count < 64) list.Add(callback);
+    }
+
+    private void Finish(string key, Action onLoaded)
+    {
+        List<Action>? others;
+        lock (_gate) _waiters.Remove(key, out others);
+        onLoaded();
+        if (others is not null) foreach (var callback in others) callback();
+    }
     private readonly Queue<string> _eviction = new();
     private readonly Queue<string> _animatedEviction = new();
     private readonly Lock _gate = new();
@@ -124,7 +140,7 @@ public sealed class SpriteService : ISpriteService
         lock (_gate)
         {
             if (_cache.ContainsKey(key)) { onLoaded(); return; }
-            if (!_loading.Add(key)) return;
+            if (!_loading.Add(key)) { JoinWaiter(key, onLoaded); return; }
         }
 
         Task.Run(async () =>
@@ -145,7 +161,7 @@ public sealed class SpriteService : ISpriteService
                 _cache[key] = bitmap;
                 _eviction.Enqueue(key);
             }
-            onLoaded();
+            Finish(key, onLoaded);
         });
     }
 
@@ -181,7 +197,7 @@ public sealed class SpriteService : ISpriteService
             if (_cache.ContainsKey(key)) { onLoaded(); return; }
             // A recent failure (offline) is not retried on every repaint.
             if (_homeRetryAfter.TryGetValue(key, out var after) && DateTime.UtcNow < after) return;
-            if (!_loading.Add(key)) return;
+            if (!_loading.Add(key)) { JoinWaiter(key, onLoaded); return; }
         }
 
         Task.Run(async () =>
@@ -203,7 +219,7 @@ public sealed class SpriteService : ISpriteService
                     _loading.Remove(key);
                     _homeRetryAfter[key] = DateTime.UtcNow.AddMinutes(1);
                 }
-                onLoaded();
+                Finish(key, onLoaded);
                 return;
             }
             finally { NetworkGate.Release(); }
@@ -214,7 +230,7 @@ public sealed class SpriteService : ISpriteService
                 _eviction.Enqueue(key);
                 TrimCache();
             }
-            onLoaded();
+            Finish(key, onLoaded);
         });
     }
 
@@ -240,7 +256,7 @@ public sealed class SpriteService : ISpriteService
         lock (_gate)
         {
             if (_animatedCache.ContainsKey(key)) { onLoaded(); return; }
-            if (!_loading.Add(key)) return;
+            if (!_loading.Add(key)) { JoinWaiter(key, onLoaded); return; }
         }
 
         Task.Run(async () =>
@@ -276,7 +292,7 @@ public sealed class SpriteService : ISpriteService
                 }
             }
             finally { NetworkGate.Release(); }
-            onLoaded();
+            Finish(key, onLoaded);
         });
     }
 
@@ -315,7 +331,7 @@ public sealed class SpriteService : ISpriteService
         lock (_gate)
         {
             if (_cache.ContainsKey(key)) { onLoaded(); return; }
-            if (!_loading.Add(key)) return;
+            if (!_loading.Add(key)) { JoinWaiter(key, onLoaded); return; }
         }
 
         Task.Run(async () =>
@@ -334,7 +350,7 @@ public sealed class SpriteService : ISpriteService
                 _eviction.Enqueue(key);
                 TrimCache();
             }
-            onLoaded();
+            Finish(key, onLoaded);
         });
     }
 
@@ -414,7 +430,7 @@ public sealed class SpriteService : ISpriteService
                 _eviction.Enqueue("bdsp-" + file);
                 TrimCache();
             }
-            onLoaded();
+            Finish(key, onLoaded);
         });
         return false;
     }
