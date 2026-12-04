@@ -716,7 +716,12 @@ public sealed class PokemonSummaryView : SKCanvasView
             var on = _transformed == 1 && card == CurrentCard;
             var rect = new SKRect(29f, 728f, 99f, 798f);
             Draw($"{Sum}form_mega_{(on ? "on" : "off")}.png", rect, ready ? 1f : 0.35f);
-            if (ready) Hit(rect, () => { _transformed = _transformed == 1 ? 0 : 1; InvalidateSurface(); });
+            if (ready) Hit(rect, () =>
+            {
+                _transformed = _transformed == 1 ? 0 : 1;
+                if (_transformed == 1 && card.Entry is { } megaEntry) _notes.AddForm(megaEntry.Id, MegaForm(mon) == 2 ? "megay" : "megax");
+                InvalidateSurface();
+            });
         }
         if (gmaxKind)
         {
@@ -724,7 +729,12 @@ public sealed class PokemonSummaryView : SKCanvasView
             var on = _transformed == 2 && card == CurrentCard;
             var rect = new SKRect(120f, 728f, 190f, 798f);
             Draw($"{Sum}form_gmax_{(on ? "on" : "off")}.png", rect, ready ? 1f : 0.35f);
-            if (ready) Hit(rect, () => { _transformed = _transformed == 2 ? 0 : 2; InvalidateSurface(); });
+            if (ready) Hit(rect, () =>
+            {
+                _transformed = _transformed == 2 ? 0 : 2;
+                if (_transformed == 2 && card.Entry is { } gmaxEntry) _notes.AddForm(gmaxEntry.Id, "gmax");
+                InvalidateSurface();
+            });
         }
         // Right: the game it originates from.
         if (stamp is not null) Draw(stamp, new SKRect(965f, 718f, 1055f, 808f));
@@ -1003,6 +1013,7 @@ public sealed class PokemonSummaryView : SKCanvasView
     {
         SKImage? image = null;
         var animated = false;
+        DrawBackForms(canvas, card, mon);
         var look = _transformed == 1 && card == CurrentCard ? mon.Look with { Form = MegaForm(mon) } : mon.Look;
         if (_sprites.TryGetShowdown(look, out var sprite))
         {
@@ -1036,6 +1047,41 @@ public sealed class PokemonSummaryView : SKCanvasView
                     _ = Task.Run(() => cries.PlayAsync(cryLook));
                 }
             }));
+    }
+
+    // Behind the model, faint, the special forms this Pokémon has already taken (Mega on the right, a second Mega on the left, Gigamax in the middle), like Pokémon GO.
+    private void DrawBackForms(SKCanvas canvas, Card card, MonSummary mon)
+    {
+        if (card.Entry is not { } entry) return;
+        var known = _notes.FormsOf(entry.Id);
+        if (known.Count == 0) return;
+        var megas = known.Where(k => k.StartsWith("mega", StringComparison.Ordinal)).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        var slots = new List<(int Form, float X)>();
+        if (megas.Count == 1) slots.Add((megas[0] == "megay" ? 2 : 1, 800f));
+        else if (megas.Count >= 2) { slots.Add((1, 810f)); slots.Add((2, 270f)); }
+        canvas.Save();
+        canvas.ClipRect(new SKRect(0f, 0f, DesignW, 722f));
+        using var faint = new SKPaint { Color = SKColors.White.WithAlpha(105), IsAntialias = true };
+        foreach (var (form, x) in slots)
+        {
+            var look = mon.Look with { Form = form };
+            var bitmap = _sprites.GetHome(look);
+            if (bitmap is null)
+            {
+                if (!_sprites.HomeUnavailable(look)) _sprites.WarmHome(look, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
+                continue;
+            }
+            if (!_icons.TryGetValue(bitmap, out var image))
+            {
+                if (_icons.Count > 60) _icons.Clear();
+                _icons[bitmap] = image = SKImage.FromBitmap(bitmap);
+            }
+            var scale = Math.Min(660f / image.Width, 660f / image.Height);
+            var w = image.Width * scale;
+            var h = image.Height * scale;
+            canvas.DrawImage(image, new SKRect(x - w / 2f, 735f - h, x + w / 2f, 735f), Smooth, faint);
+        }
+        canvas.Restore();
     }
 
     private static int MegaForm(MonSummary mon) => mon.HeldItemName is { } stone && stone.EndsWith("ite Y", StringComparison.OrdinalIgnoreCase) ? 2 : 1;

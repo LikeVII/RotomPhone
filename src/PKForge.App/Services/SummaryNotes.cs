@@ -14,6 +14,7 @@ public sealed class SummaryNotes
         public List<SummaryCategory> Categories { get; set; } = [];
         public Dictionary<string, int> Marks { get; set; } = [];
         public Dictionary<string, string[]> Tags { get; set; } = [];
+        public Dictionary<string, List<string>> Forms { get; set; } = [];
     }
 
     public const int Slots = 5;
@@ -80,6 +81,18 @@ public sealed class SummaryNotes
     public void SetMarks(Guid id, int mask)
     {
         _data.Marks[id.ToString("N")] = mask;
+        Save();
+    }
+
+    /// <summary>The special forms a Pokémon has taken ("megax", "megay", "mega", "gmax"), remembered by the app.</summary>
+    public IReadOnlyList<string> FormsOf(Guid id) => _data.Forms.TryGetValue(id.ToString("N"), out var forms) ? forms : [];
+
+    public void AddForm(Guid id, string form)
+    {
+        var key = id.ToString("N");
+        if (!_data.Forms.TryGetValue(key, out var forms)) _data.Forms[key] = forms = [];
+        if (forms.Contains(form)) return;
+        forms.Add(form);
         Save();
     }
 
