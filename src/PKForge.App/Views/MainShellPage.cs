@@ -664,9 +664,14 @@ public sealed class MainShellPage : ContentPage
                 {
                     var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
                     if (pk is null) continue;
-                    var has = request.Kind == "move"
-                        ? pk.Move1 == request.Id || pk.Move2 == request.Id || pk.Move3 == request.Id || pk.Move4 == request.Id
-                        : pk.Ability == request.Id;
+                    var full = ((uint)pk.SID16 << 16) | pk.TID16;
+                    var has = request.Kind switch
+                    {
+                        "move" => pk.Move1 == request.Id || pk.Move2 == request.Id || pk.Move3 == request.Id || pk.Move4 == request.Id,
+                        "tid" => pk.TID16 == request.Id || full % 1000000 == request.Id,
+                        "sid" => pk.SID16 == request.Id || full / 1000000 == request.Id,
+                        _ => pk.Ability == request.Id,
+                    };
                     if (has) found.Add(entry.Id);
                 }
             }

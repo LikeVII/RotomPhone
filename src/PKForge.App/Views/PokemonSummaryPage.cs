@@ -136,6 +136,15 @@ public sealed class PokemonSummaryView : SKCanvasView
         return RibbonKeys.FirstOrDefault(k => Letters(k) == plain) is { } r ? $"{Sum}ribbon_{r}_ribbon.png" : null;
     }
 
+    private static readonly HashSet<int> MegaSpecies =
+    [
+        3, 6, 9, 15, 18, 36, 65, 71, 80, 94, 115, 121, 127, 130, 142, 149, 150, 154, 160, 181, 208, 212, 214, 227, 229, 248, 254, 257, 260, 282, 302, 303, 306, 308, 310,
+        319, 323, 334, 354, 359, 362, 373, 376, 380, 381, 428, 445, 448, 460, 475, 478, 500, 530, 531, 545, 560, 604, 609, 652, 655, 658, 668, 670, 687, 689, 691, 701, 718, 719, 780, 870,
+    ];
+
+    private static readonly HashSet<int> GmaxSpecies =
+        [3, 6, 9, 12, 25, 52, 68, 94, 99, 131, 133, 143, 569, 809, 812, 815, 818, 823, 826, 834, 839, 841, 842, 844, 849, 851, 858, 861, 869, 879, 884, 892];
+
     private static readonly string[] StatLabels = ["PV", "Attaque", "Défense", "Atq. Spé", "Déf. Spé.", "Vitesse"];
 
     private sealed class Card
@@ -152,6 +161,9 @@ public sealed class PokemonSummaryView : SKCanvasView
     private readonly ISpriteService _sprites;
     private readonly Dictionary<int, Card> _cards = [];
     private readonly Dictionary<SKBitmap, SKImage> _frames = [];
+    private readonly Dictionary<SKBitmap, SKImage> _icons = [];
+    private SKImage? _frozen;
+    private int _transformed;
     private int _index;
     private float _offset;
     private bool _animating, _horizontal, _vertical;
@@ -207,6 +219,8 @@ public sealed class PokemonSummaryView : SKCanvasView
 
     /// <summary>Asks the user for a name (the page shows the prompt).</summary>
     public Func<string, Task<string?>>? Prompt { get; set; }
+
+    private Card? CurrentCard => _cards.TryGetValue(_index, out var c) ? c : null;
 
     private float K => CanvasSize.Width > 0 ? CanvasSize.Width / DesignW : 1f;
 
@@ -300,16 +314,20 @@ public sealed class PokemonSummaryView : SKCanvasView
         var canvas = e.Surface.Canvas;
         var k = e.Info.Width / DesignW;
         canvas.Clear(SKColor.Parse("#D4EEF6"));
-        _hits.Clear();
         _fixed.Clear();
         _spriteMoving = false;
+        var frozen = _panel is not null && _frozen is not null && _frozen.Width == e.Info.Width && _frozen.Height == e.Info.Height;
+        if (_panel is null) { _frozen?.Dispose(); _frozen = null; }
+        // While the panel slides up the page behind it is a picture, so the animation stays smooth.
+        if (frozen) canvas.DrawImage(_frozen, 0f, 0f);
+        else _hits.Clear();
         canvas.Save();
         canvas.Scale(k);
         canvas.Save();
         canvas.Translate(_offset, -_scroll);
-        if (_cards.TryGetValue(_index, out var current)) DrawPage(canvas, current, true);
+        if (!frozen && _cards.TryGetValue(_index, out var current)) DrawPage(canvas, current, true);
         canvas.Restore();
-        if (_offset != 0f)
+        if (!frozen && _offset != 0f)
         {
             var side = _offset < 0f ? 1 : -1;
             if (_cards.TryGetValue(_index + side, out var other))
@@ -321,6 +339,7 @@ public sealed class PokemonSummaryView : SKCanvasView
             }
         }
         canvas.Restore();
+        if (_panel is not null && !frozen) _frozen = e.Surface.Snapshot();
 
         canvas.Save();
         canvas.Scale(k);
@@ -384,7 +403,43 @@ public sealed class PokemonSummaryView : SKCanvasView
         _popup = null;
         _panel = sheet;
         _panelDir = 1;
+        _frozen?.Dispose();
+        _frozen = null;
         StartPanelTimer();
+        _ = TranslatePanelAsync(sheet);
+    }
+
+    // The descriptions come in French as soon as the table is there (the English text shows until then).
+    private async Task TranslatePanelAsync(Sheet sheet)
+    {
+        try
+        {
+            var french = sheet.Kind == "move" ? await FrenchTexts.MoveAsync(sheet.Id) : await FrenchTexts.AbilityAsync(sheet.Id);
+            if (french is { Length: > 0 } && _panel == sheet)
+            {
+                _panel = sheet with { Text = french };
+                MainThread.BeginInvokeOnMainThread(InvalidateSurface);
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("summary", $"Translating a description failed: {error.Message}");
+        }
+    }
+
+    private async Task ShowItemAsync(string name, string englishName, string english, SKRect anchor)
+    {
+        Pop($"{name} : {english}", anchor);
+        try
+        {
+            var french = await FrenchTexts.ItemAsync(englishName);
+            if (french is { Length: > 0 } && _popup is not null && _popup.StartsWith(name, StringComparison.Ordinal))
+                MainThread.BeginInvokeOnMainThread(() => Pop($"{name} : {french}", anchor));
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("summary", $"Translating an item failed: {error.Message}");
+        }
     }
 
     private void ClosePanel()
@@ -639,11 +694,11 @@ public sealed class PokemonSummaryView : SKCanvasView
         var ball = Balls[Math.Clamp(mon.Ball, 0, Balls.Length - 1)];
         Draw($"rotomphone/balls/ball_{ball}.png", new SKRect(32f, 67f, 97f, 132f));
         var name = mon.DisplayName;
-        Text(name, 108f, 62f, 52f, SKColors.White, SKTextAlign.Left, 330f);
-        font.Size = 52f;
-        var nameEnd = 108f + Math.Min(330f, font.MeasureText(name));
+        Text(name, 108f, 72f, 40f, SKColors.White, SKTextAlign.Left, 290f);
+        font.Size = 40f;
+        var nameEnd = 108f + Math.Min(290f, font.MeasureText(name));
         if (mon.Gender is 0 or 1) Draw(mon.Gender == 0 ? "rotomphone/shell/icon_gender_male.png" : "rotomphone/shell/icon_gender_female.png", new SKRect(nameEnd + 16f, 78f, nameEnd + 62f, 124f));
-        Text($"N. {mon.Level}", 505f, 64f, 48f, SKColors.White);
+        Text($"N. {mon.Level}", 505f, 80f, 40f, SKColors.White, SKTextAlign.Left, 120f);
         Draw($"{Sum}lang_{LangFile(mon.Met?.Language ?? 0)}.png", new SKRect(675f, 73f, 795f, 123f));
         var stamp = StampOf(mon.Met?.Version ?? 0, mon.Met?.VersionName ?? "");
         var visited = Journey(mon);
@@ -651,25 +706,48 @@ public sealed class PokemonSummaryView : SKCanvasView
         if (visited.Count > 0) Draw(visited[^1].Stamp, new SKRect(800f, 62f, 880f, 142f));
         Draw($"{Sum}star_off.png", new SKRect(930f, 52f, 1019f, 137f));
 
-        // Mega / Giga buttons: greyed until the forms the Pokémon has been through are recorded.
         var cosmetics = mon.Cosmetics;
-        Draw($"{Sum}form_mega_{(CanMega(mon) ? "on" : "off")}.png", new SKRect(29f, 728f, 99f, 798f));
-        Draw($"{Sum}form_gmax_{(cosmetics is { CanGigantamax: true } ? "on" : "off")}.png", new SKRect(120f, 728f, 190f, 798f));
-        // XXL / XXS: the extreme sizes (the scale of the newest games, the height of Sword / Shield and Legends).
-        if (cosmetics is { } sized)
+        var megaKind = MegaSpecies.Contains(mon.Species);
+        var gmaxKind = GmaxSpecies.Contains(mon.Species);
+        if (!megaKind && !gmaxKind) Draw($"{Sum}gimmick_none.png", new SKRect(29f, 728f, 99f, 798f));
+        if (megaKind)
         {
-            var sizeValue = sized.SupportsScale ? sized.Scale : sized.SupportsSize ? sized.HeightScalar : -1;
-            if (sizeValue == 255) Draw($"{Sum}size_xxl.png", new SKRect(211f, 728f, 281f, 798f));
-            else if (sizeValue == 0) Draw($"{Sum}size_xxs.png", new SKRect(211f, 728f, 281f, 798f));
+            var ready = CanMega(mon);
+            var on = _transformed == 1 && card == CurrentCard;
+            var rect = new SKRect(29f, 728f, 99f, 798f);
+            Draw($"{Sum}form_mega_{(on ? "on" : "off")}.png", rect, ready ? 1f : 0.35f);
+            if (ready) Hit(rect, () => { _transformed = _transformed == 1 ? 0 : 1; InvalidateSurface(); });
+        }
+        if (gmaxKind)
+        {
+            var ready = cosmetics is { CanGigantamax: true };
+            var on = _transformed == 2 && card == CurrentCard;
+            var rect = new SKRect(120f, 728f, 190f, 798f);
+            Draw($"{Sum}form_gmax_{(on ? "on" : "off")}.png", rect, ready ? 1f : 0.35f);
+            if (ready) Hit(rect, () => { _transformed = _transformed == 2 ? 0 : 2; InvalidateSurface(); });
         }
         // Right: the game it originates from.
         if (stamp is not null) Draw(stamp, new SKRect(965f, 718f, 1055f, 808f));
 
         // ── Number, name and types.
         Draw($"{Sum}shape_numname.png", new SKRect(13f, 839f, 584f, 957f));
-        Text($"N° {mon.Species:0000}", 120f, 868f, 40f, Ink, SKTextAlign.Right, 190f);
+        Text($"N° {mon.Species:0000}", 97f, 876f, 32f, Ink, SKTextAlign.Center, 150f);
         var species = mon.Species is >= 1 and <= 1025 ? DexCatalog.All[mon.Species - 1].NameFr : mon.SpeciesName;
-        Text(species, 335f, 868f, 40f, Ink, SKTextAlign.Left, 230f);
+        Text(species, 435f, 876f, 32f, Ink, SKTextAlign.Center, 270f);
+        // The small icon of the Pokémon in the square between the number and the name.
+        if (_sprites.GetSprite(mon.Look) is { } icon)
+        {
+            if (!_icons.TryGetValue(icon, out var iconImage))
+            {
+                if (_icons.Count > 60) _icons.Clear();
+                _icons[icon] = iconImage = SKImage.FromBitmap(icon);
+            }
+            var side = Math.Min(86f / iconImage.Width, 86f / iconImage.Height);
+            var iw = iconImage.Width * side;
+            var ih = iconImage.Height * side;
+            canvas.DrawImage(iconImage, new SKRect(231f - iw / 2f, 898f - ih / 2f, 231f + iw / 2f, 898f + ih / 2f), new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None));
+        }
+        else _sprites.Warm(mon.Look, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
         var typeX = type1 == type2 ? new[] { 710f } : new[] { 591f, 829f };
         var typeList = type1 == type2 ? new[] { type1 } : new[] { type1, type2 };
         for (var i = 0; i < typeList.Length; i++)
@@ -678,7 +756,7 @@ public sealed class PokemonSummaryView : SKCanvasView
         // ── Pokérus, shiny and origin marks, then the marking shapes and the colour boxes.
         if (mon.Pokerus is { Supported: true } rus && rus.Status != PokerusStatus.Susceptible)
             Draw($"{Sum}pkrs_{(rus.Status == PokerusStatus.Infectious ? "infected" : "cured")}.png", new SKRect(63f, 1006f, 123f, 1066f));
-        if (mon.IsShiny) Draw("rotomphone/shell/icon_shiny_star.png", new SKRect(133f, 1006f, 193f, 1066f));
+        if (mon.IsShiny) Draw($"{Sum}shiny_stars.png", new SKRect(133f, 1006f, 193f, 1066f));
         if (OriginMark(mon.Met?.Version ?? 0, mon.Met?.VersionName ?? "") is { } originMark) Draw($"{Sum}region_{originMark}.png", new SKRect(203f, 1006f, 263f, 1066f));
         Draw($"{Sum}shape_markings.png", new SKRect(312f, 982f, 644f, 1078f));
         var marks = mon.Markings;
@@ -749,7 +827,7 @@ public sealed class PokemonSummaryView : SKCanvasView
         }
 
         // ── Moves.
-        Text("Capacités", 866f, 1131f, 32f, Teal, SKTextAlign.Center);
+        Draw($"{Sum}shape_attacks.png", new SKRect(659f, 1131f, 1066f, 1655f));
         for (var i = 0; i < 4; i++)
         {
             var top = 1192f + i * 112f;
@@ -757,7 +835,6 @@ public sealed class PokemonSummaryView : SKCanvasView
             var move = i < mon.Moves.Count && mon.Moves[i].Id > 0 ? mon.Moves[i] : null;
             if (move is null)
             {
-                Fill(rect, SKColors.White.WithAlpha(120), 40f);
                 continue;
             }
             Draw($"{Sum}movebutton_{TypeFiles[Math.Clamp(move.Type, 0, 17)]}.png", new SKRect(669f, top - 5f, 1058f, top + 102f));
@@ -774,13 +851,13 @@ public sealed class PokemonSummaryView : SKCanvasView
         var item = mon.HeldItem > 0 && mon.HeldItem < French.itemlist.Length ? French.itemlist[mon.HeldItem] : null;
         var itemRect = new SKRect(708f, 1731f, 1017f, 1831f);
         Draw($"{Sum}shape_item.png", itemRect);
-        if (card.Item is { } itemIcon) canvas.DrawImage(itemIcon, new SKRect(828f, 1746f, 898f, 1816f), Smooth);
-        Text(item ?? "Aucun objet", 862f, 1840f, 28f, Ink, SKTextAlign.Center, 300f);
-        if (item is not null && mon.HeldItemEffect is { Length: > 0 } itemEffect) Hit(itemRect, () => Pop($"{item} : {itemEffect}", itemRect));
+        if (card.Item is { } itemIcon) canvas.DrawImage(itemIcon, new SKRect(834f, 1722f, 890f, 1778f), Smooth);
+        Text(item ?? "Aucun objet", 862f, 1781f, 28f, Ink, SKTextAlign.Center, 270f);
+        if (item is not null && mon.HeldItemEffect is { Length: > 0 } itemEffect) Hit(itemRect, () => _ = ShowItemAsync(item, mon.HeldItemName ?? "", itemEffect, itemRect));
 
         // ── Ability and nature (same shape).
-        Text("Talent", 292f, 1930f, 34f, Teal, SKTextAlign.Center);
-        Text("Nature", 788f, 1930f, 34f, Teal, SKTextAlign.Center);
+        Text("Talent", 292f, 1946f, 34f, Teal, SKTextAlign.Center);
+        Text("Nature", 788f, 1946f, 34f, Teal, SKTextAlign.Center);
         var ability = mon.Ability is { } a && a > 0 && a < French.abilitylist.Length ? French.abilitylist[a] : mon.AbilityName;
         Draw($"{Sum}shape_ability.png", new SKRect(62f, 1990f, 530f, 2077f));
         Text(ability ?? "—", 292f, 2013f, 34f, Ink, SKTextAlign.Center, 420f);
@@ -791,11 +868,11 @@ public sealed class PokemonSummaryView : SKCanvasView
         Text(nature ?? "—", 788f, 2013f, 34f, Ink, SKTextAlign.Center, 420f);
 
         // ── Happiness: five stars filling with the friendship value.
-        Text("Bonheur", 531f, 2060f, 34f, Teal, SKTextAlign.Center);
+        Text("Bonheur", 531f, 2082f, 34f, Teal, SKTextAlign.Center);
         var filled = Math.Clamp(mon.Friendship / 255f, 0f, 1f) * 5f;
-        Draw($"{Sum}shape_happiness.png", new SKRect(398f, 2105f, 675f, 2195f));
-        for (var i = 0; i < 5; i++) DrawStar(canvas, paint, 436f + i * 52f, 2145f, 22f, Math.Clamp(filled - i, 0f, 1f));
-        Hit(new SKRect(398f, 2105f, 667f, 2187f), () => Pop($"Bonheur : {mon.Friendship} / 255", new SKRect(398f, 2105f, 667f, 2187f)));
+        Draw($"{Sum}shape_happiness.png", new SKRect(398f, 2120f, 675f, 2210f));
+        for (var i = 0; i < 5; i++) DrawStar(canvas, paint, 448.5f + i * 41f, 2159.5f, 20f, Math.Clamp(filled - i, 0f, 1f));
+        Hit(new SKRect(398f, 2120f, 667f, 2202f), () => Pop($"Bonheur : {mon.Friendship} / 255", new SKRect(398f, 2120f, 667f, 2202f)));
 
         // ── Trainer: D.O., name, ID and secret ID.
         Draw($"{Sum}shape_trainer.png", new SKRect(44f, 2227f, 1031f, 2306f));
@@ -805,13 +882,33 @@ public sealed class PokemonSummaryView : SKCanvasView
             ("N° ID", mon.TrainerId?.ToString("000000") ?? "—", 444f, 604.5f, 145f),
             ("N° SID", mon.SecretId?.ToString("000000") ?? "—", 765f, 934.5f, 165f),
         ];
+        if (mon.TrainerId is { } trainerId) Hit(new SKRect(371f, 2227f, 692f, 2306f), () => Search?.Invoke(new SummarySearch("tid", trainerId, "")));
+        if (mon.SecretId is { } secretId) Hit(new SKRect(692f, 2227f, 1031f, 2306f), () => Search?.Invoke(new SummarySearch("sid", secretId, "")));
         foreach (var c in cells)
         {
             Text(c.Label, c.LabelX, 2250f, 32f, Ink, SKTextAlign.Center, 100f);
             Text(c.Value, c.ValueX, 2250f, 34f, SKColors.White, SKTextAlign.Center, c.W);
         }
 
-        // ── Trainer memo, on the map of the region it was met in.
+        // ── Height and weight, with the XXL / XXS logo when the Pokémon is much bigger or smaller than usual.
+        var sizeValue = cosmetics is { SupportsScale: true } sc ? sc.Scale : cosmetics is { SupportsSize: true } sz ? sz.HeightScalar : -1;
+        if (sizeValue >= 241) Draw($"{Sum}size_xxl.png", new SKRect(118f, 2360f, 249f, 2406f));
+        else if (sizeValue is >= 0 and <= 14) Draw($"{Sum}size_xxs.png", new SKRect(118f, 2360f, 249f, 2406f));
+        string heightText = "—", weightText = "—";
+        if (sizeValue >= 0 && DexTable.Current is { } sizes && sizes.Height.TryGetValue(mon.Species, out var baseHeight) && sizes.Weight.TryGetValue(mon.Species, out var baseWeight))
+        {
+            var factor = 0.75f + sizeValue / 255f * 0.5f;
+            heightText = $"{baseHeight * factor:0.0#} m".Replace('.', ',');
+            weightText = $"{baseWeight * factor * factor:0.0#} kg".Replace('.', ',');
+        }
+        Fill(new SKRect(330f, 2366f, 361f, 2410f), Teal, 4f);
+        Fill(new SKRect(618f, 2382f, 644f, 2405f), Teal, 8f);
+        Fill(new SKRect(622f, 2368f, 640f, 2382f), Teal, 6f);
+        Text(heightText, 398f, 2371f, 32f, Ink, SKTextAlign.Left, 130f);
+        Text("/", 537f, 2371f, 32f, SKColor.Parse("#A9DCEB"), SKTextAlign.Center);
+        Text(weightText, 681f, 2371f, 32f, Ink, SKTextAlign.Left, 150f);
+
+        // ── Trainer memo, on the map of the game it comes from.
         var memo = new SKRect(61f, 2548f, 1025f, 3096f);
         Fill(memo, SKColors.White.WithAlpha(230), 6f);
         Draw($"{Sum}map_{MapOf(mon)}.png", memo);
@@ -856,17 +953,49 @@ public sealed class PokemonSummaryView : SKCanvasView
 
         // ── Gimmicks.
         Draw($"{Sum}shape_section_gimmicks.png", new SKRect(40f, 4257f, 1041f, 4317f));
-        Text("Puissance Cachée", 780f, 4330f, 32f, Teal, SKTextAlign.Center);
-        if (mon.HiddenPowerType is { } hp && hp is >= 0 and < 18)
-            Draw($"rotomphone/pokedex/type_pill_{TypeFiles[hp]}.png", new SKRect(660f, 4387f, 895f, 4434f));
-        Text("Type Téracristal", 40f, 4330f, 32f, Teal);
-        if (mon.TeraType is { } tera && tera is >= 0 and < 18) Draw($"{Sum}tera_{TypeFiles[tera]}.png", new SKRect(40f, 4380f, 100f, 4440f));
-        else Text("—", 40f, 4390f, 34f, Teal);
+        void GimmickPill(SKRect rect)
+        {
+            Fill(rect, SKColor.Parse("#F2F9FA"), 44f);
+            paint.Style = SKPaintStyle.Stroke;
+            paint.StrokeWidth = 3f;
+            paint.Color = SKColor.Parse("#BFE3EE");
+            canvas.DrawRoundRect(rect, 44f, 44f, paint);
+            paint.Style = SKPaintStyle.Fill;
+        }
+        Text("Niveau Dynamax", 44f, 4349f, 32f, Teal, SKTextAlign.Left, 440f);
+        GimmickPill(new SKRect(40f, 4387f, 500f, 4476f));
         if (cosmetics is { SupportsDynamax: true } dyna)
         {
-            Text("Niveau Dynamax", 470f, 4330f, 32f, Teal, SKTextAlign.Center);
-            Text($"{dyna.DynamaxLevel} / 10", 470f, 4390f, 40f, Ink, SKTextAlign.Center);
+            Text($"{dyna.DynamaxLevel}/10", 130f, 4410f, 34f, Ink, SKTextAlign.Center);
+            for (var i = 0; i < 10; i++)
+            {
+                var pip = new SKRect(220f + i * 25f, 4403f, 241f + i * 25f, 4460f);
+                if (i < dyna.DynamaxLevel)
+                {
+                    using var pipShader = SKShader.CreateLinearGradient(new SKPoint(0f, pip.Top), new SKPoint(0f, pip.Bottom), [SKColor.Parse("#E66F82"), SKColor.Parse("#5B2A6B")], SKShaderTileMode.Clamp);
+                    paint.Shader = pipShader;
+                    canvas.DrawRoundRect(pip, 9f, 9f, paint);
+                    paint.Shader = null;
+                }
+                else
+                {
+                    paint.Style = SKPaintStyle.Stroke;
+                    paint.StrokeWidth = 2f;
+                    paint.Color = SKColor.Parse("#BFE3EE");
+                    canvas.DrawRoundRect(pip, 9f, 9f, paint);
+                    paint.Style = SKPaintStyle.Fill;
+                }
+            }
         }
+        else Text("—", 270f, 4410f, 34f, Teal, SKTextAlign.Center);
+        Text("Puissance Cachée", 562f, 4349f, 32f, Teal, SKTextAlign.Left, 440f);
+        GimmickPill(new SKRect(558f, 4387f, 1018f, 4476f));
+        if (mon.HiddenPowerType is { } hp && hp is >= 0 and < 18)
+            Draw($"rotomphone/pokedex/type_pill_{TypeFiles[hp]}.png", new SKRect(670.5f, 4407.5f, 905.5f, 4454.5f));
+        Text("Type Téracristal", 44f, 4515f, 32f, Teal, SKTextAlign.Left, 440f);
+        GimmickPill(new SKRect(40f, 4553f, 500f, 4642f));
+        if (mon.TeraType is { } tera && tera is >= 0 and < 18) Draw($"{Sum}tera_{TypeFiles[tera]}.png", new SKRect(240f, 4567.5f, 300f, 4627.5f));
+        else Text("—", 270f, 4576f, 34f, Teal, SKTextAlign.Center);
     }
 
     // The model: the animated one when there is one (tap: its cry), else the HOME render.
@@ -874,7 +1003,8 @@ public sealed class PokemonSummaryView : SKCanvasView
     {
         SKImage? image = null;
         var animated = false;
-        if (_sprites.TryGetShowdown(mon.Look, out var sprite))
+        var look = _transformed == 1 && card == CurrentCard ? mon.Look with { Form = MegaForm(mon) } : mon.Look;
+        if (_sprites.TryGetShowdown(look, out var sprite))
         {
             if (sprite is not null)
             {
@@ -889,7 +1019,7 @@ public sealed class PokemonSummaryView : SKCanvasView
             }
             else image = card.Art;
         }
-        else _sprites.WarmShowdown(mon.Look, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
+        else _sprites.WarmShowdown(look, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
         if (image is not null)
         {
             var scale = Math.Min(575f / image.Width, 575f / image.Height);
@@ -902,11 +1032,13 @@ public sealed class PokemonSummaryView : SKCanvasView
             {
                 if (IPlatformApplication.Current?.Services.GetService<CryService>() is { } cries)
                 {
-                    var look = mon.Look;
-                    _ = Task.Run(() => cries.PlayAsync(look));
+                    var cryLook = mon.Look;
+                    _ = Task.Run(() => cries.PlayAsync(cryLook));
                 }
             }));
     }
+
+    private static int MegaForm(MonSummary mon) => mon.HeldItemName is { } stone && stone.EndsWith("ite Y", StringComparison.OrdinalIgnoreCase) ? 2 : 1;
 
     // A Mega Evolution is never saved in the file (the Pokémon goes back to its normal form), so the button lights up
     // when the Pokémon holds its own Mega Stone (the stone's name starts like the species and ends in "ite") or is stored in a Mega form.
@@ -1131,7 +1263,7 @@ public sealed class PokemonSummaryView : SKCanvasView
                 if (!_moved && (Math.Abs(dx) > 10f || Math.Abs(dy) > 10f))
                 {
                     _moved = true;
-                    if (Math.Abs(dx) > Math.Abs(dy)) _horizontal = true; else _vertical = true;
+                    if (Math.Abs(dx) > Math.Abs(dy)) { _horizontal = true; _popup = null; } else _vertical = true;
                 }
                 if (_horizontal)
                 {
@@ -1214,6 +1346,7 @@ public sealed class PokemonSummaryView : SKCanvasView
                 {
                     _index += side;
                     _scroll = 0f;
+                    _transformed = 0;
                     Ensure(_index);
                 }
                 _offset = 0f;
