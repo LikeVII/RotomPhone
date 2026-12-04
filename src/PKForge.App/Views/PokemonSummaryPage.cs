@@ -601,15 +601,6 @@ public sealed class PokemonSummaryView : SKCanvasView
             else canvas.DrawRect(rect, paint);
         }
 
-        void Stroke(SKRect rect, SKColor color, float width, float radius)
-        {
-            paint.Style = SKPaintStyle.Stroke;
-            paint.StrokeWidth = width;
-            paint.Color = color;
-            canvas.DrawRoundRect(rect, radius, radius, paint);
-            paint.Style = SKPaintStyle.Fill;
-        }
-
         // Text whose top edge is at "top", like the design's text boxes.
         void Text(string text, float x, float top, float size, SKColor color, SKTextAlign align = SKTextAlign.Left, float maxWidth = 0f)
         {
