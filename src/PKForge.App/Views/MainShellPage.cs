@@ -34,10 +34,10 @@ public sealed class MainShellPage : ContentPage
         "menu_pokedex_rechercher", "menu_pokedex_trier", "menu_pokedex_autres", "menu_pokedex_par_jeu",
     ];
 
-    private readonly Grid _host = new() { IsClippedToBounds = true };
-    private readonly Grid _strip = new() { HorizontalOptions = LayoutOptions.Start };
-    private readonly AbsoluteLayout _tabLayer = new();
-    private readonly Grid _bar = new();
+    private readonly Grid _host = new() { IsClippedToBounds = true, SafeAreaEdges = SafeAreaEdges.None };
+    private readonly Grid _strip = new() { HorizontalOptions = LayoutOptions.Start, SafeAreaEdges = SafeAreaEdges.None };
+    private readonly AbsoluteLayout _tabLayer = new() { SafeAreaEdges = SafeAreaEdges.None };
+    private readonly Grid _bar = new() { SafeAreaEdges = SafeAreaEdges.None };
     private readonly Label[] _tabLabels = new Label[3];
     private readonly BoxView _underline = new() { Color = TabRed };
     private readonly SKCanvasView _barBack = new();
@@ -75,6 +75,7 @@ public sealed class MainShellPage : ContentPage
         ComparisonView.Owned = () => [.. _bank.GetAll().Select(e => e.Info.Species)];
         _sprites = sprites;
         BackgroundColor = Color.FromArgb("#9ADDDA");
+        SafeAreaEdges = SafeAreaEdges.None; // the screens go all the way to the top of the phone
         NavigationPage.SetHasNavigationBar(this, false);
 
         _homeButtons =
@@ -119,7 +120,7 @@ public sealed class MainShellPage : ContentPage
             DragMoved = MovePan,
             DragEnded = total => EndPan(total),
         };
-        _pokedexPane = new Grid { BackgroundColor = Color.FromArgb("#E5435F"), Children = { _dex } };
+        _pokedexPane = new Grid { SafeAreaEdges = SafeAreaEdges.None, BackgroundColor = Color.FromArgb("#E5435F"), Children = { _dex } };
         AddPane(Pokedex, _pokedexPane);
         _homeTop = new HomeTopView(bank, profiles) { VerticalOptions = LayoutOptions.Start };
         var homePane = (Grid)BuildPane("#9ADDDA", "Accueil", "", "Ancien accueil (temporaire)", () => OpenAsync<RotomHomePage>());
@@ -136,7 +137,7 @@ public sealed class MainShellPage : ContentPage
         homePane.Add(_homeTop);
         _homePane = homePane;
         AddPane(Home, homePane);
-        _pokemonPane = new Grid { BackgroundColor = Color.FromArgb("#8FD0B5"), Children = { _boxes } };
+        _pokemonPane = new Grid { SafeAreaEdges = SafeAreaEdges.None, BackgroundColor = Color.FromArgb("#8FD0B5"), Children = { _boxes } };
         AddPane(Pokemon, _pokemonPane);
         _host.Add(_strip);
         var pan = new PanGestureRecognizer();
@@ -181,7 +182,7 @@ public sealed class MainShellPage : ContentPage
         _menu.PaintSurface += OnPaintMenu;
         _menu.Touch += OnMenuTouch;
 
-        var root = new Grid();
+        var root = new Grid { SafeAreaEdges = SafeAreaEdges.None };
         _rootGrid = root;
         root.Add(_host);
         root.Add(_bar);
@@ -238,7 +239,7 @@ public sealed class MainShellPage : ContentPage
             stack.Add(button);
         }
         if (title == "Accueil") { stack.VerticalOptions = LayoutOptions.End; stack.HorizontalOptions = LayoutOptions.Start; stack.Margin = new Thickness(12, 0, 0, 16); stack.Children.RemoveAt(0); }
-        return new Grid { BackgroundColor = Color.FromArgb(colour), Children = { stack } };
+        return new Grid { SafeAreaEdges = SafeAreaEdges.None, BackgroundColor = Color.FromArgb(colour), Children = { stack } };
     }
 
     private void Relayout(double width)
@@ -650,6 +651,39 @@ public sealed class MainShellPage : ContentPage
         catch (Exception error) { AppLog.Warn("shell", $"Opening a page failed: {error.Message}"); }
     }
 
+    // From the summary: show the boxes with the Pokémon that have a move, a talent or a category highlighted.
+    private void FindInBoxes(SummarySearch request)
+    {
+        HashSet<Guid> found = [];
+        try
+        {
+            if (request.Kind == "category") found = SummaryNotes.Shared.EntriesWith(request.Category);
+            else
+            {
+                foreach (var entry in _bank.GetAll())
+                {
+                    var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                    if (pk is null) continue;
+                    var full = ((uint)pk.SID16 << 16) | pk.TID16;
+                    var has = request.Kind switch
+                    {
+                        "move" => pk.Move1 == request.Id || pk.Move2 == request.Id || pk.Move3 == request.Id || pk.Move4 == request.Id,
+                        "tid" => pk.TID16 == request.Id || full % 1000000 == request.Id,
+                        "sid" => pk.SID16 == request.Id || full / 1000000 == request.Id,
+                        _ => pk.Ability == request.Id,
+                    };
+                    if (has) found.Add(entry.Id);
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("shell", $"Searching the boxes failed: {error.Message}");
+        }
+        _boxes.SetMatches(found);
+        GoTo(Pokemon);
+    }
+
     private async Task OpenSummaryAsync(BankEntry entry)
     {
         if (_rootGrid is null) return;
@@ -657,10 +691,10 @@ public sealed class MainShellPage : ContentPage
         {
             var engine = Provider.GetRequiredService<ISaveEngine>();
             var summaries = Provider.GetRequiredService<IMonSummaryService>();
-            var deck = new SummaryDeck(1, _ => true, 0,
-                (_, legality) => SummaryLoaders.FromBank(_bank, engine, summaries, entry, legality),
-                "Banque");
-            await MonSummaryScreen.ShowAsync(_rootGrid, _sprites, deck);
+            // The Pokémon in the order of the boxes, so a swipe goes to the next one.
+            var all = _bank.GetAll().OrderBy(e => e.Box).ThenBy(e => e.Slot).ToList();
+            var index = Math.Max(0, all.FindIndex(e => e.Id == entry.Id));
+            await Navigation.PushAsync(new PokemonSummaryPage(all, index, e => SummaryLoaders.FromBank(_bank, engine, summaries, e, false), _sprites, FindInBoxes));
         }
         catch (Exception error)
         {

@@ -22,6 +22,23 @@ public sealed class MainActivity : MauiAppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        // Draw under the camera notch and the status bar: no dark band at the top of the screen.
+        try
+        {
+            if (Window is { } window)
+            {
+                AndroidX.Core.View.WindowCompat.SetDecorFitsSystemWindows(window, false);
+                if (OperatingSystem.IsAndroidVersionAtLeast(28) && window.Attributes is { } attributes)
+                {
+                    attributes.LayoutInDisplayCutoutMode = OperatingSystem.IsAndroidVersionAtLeast(30) ? LayoutInDisplayCutoutMode.Always : LayoutInDisplayCutoutMode.ShortEdges;
+                    window.Attributes = attributes;
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            Services.AppLog.Warn("shell", $"Edge-to-edge failed: {error.Message}");
+        }
         if (savedInstanceState is null) MoveToMainScreenIfLaunchedBelow();
     }
 
