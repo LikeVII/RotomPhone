@@ -1624,7 +1624,17 @@ public sealed class SaveEngineSession : ISaveEngineSession
                     {
                         try
                         {
-                            if (sv.Accessor.GetBlock(flags[n]).Type == SCTypeCode.Bool2) owned.Add($"paldea/{n + 1:00}");
+                            // The gym events are small stored numbers (not plain flags): any value other than "none" means cleared.
+                            var raw = sv.Accessor.GetBlock(flags[n]).GetValue();
+                            var number = raw switch
+                            {
+                                bool flag => flag ? 1u : 0u,
+                                byte[] bytes when bytes.Length >= 4 => BitConverter.ToUInt32(bytes, 0),
+                                byte[] bytes when bytes.Length > 0 => bytes[0],
+                                IConvertible any => unchecked((uint)Convert.ToInt64(any)),
+                                _ => 0u,
+                            };
+                            if (number != 0 && number != uint.MaxValue) owned.Add($"paldea/{n + 1:00}");
                         }
                         catch (Exception)
                         {

@@ -221,7 +221,7 @@ public static class ProfileStats
         var badges = new HashSet<string>();
         if (library is not null)
         {
-            // Imported saves: every game that has a save counts as owned; the Pokédex of each game's prime save adds to its region.
+            // Imported saves: every game that has a save counts as owned and its prime save lights the badges. Their Pokédex flags are not counted: they also hold Pokémon transferred in from other games.
             foreach (var save in library.All)
             {
                 games.Add($"{save.Region}/{save.Game}");
@@ -230,12 +230,6 @@ public static class ProfileStats
                 if (save.IsPrime && save.Badges is { } earned)
                     foreach (var badge in earned)
                         if (badge.StartsWith(save.Region + "/", StringComparison.Ordinal)) badges.Add(badge);
-                if (!save.IsPrime || !sets.TryGetValue(save.Region, out var regionSet)) continue;
-                foreach (var species in save.Caught)
-                {
-                    national.Add(species);
-                    if (ProfileCatalog.InDex(save.Region, species)) regionSet.Add(species);
-                }
             }
         }
         return quick with
