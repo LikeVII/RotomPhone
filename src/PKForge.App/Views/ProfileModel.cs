@@ -165,6 +165,8 @@ public static class ProfileCatalog
         yield return GameAsset("go", "go");
         yield return "rotomphone/profile/profile_badge_galar_sword.png";
         yield return "rotomphone/profile/profile_badge_galar_shield.png";
+        foreach (var file in new[] { "sword", "shield" })
+            for (var n = 1; n <= 8; n++) yield return $"rotomphone/profile/profile_galar_dark_{file}_{n}.png";
         foreach (var region in Regions)
         {
             foreach (var game in region.Games) yield return GameAsset(region.Id, game.Id);

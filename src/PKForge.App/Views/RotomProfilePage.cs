@@ -33,6 +33,7 @@ public sealed class RotomProfilePage : ContentPage
     private readonly List<(SKRect Rect, string Region, int Index, bool Owned)> _badgeHits = [];
     private (SKRect Rect, string Region, int Index, bool Owned)? _badge;
     private SKRect _exitRect;
+    private readonly List<(SKRect Rect, string Region)> _statHits = [];
     private int _cardSlot;
 
     // Scrolling
@@ -177,7 +178,7 @@ public sealed class RotomProfilePage : ContentPage
     };
 
     // The screen ends about half a centimetre under the GO block, with room for the exit button.
-    private const float ContentH = 5690f;
+    private const float ContentH = 5700f;
 
     private SKImage? _page;
     private int _pageW;
@@ -207,11 +208,151 @@ public sealed class RotomProfilePage : ContentPage
             c.DrawImage(_page, new SKRect(0f, _scrollY, w, Math.Min(_page.Height, _scrollY + h)), new SKRect(0f, 0f, w, Math.Min(h, _page.Height - _scrollY)), Smooth, null);
 
         // The exit button stays at the bottom of the screen whatever the scroll.
-        var bw = 100f * _scale;
-        var bh = bw * 157f / 140f;
-        var exit = new SKRect(w / 2f - bw / 2f, h - bh - 12f * _scale, w / 2f + bw / 2f, h - 12f * _scale);
+        var bw = 140f * _scale;
+        var bh = 157f * _scale;
+        var exit = new SKRect(w / 2f - bw / 2f, h - bh - 24f * _scale, w / 2f + bw / 2f, h - 24f * _scale);
         if (RotomAssets.Get("rotomphone/shell/menu_close_button.png") is { } close) c.DrawImage(close, exit, Smooth);
         _exitRect = exit;
+
+        if (_menu is not null) DrawMenu(c, w, h);
+    }
+
+    // ── The menu of the Pokédex of a region (opened by tapping its count) ────
+
+    private sealed record MenuItem(string Name, GameGroup Group);
+
+    private List<MenuItem>? _menu;
+    private readonly List<(SKRect Rect, int Index)> _menuHits = [];
+    private SKRect _menuClose;
+
+    private static readonly Dictionary<string, string[]> MenuNames = new()
+    {
+        ["kanto"] = ["Pokédex de Kanto Originale", "Pokédex de Kanto Remake", "Pokédex de Kanto Let's Go"],
+        ["johto"] = ["Pokédex de Johto Originale", "Pokédex de Johto Remake"],
+        ["hoenn"] = ["Pokédex de Hoenn Originale", "Pokédex de Hoenn Remake"],
+        ["sinnoh"] = ["Pokédex de Sinnoh Originale", "Pokédex de Sinnoh Platine", "Pokédex de Sinnoh Remake"],
+        ["unys"] = ["Pokédex d'Unys", "Pokédex d'Unys 2"],
+        ["kalos"] = ["Pokédex de Kalos", "Pokédex d'Illumis", "Extra Dex"],
+        ["alola"] = ["Pokédex d'Alola", "Pokédex d'Alola Ultra"],
+        ["galar"] = ["Pokédex de Galar"],
+        ["hisui"] = ["Pokédex d'Hisui"],
+        ["paldea"] = ["Pokédex de Paldea"],
+    };
+
+    private async Task OpenDexMenuAsync(string region)
+    {
+        if (!MenuNames.TryGetValue(region, out var names)) return;
+        List<GameGroup>? groups;
+        try { groups = await DexRegions.MenuAsync(); }
+        catch (Exception error)
+        {
+            AppLog.Warn("profile", $"Could not load the Pokédex list: {error.Message}");
+            groups = null;
+        }
+        if (groups is null)
+        {
+            await DisplayAlertAsync("Pokédex", "Indisponible hors connexion. La liste sera enregistrée dès que le téléphone sera en ligne.", "OK");
+            return;
+        }
+
+        var items = new List<MenuItem>();
+        foreach (var name in names)
+        {
+            // The Z-A game holds two Pokédexes of the design: Illumis and the Extra Dex.
+            var source = groups.FirstOrDefault(g => g.Name == (name == "Extra Dex" ? "Pokédex d'Illumis" : name));
+            if (source is null) continue;
+            if (name == "Pokédex d'Illumis") source = source with { Dexes = source.Dexes.Where(d => d.Identifier != "hyperspace").ToList() };
+            else if (name == "Extra Dex") source = source with { Name = name, Dexes = source.Dexes.Where(d => d.Identifier == "hyperspace").ToList() };
+            items.Add(new MenuItem(name, source));
+        }
+        if (items.Count == 0) return;
+        if (items.Count == 1)
+        {
+            await OpenGroupAsync(items[0].Group);
+            return;
+        }
+
+        var stamps = items.SelectMany(i => i.Group.Versions).Where(DexGames.Stamps.ContainsKey).Select(v => $"rotomphone/pokedex/stamp_{DexGames.Stamps[v]}.png");
+        _ = RotomAssets.WarmAsync(stamps).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
+        _menu = items;
+        _canvas.InvalidateSurface();
+    }
+
+    private async Task OpenGroupAsync(GameGroup group)
+    {
+        if (group.Dexes.Count == 0)
+        {
+            await DisplayAlertAsync(group.Name, "Cette liste n'est pas disponible dans les données ouvertes pour l'instant.", "OK");
+            return;
+        }
+        await Navigation.PushAsync(new GameDexPage(_bank, group, species => DexQueries.KnownMoves(_bank, species), () => DexQueries.OwnedByGame(_bank)));
+    }
+
+    private void HandleMenuTap(SKPoint location)
+    {
+        var point = new SKPoint(location.X / _scale, location.Y / _scale);
+        if (_menuClose.Contains(point))
+        {
+            _menu = null;
+            _canvas.InvalidateSurface();
+            return;
+        }
+        foreach (var (rect, index) in _menuHits)
+        {
+            if (!rect.Contains(point) || _menu is null) continue;
+            var group = _menu[index].Group;
+            _menu = null;
+            _canvas.InvalidateSurface();
+            _ = OpenGroupAsync(group);
+            return;
+        }
+    }
+
+    private void DrawMenu(SKCanvas c, float w, float h)
+    {
+        if (_menu is null) return;
+        using (var dim = new SKPaint { Color = SKColors.Black.WithAlpha(110) }) c.DrawRect(new SKRect(0f, 0f, w, h), dim);
+        c.Save();
+        c.Scale(_scale);
+        _menuHits.Clear();
+        var viewH = h / _scale;
+        const float rowH = 124f, pitch = 150f, strip = 230f, padTop = 70f;
+        var panelH = padTop + _menu.Count * pitch - (pitch - rowH) + 44f + strip;
+        var panel = new SKRect(110f, (viewH - panelH) / 2f, 970f, (viewH + panelH) / 2f);
+        using (var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(50), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 14f) })
+            c.DrawRoundRect(new SKRect(panel.Left, panel.Top + 6f, panel.Right, panel.Bottom + 10f), 44f, 44f, shadow);
+        using (var white = new SKPaint { Color = SKColors.White, IsAntialias = true }) c.DrawRoundRect(panel, 44f, 44f, white);
+
+        for (var i = 0; i < _menu.Count; i++)
+        {
+            var top = panel.Top + padTop + i * pitch;
+            var pill = new SKRect(panel.Left + 56f, top, panel.Right - 56f, top + rowH);
+            using (var edge = new SKPaint { Color = SKColor.Parse("#C9CFD3"), IsAntialias = true }) c.DrawRoundRect(new SKRect(pill.Left, pill.Top + 5f, pill.Right, pill.Bottom + 5f), rowH / 2f, rowH / 2f, edge);
+            using (var fill = new SKPaint { Color = SKColors.White, IsAntialias = true }) c.DrawRoundRect(pill, rowH / 2f, rowH / 2f, fill);
+            using (var line = new SKPaint { Color = SKColor.Parse("#E1E5E8"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f }) c.DrawRoundRect(pill, rowH / 2f, rowH / 2f, line);
+
+            var x = pill.Left + 44f;
+            foreach (var version in _menu[i].Group.Versions.Where(DexGames.Stamps.ContainsKey).Take(3))
+            {
+                if (RotomAssets.Get($"rotomphone/pokedex/stamp_{DexGames.Stamps[version]}.png") is { } stamp)
+                {
+                    var fit = Math.Min(78f / stamp.Width, 78f / stamp.Height);
+                    var sw = stamp.Width * fit;
+                    var sh = stamp.Height * fit;
+                    c.DrawImage(stamp, new SKRect(x, pill.MidY - sh / 2f, x + sw, pill.MidY + sh / 2f), Smooth);
+                }
+                x += 86f;
+            }
+            using (var font = Font(FitSize(_menu[i].Name, 400f, 36f, 20))) DrawText(c, _menu[i].Name, pill.Left + 300f, pill.MidY, font, Ink2, SKTextAlign.Left);
+            _menuHits.Add((pill, i));
+        }
+
+        var split = panel.Bottom - strip;
+        using (var line = new SKPaint { Color = SKColor.Parse("#DADFE2"), StrokeWidth = 4f, IsAntialias = true }) c.DrawLine(panel.Left, split, panel.Right, split, line);
+        var close = new SKRect(panel.MidX - 66f, split + 34f, panel.MidX + 66f, split + 34f + 148f);
+        if (RotomAssets.Get("rotomphone/shell/menu_close_button.png") is { } button) c.DrawImage(button, close, Smooth);
+        _menuClose = new SKRect(panel.Left, split, panel.Right, panel.Bottom);
+        c.Restore();
     }
 
     private void BuildPage(int width)
@@ -225,6 +366,7 @@ public sealed class RotomProfilePage : ContentPage
         _dirty = false;
         _gameHits.Clear();
         _badgeHits.Clear();
+        _statHits.Clear();
         var height = Math.Max(1, (int)MathF.Ceiling(ContentH * _scale));
         using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (surface is null) return;
@@ -331,9 +473,7 @@ public sealed class RotomProfilePage : ContentPage
     private void DrawCard(SKCanvas c)
     {
         var entry = CardEntry();
-        // The page first, then the picture window with the Pokémon and the trainer in front of it, then the spring over everything.
-        Draw(c, "card_shape", new SKRect(41f, 42f, 1040f, 1590f));
-
+        // The picture window shows the type background of the chosen team Pokémon.
         var window = new SKRect(53f, 54f, 1027f, 962f);
         c.Save();
         c.ClipRect(window);
@@ -350,7 +490,6 @@ public sealed class RotomProfilePage : ContentPage
             using var plain = new SKPaint { Color = SKColor.Parse("#9ADDDA") };
             c.DrawRect(window, plain);
         }
-        c.Restore();
 
         using (var shade = new SKPaint { Color = SKColors.Black.WithAlpha(55), IsAntialias = true })
         {
@@ -359,13 +498,9 @@ public sealed class RotomProfilePage : ContentPage
         }
         if (entry is not null && CardImage(entry) is { } monImage) DrawFit(c, monImage, new SKRect(70f, 280f, 580f, 700f), true);
         Draw(c, "trainer_default", new SKRect(540f, 199f, 918f, 909f));
+        c.Restore();
 
-        // The spring of the calendar stays visible in front of the picture.
-        if (RotomAssets.Get("rotomphone/profile/profile_card_shape.png") is { } shape)
-        {
-            var f = shape.Width / 999f;
-            c.DrawImage(shape, new SKRect(0f, 885f * f, shape.Width, 995f * f), new SKRect(41f, 42f + 885f, 1040f, 42f + 995f), Smooth, null);
-        }
+        Draw(c, "card_shape", new SKRect(41f, 42f, 1040f, 1590f));
 
         var orange = SKColor.Parse("#FF9A4D");
         DrawOutlined(c, _data.Name, 96f, 160f, 84f, orange, SKColors.White, 440f);
@@ -473,13 +608,13 @@ public sealed class RotomProfilePage : ContentPage
 
         // The Pokédex counts with their grey bar that fills as the Pokédex does.
         var line = top + 110f;
-        if (id == "go") DrawStat(c, "Pokédex de Go", _data.GoCaught, ProfileCatalog.NationalTotal, line);
+        if (id == "go") DrawStat(c, "go", "Pokédex de Go", _data.GoCaught, ProfileCatalog.NationalTotal, line);
         else
             foreach (var regionId in regionIds)
             {
                 var region = ProfileCatalog.Regions.First(r => r.Id == regionId);
                 var caught = _data.RegionCaught.TryGetValue(regionId, out var n) ? n : 0;
-                DrawStat(c, region.Title, caught, ProfileCatalog.Total(regionId), line);
+                DrawStat(c, regionId, region.Title, caught, ProfileCatalog.Total(regionId), line);
                 line += 108f;
             }
 
@@ -491,8 +626,8 @@ public sealed class RotomProfilePage : ContentPage
         if (id == "galar")
         {
             // One round puzzle per game; the badges not won yet are darkened. (The pictures are named the other way round.)
-            DrawGalarCircle(c, "shield", 540f - 135f, top + 200f, 0);
-            DrawGalarCircle(c, "sword", 540f + 135f, top + 200f, 10);
+            DrawGalarCircle(c, "shield", 540f - 105f, top + 225f, 0);
+            DrawGalarCircle(c, "sword", 540f + 105f, top + 225f, 10);
             return;
         }
 
@@ -509,8 +644,9 @@ public sealed class RotomProfilePage : ContentPage
 
     private static float SocleHeight(string id) => id switch { "sinnoh" => 444f, "galar" => 400f, "paldea" => 484f, "go" => 232f, _ => 336f };
 
-    private static void DrawStat(SKCanvas c, string title, int caught, int total, float pillTop)
+    private void DrawStat(SKCanvas c, string regionId, string title, int caught, int total, float pillTop)
     {
+        _statHits.Add((new SKRect(140f, pillTop, 940f, pillTop + 100f), regionId));
         var centre = pillTop + 49.5f;
         using (var font = Font(FitSize(title, 420f, 38f, 22))) DrawText(c, title, 158f, centre, font, Ink2, SKTextAlign.Left);
         using (var font = Font(38f)) DrawText(c, $"{caught}/{total}", 929f, centre, font, Ink2, SKTextAlign.Right);
@@ -535,20 +671,12 @@ public sealed class RotomProfilePage : ContentPage
         [new(125, 250), new(200, 140), new(320, 88), new(330, 160), new(240, 230), new(275, 375), new(140, 490), new(108, 370)], // 8 dragon
     ];
 
-    private static readonly SKColorFilter Dark = SKColorFilter.CreateColorMatrix(
-    [
-        0.18f, 0.32f, 0.06f, 0f, 0f,
-        0.18f, 0.32f, 0.06f, 0f, 0f,
-        0.18f, 0.32f, 0.06f, 0f, 0f,
-        0f, 0f, 0f, 1f, 0f,
-    ]);
-
     /// <summary>The whole round badge of a Galar game (centred on x), with the pieces that are not won darkened.</summary>
     private void DrawGalarCircle(SKCanvas c, string file, float centreX, float top, int firstIndex)
     {
         if (RotomAssets.Get($"rotomphone/profile/profile_badge_galar_{file}.png") is not { } image) return;
         // The picture is 797x695 with the round badge in (102,76)-(672,647): put that circle at 190 units.
-        var scale = 190f / 570f;
+        var scale = 150f / 570f;
         var left = centreX - (387f * scale);
         var origin = new SKPoint(left - 0f, top - 76f * scale);
         var dest = new SKRect(origin.X, origin.Y, origin.X + image.Width * scale, origin.Y + image.Height * scale);
@@ -563,10 +691,7 @@ public sealed class RotomProfilePage : ContentPage
             path.Close();
             if (!owned)
             {
-                c.Save();
-                c.ClipPath(path, SKClipOperation.Intersect, true);
-                DrawImage(c, image, dest, false, 1f, Dark);
-                c.Restore();
+                DrawImage(c, RotomAssets.Get($"rotomphone/profile/profile_galar_dark_{file}_{i + 1}.png"), dest);
             }
             _badgeHits.Add((path.Bounds, "galar", firstIndex + i, owned));
         }
@@ -598,38 +723,94 @@ public sealed class RotomProfilePage : ContentPage
         }
     }
 
-    // The French names of the Kanto badges and their gym leaders; the other regions get theirs with the leader pictures.
-    private static readonly string[] KantoBadges =
-        ["Badge Roche", "Badge Cascade", "Badge Foudre", "Badge Prisme", "Badge Âme", "Badge Marais", "Badge Volcan", "Badge Terre"];
+    private readonly HashSet<string> _requested = [];
 
-    private static readonly string[] KantoLeaders =
-        ["Pierre", "Ondine", "Major Bob", "Erika", "Koga", "Morgane", "Auguste", "Giovanni"];
+    /// <summary>The picture of a badge for the window (Galar's differ by game).</summary>
+    private static string BadgeIcon(string region, int index)
+    {
+        if (region == "galar")
+        {
+            var shield = index >= 10;
+            var n = index % 10;
+            string[] files = ["1", "2", "3", shield ? "4_2" : "4_1", "5", shield ? "6_2" : "6_1", "7", "8"];
+            return $"rotomphone/profile/profile_badge_galar_{files[Math.Clamp(n, 0, 6)]}.png";
+        }
+        return ProfileCatalog.BadgeAsset(region, (index + 1).ToString());
+    }
+
+    private void RequestPicture(string? asset)
+    {
+        if (asset is null || RotomAssets.Get(asset) is not null || !_requested.Add(asset)) return;
+        _ = RotomAssets.WarmAsync([asset]).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(Repaint));
+    }
+
+    private static List<string> Wrap(string text, SKFont font, float width)
+    {
+        var lines = new List<string>();
+        var line = "";
+        foreach (var word in text.Split(' '))
+        {
+            var test = line.Length == 0 ? word : $"{line} {word}";
+            if (font.MeasureText(test) > width && line.Length > 0) { lines.Add(line); line = word; }
+            else line = test;
+        }
+        if (line.Length > 0) lines.Add(line);
+        return lines;
+    }
+
+    private const float WindowW = 880f, WindowH = 330f;
 
     private void DrawBadgeWindow(SKCanvas c)
     {
         if (_badge is not { } shown) return;
+        var shield = shown.Region == "galar" && shown.Index >= 10;
+        var info = ProfileBadges.For(shown.Region, shown.Region == "galar" ? shown.Index % 10 : shown.Index, shield);
+        if (info is null) return;
         var anchor = shown.Rect;
-        var left = Math.Clamp(anchor.MidX - 237f, 20f, DesignW - 474f - 20f);
-        var above = anchor.Top - 149f - 14f >= 0f;
-        var top = above ? anchor.Top - 149f - 14f : anchor.Bottom + 14f;
-        Draw(c, "badge_window", new SKRect(left, top, left + 474f, top + 149f));
-        var title = shown.Region == "kanto" ? KantoBadges[Math.Clamp(shown.Index, 0, 7)] : $"Badge n° {(shown.Region == "galar" ? shown.Index % 10 : shown.Index) + 1}";
-        var text = shown.Region == "kanto" ? $"Champion d’arène : {KantoLeaders[Math.Clamp(shown.Index, 0, 7)]}" : "Description à venir.";
-        using (var font = Font(FitSize(title, 250f, 30f, 18))) DrawText(c, title, left + 237f, top + 26f, font, Ink2, SKTextAlign.Center);
-        var lines = new List<string>();
-        using (var font = Font(22f, false))
+        var left = (DesignW - WindowW) / 2f;
+        var top = anchor.Top - WindowH - 16f >= 20f ? anchor.Top - WindowH - 16f : anchor.Bottom + 16f;
+        top = Math.Clamp(top, 20f, ContentH - WindowH - 20f);
+        Draw(c, "badge_window", new SKRect(left, top, left + WindowW, top + WindowH));
+
+        var x0 = left + 36f;
+        if (info.Portrait is not null && RotomAssets.Get(info.Portrait) is { } portrait)
         {
-            var line = "";
-            foreach (var word in text.Split(' '))
-            {
-                var test = line.Length == 0 ? word : $"{line} {word}";
-                if (font.MeasureText(test) > 270f && line.Length > 0) { lines.Add(line); line = word; }
-                else line = test;
-            }
-            if (line.Length > 0) lines.Add(line);
-            for (var i = 0; i < Math.Min(3, lines.Count); i++) DrawText(c, lines[i], left + 15f, top + 64f + i * 28f, font, Ink2, SKTextAlign.Left);
+            DrawFit(c, portrait, new SKRect(left + 24f, top + 28f, left + 264f, top + 28f + 210f), false);
+            x0 = left + 296f;
         }
-        if (!shown.Owned) DrawText(c, "Pas encore obtenu", left + 237f, top + 134f, Font(20f, false), SKColor.Parse("#7A8A93"), SKTextAlign.Center);
+        else if (info.Portrait is not null) x0 = left + 296f;
+        var width = left + WindowW - 30f - x0;
+
+        if (RotomAssets.Get(BadgeIcon(shown.Region, shown.Index)) is { } icon)
+        {
+            var side = 84f;
+            var fit = Math.Min(side / icon.Width, side / icon.Height);
+            var iw = icon.Width * fit;
+            var ih = icon.Height * fit;
+            DrawImage(c, icon, new SKRect(x0, top + 24f + (side - ih) / 2f, x0 + iw, top + 24f + (side - ih) / 2f + ih), !shown.Owned);
+            x0 += 100f;
+            width -= 100f;
+        }
+        using (var font = Font(FitSize(info.Name, width, 40f, 22))) DrawText(c, info.Name, x0, top + 50f, font, Ink2, SKTextAlign.Left);
+        using (var font = Font(FitSize(info.Leader, width, 26f, 15), false)) DrawText(c, info.Leader, x0, top + 90f, font, SKColor.Parse("#5A6A73"), SKTextAlign.Left);
+
+        // The text under the title may use the whole width.
+        var bodyX = left + (info.Portrait is not null ? 296f : 36f);
+        var bodyW = left + WindowW - 30f - bodyX;
+        var y = top + 148f;
+        using var body = Font(25f, false);
+        foreach (var line in Wrap(info.Text, body, bodyW))
+        {
+            DrawText(c, line, bodyX, y, body, Ink2, SKTextAlign.Left);
+            y += 31f;
+        }
+        y += 8f;
+        using var bonus = Font(25f);
+        foreach (var line in Wrap(info.Bonus, bonus, bodyW).Take(4))
+        {
+            DrawText(c, line, bodyX, y, bonus, SKColor.Parse("#B0482A"), SKTextAlign.Left);
+            y += 31f;
+        }
     }
 
     // ── Touch: drag to scroll, tap a team slot to choose, hold to empty it ──
@@ -644,6 +825,28 @@ public sealed class RotomProfilePage : ContentPage
     }
 
     private SKPoint ToDesign(SKPoint p) => new(p.X / _scale, (p.Y + _scrollY) / _scale);
+
+    private void OpenBadge((SKRect Rect, string Region, int Index, bool Owned) badge)
+    {
+        if (_badge is { } open && open.Index == badge.Index && open.Region == badge.Region)
+        {
+            _badge = null;
+            return;
+        }
+        _badge = badge;
+        var shield = badge.Region == "galar" && badge.Index >= 10;
+        var info = ProfileBadges.For(badge.Region, badge.Region == "galar" ? badge.Index % 10 : badge.Index, shield);
+        RequestPicture(info?.Portrait);
+        RequestPicture(BadgeIcon(badge.Region, badge.Index));
+    }
+
+    private string? StatAt(SKPoint p)
+    {
+        var point = ToDesign(p);
+        foreach (var (rect, region) in _statHits)
+            if (rect.Contains(point)) return region;
+        return null;
+    }
 
     private bool ExitAt(SKPoint p) => _exitRect.Contains(p);
 
@@ -673,6 +876,12 @@ public sealed class RotomProfilePage : ContentPage
 
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
+        if (_menu is not null)
+        {
+            args.Handled = true;
+            if (args.ActionType == SKTouchAction.Released) HandleMenuTap(args.Location);
+            return;
+        }
         switch (args.ActionType)
         {
             case SKTouchAction.Pressed:
@@ -720,8 +929,9 @@ public sealed class RotomProfilePage : ContentPage
                     StartFling();
                 }
                 else if (!_holdFired && ExitAt(args.Location)) _ = Navigation.PopAsync();
+                else if (!_holdFired && StatAt(args.Location) is { } stat && _badge is null) _ = OpenDexMenuAsync(stat);
                 else if (!_holdFired && _pressSlot >= 0) _ = PickForSlotAsync(_pressSlot);
-                else if (!_holdFired && BadgeAt(args.Location) is { } badge) _badge = _badge is { } open && open.Index == badge.Index && open.Region == badge.Region ? null : badge;
+                else if (!_holdFired && BadgeAt(args.Location) is { } badge) OpenBadge(badge);
                 else if (!_holdFired && CardAt(args.Location)) _cardSlot = (_cardSlot + 1) % 6;
                 else if (_badge is not null) _badge = null;
                 else if (!_holdFired && GameAt(args.Location) is { } game) _ = OpenGameAsync(game.Region, game.Game);
