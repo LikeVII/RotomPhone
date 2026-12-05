@@ -1590,6 +1590,49 @@ public sealed class SaveEngineSession : ISaveEngineSession
                 case SAV5B2W2 b2w2: Bits("unys", b2w2.Misc.Badges, 2, 9, 3, 4, 5, 6, 10, 8); break;
                 case SAV6XY xy: Bits("kalos", xy.Badges); break;
                 case SAV6AO ao: Bits("hoenn", ao.Badges); break;
+                // Sun / Moon / Ultra: no badges, the eighteen Z-Crystals of the bag stand in for them (numbered as the profile pictures).
+                // The Z-Crystal pouch stores each crystal under its "key" item number (the held one + 31).
+                case SAV7 sav7:
+                    int[] crystals = [776, 782, 785, 783, 784, 788, 787, 789, 792, 777, 778, 780, 779, 786, 781, 790, 791, 793];
+                    foreach (var pouch in sav7.Inventory.Pouches)
+                        foreach (var item in pouch.Items)
+                        {
+                            if (item.Count <= 0 || item.Index == 0) continue;
+                            var at = Array.IndexOf(crystals, item.Index);
+                            if (at < 0) at = Array.IndexOf(crystals, item.Index - 31);
+                            if (at >= 0 && !owned.Contains($"alola/{at + 1:00}")) owned.Add($"alola/{at + 1:00}");
+                        }
+                    break;
+                // Sword / Shield: the badge counter of the trainer block (a count, or a bit field when above 8).
+                case SAV8SWSH swsh:
+                {
+                    var value = swsh.Misc.Badges & 0xFF;
+                    for (var n = 0; n < 8; n++)
+                        if (value > 8 ? (value & (1 << n)) != 0 : n < value) owned.Add($"galar/{n + 1:00}");
+                    break;
+                }
+                // Scarlet / Violet: one "cleared" flag per gym, Titan and Team Star base (the order of the profile pictures).
+                case SAV9SV sv:
+                {
+                    uint[] flags =
+                    [
+                        0x89306FE6, 0xB4C3AFE6, 0x8205ECAD, 0xA803FAAD, 0xF90EFD79, 0xCDA61DED, 0x3B819021, 0x46B6CB30, // gyms
+                        0xA6CDE603, 0x9C16DA94, 0x0D0602DE, 0xBDAC74B3, 0xEC7361B7,                                     // Titans
+                        0x6C29ACC5, 0x9C6FF7DD, 0x71DB2CEB, 0xE1271327, 0x2A3AC89A,                                     // Team Star
+                    ];
+                    for (var n = 0; n < flags.Length; n++)
+                    {
+                        try
+                        {
+                            if (sv.Accessor.GetBlock(flags[n]).Type == SCTypeCode.Bool2) owned.Add($"paldea/{n + 1:00}");
+                        }
+                        catch (Exception)
+                        {
+                            // this save does not hold that flag
+                        }
+                    }
+                    break;
+                }
             }
         }
         catch (Exception)
