@@ -17,25 +17,12 @@ public sealed class RotomProfilePage : ContentPage
     private const string TeamKey = "rotom_team_v1";
     private const int HoldMs = 600;
 
-    private static readonly SKColor Teal = SKColor.Parse("#006e72");
-    private static readonly SKColor Navy = SKColor.Parse("#243642");
-    private static readonly SKColor Beige = SKColor.Parse("#e3d2c3");
-    private static readonly SKColor Pill = SKColor.Parse("#eef7ff");
-    private static readonly SKColor Ink = SKColor.Parse("#111820");
-    private static readonly float[] TeamX = [52f, 221f, 390f, 559f, 728f, 897f];
-
-    private enum BlockKind { National, Region, Go }
-
-    private sealed record Block(BlockKind Kind, ProfileRegion? Region, float Top, float Height);
 
     private readonly IBankService _bank;
     private readonly ISpriteService _sprites;
     private readonly TrainerProfileStore _profiles;
     private readonly SaveLibrary _library;
     private readonly SKCanvasView _canvas;
-    private readonly List<Block> _blocks = [];
-    private readonly float _panelBottom;
-    private readonly float _contentHeight;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
 
     private ProfileData _data = new("Dresseur", "Dresseur", 0, 0, new Dictionary<string, int>(), 0, [], []);
@@ -43,6 +30,10 @@ public sealed class RotomProfilePage : ContentPage
     private readonly Guid?[] _team = new Guid?[6];
     // The games drawn on the last frame (design units), so a tap on one opens its saves.
     private readonly List<(SKRect Rect, string Region, string Game)> _gameHits = [];
+    private readonly List<(SKRect Rect, string Region, int Index, bool Owned)> _badgeHits = [];
+    private (SKRect Rect, string Region, int Index, bool Owned)? _badge;
+    private SKRect _exitRect;
+    private int _cardSlot;
 
     // Scrolling
     private float _scale = 1f, _scrollY, _viewH;
@@ -54,9 +45,7 @@ public sealed class RotomProfilePage : ContentPage
     private bool _holdFired;
     private IDispatcherTimer? _flingTimer, _holdTimer;
 
-    // Cached pictures: the wave background and the team Pokémon at the current size.
-    private SKImage? _background;
-    private string _backgroundKey = "";
+    // Cached pictures: the team Pokémon at the current size.
     private readonly Dictionary<Guid, (SKBitmap Source, SKImage Image, int Size)> _teamImages = new();
 
     public RotomProfilePage(IBankService bank, ISpriteService sprites, TrainerProfileStore profiles, SaveLibrary library)
@@ -65,28 +54,16 @@ public sealed class RotomProfilePage : ContentPage
         _bank = bank;
         _sprites = sprites;
         _profiles = profiles;
-        BackgroundColor = Color.FromArgb("#006e72");
+        BackgroundColor = Color.FromArgb("#6DB3CD");
+        SafeAreaEdges = SafeAreaEdges.None;
         NavigationPage.SetHasNavigationBar(this, false);
-
-        // The stack of blocks under the section bar, 15 units apart (as in the design).
-        var y = 790f;
-        void Add(BlockKind kind, ProfileRegion? region, float height)
-        {
-            _blocks.Add(new Block(kind, region, y, height));
-            y += height + 15f;
-        }
-        Add(BlockKind.National, null, 301f);
-        foreach (var region in ProfileCatalog.Regions) Add(BlockKind.Region, region, region.CardHeight);
-        Add(BlockKind.Go, null, 337f);
-        _panelBottom = y - 15f + 30f;
-        _contentHeight = _panelBottom + 26f;
 
         _canvas = new SKCanvasView { EnableTouchEvents = true };
         _canvas.PaintSurface += OnPaint;
         _canvas.Touch += OnTouch;
         Content = _canvas;
 
-        _ = RotomAssets.WarmAsync(ProfileCatalog.AssetNames()).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
+        _ = RotomAssets.WarmAsync(ProfileCatalog.AssetNames().Concat(RotomAssets.TypeNames.Select(n => $"rotomphone/summary/summary_bg_{n}.png"))).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
         _ = RotomFont.WarmAsync().ContinueWith(_ => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
     }
 
@@ -167,6 +144,42 @@ public sealed class RotomProfilePage : ContentPage
 
     private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.None);
 
+    // The pictures are sent four times bigger than they are drawn, so they are shrunk with mip-maps to stay clean.
+    private static readonly SKSamplingOptions Shrink = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+
+    private static readonly SKColorFilter Grey = SKColorFilter.CreateColorMatrix(
+    [
+        0.33f, 0.59f, 0.11f, 0f, 0f,
+        0.33f, 0.59f, 0.11f, 0f, 0f,
+        0.33f, 0.59f, 0.11f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f,
+    ]);
+
+    private static readonly SKColor Ink2 = SKColor.Parse("#22313B");
+
+    // Where the Figma frame puts each socle (the light-blue block of a region) and its badge rows (x, y from the socle top, width, height).
+    private static readonly (string Id, float Top, string[] Regions)[] Socles =
+    [
+        ("kanto", 1767f, ["kanto"]), ("johto", 2127f, ["johto"]), ("hoenn", 2487f, ["hoenn"]), ("sinnoh", 2847f, ["sinnoh", "hisui"]),
+        ("unys", 3315f, ["unys"]), ("kalos", 3675f, ["kalos"]), ("alola", 4035f, ["alola"]), ("galar", 4395f, ["galar"]),
+        ("paldea", 4819f, ["paldea"]), ("go", 5327f, []),
+    ];
+
+    private static readonly Dictionary<string, (float X, float Y, float W, float H)[]> BadgeRows = new()
+    {
+        ["kanto"] = [(155f, 227f, 773f, 80f)],
+        ["johto"] = [(155f, 231f, 773f, 73f)],
+        ["hoenn"] = [(158f, 237f, 767f, 60f)],
+        ["sinnoh"] = [(158f, 345f, 767f, 61f)],
+        ["unys"] = [(141f, 232f, 800f, 71f)],
+        ["kalos"] = [(173f, 235f, 736f, 64f)],
+        ["alola"] = [(145f, 218f, 792f, 102f)],
+        ["galar"] = [(155f, 248f, 773f, 109f)],
+        ["paldea"] = [(173f, 226f, 736f, 64f), (333f, 308f, 448f, 64f), (333f, 390f, 448f, 64f)],
+    };
+
+    private const float ContentH = 5900f;
+
     private void OnPaint(object? sender, SKPaintSurfaceEventArgs e)
     {
         var c = e.Surface.Canvas;
@@ -176,65 +189,49 @@ public sealed class RotomProfilePage : ContentPage
         _viewH = h;
         _scrollY = Math.Clamp(_scrollY, 0f, MaxScroll());
 
-        c.Clear(Teal);
-        DrawBackground(c, e.Info);
+        c.Clear(SKColor.Parse("#6DB3CD"));
         _gameHits.Clear();
+        _badgeHits.Clear();
 
         c.Save();
         c.Translate(0, -_scrollY);
         c.Scale(_scale);
-        var top = _scrollY / _scale;
-        var bottom = (_scrollY + h) / _scale;
+        Draw(c, "profile_background", new SKRect(0f, 0f, DesignW, 5700f));
+        DrawCard(c);
+        Draw(c, "progress_shape", new SKRect(41f, 1643f, 1040f, 5592f));
+        foreach (var socle in Socles) DrawSocle(c, socle.Id, socle.Top, socle.Regions);
+        DrawBadgeWindow(c);
 
-        DrawHeader(c);
-        DrawPanel(c, top, bottom);
+        var exit = new SKRect(470f, 5700f, 610f, 5857f);
+        if (RotomAssets.Get("rotomphone/shell/menu_close_button.png") is { } close) c.DrawImage(close, exit, Smooth);
+        _exitRect = exit;
         c.Restore();
     }
 
-    private float MaxScroll() => Math.Max(0f, _contentHeight * _scale - _viewH);
+    private float MaxScroll() => Math.Max(0f, ContentH * _scale - _viewH);
 
-    /// <summary>The wave pattern behind everything, tiled once at the current size.</summary>
-    private void DrawBackground(SKCanvas c, SKImageInfo info)
+    private static void Draw(SKCanvas c, string name, SKRect rect, bool grey = false, float alpha = 1f)
     {
-        var tile = RotomAssets.Get("rotomphone/profile/wave_tile.png");
-        if (tile is null) return;
-        var key = $"{info.Width}x{info.Height}";
-        if (_background is null || _backgroundKey != key)
-        {
-            _background?.Dispose();
-            _background = null;
-            using var surface = SKSurface.Create(new SKImageInfo(info.Width, info.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
-            if (surface is null) return;
-            var sc = surface.Canvas;
-            sc.Clear(SKColors.Transparent);
-            var tw = tile.Width * _scale;
-            var th = tile.Height * _scale;
-            for (var ty = 0f; ty < info.Height; ty += th)
-                for (var tx = 0f; tx < info.Width; tx += tw)
-                    sc.DrawImage(tile, new SKRect(MathF.Floor(tx), MathF.Floor(ty), MathF.Ceiling(tx + tw), MathF.Ceiling(ty + th)), Smooth);
-            _background = surface.Snapshot();
-            _backgroundKey = key;
-        }
-        c.DrawImage(_background, 0, 0);
+        var image = RotomAssets.Get($"rotomphone/profile/profile_{name}.png");
+        DrawImage(c, image, rect, grey, alpha);
     }
 
-    private static void Fill(SKCanvas c, SKRect r, float radius, SKColor color)
+    private static void DrawImage(SKCanvas c, SKImage? image, SKRect rect, bool grey = false, float alpha = 1f)
     {
-        using var paint = new SKPaint { Color = color, IsAntialias = true };
-        c.DrawRoundRect(r, radius, radius, paint);
+        if (image is null) return;
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(alpha * 255)), ColorFilter = grey ? Grey : null };
+        c.DrawImage(image, rect, Shrink, paint);
     }
 
-    private static void DrawImageFit(SKCanvas c, string name, SKRect box, float alpha = 1f, bool bottomAlign = false)
+    private static void DrawFit(SKCanvas c, SKImage? image, SKRect box, bool bottomAlign)
     {
-        var image = RotomAssets.Get(name);
         if (image is null) return;
         var fit = Math.Min(box.Width / image.Width, box.Height / image.Height);
         var w = image.Width * fit;
         var h = image.Height * fit;
         var left = box.MidX - w / 2f;
-        var topY = bottomAlign ? box.Bottom - h : box.MidY - h / 2f;
-        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(alpha * 255)) };
-        c.DrawImage(image, new SKRect(left, topY, left + w, topY + h), Smooth, paint);
+        var top = bottomAlign ? box.Bottom - h : box.MidY - h / 2f;
+        c.DrawImage(image, new SKRect(left, top, left + w, top + h), Smooth);
     }
 
     /// <summary>Text centred vertically on <paramref name="centreY"/>.</summary>
@@ -243,6 +240,17 @@ public sealed class RotomProfilePage : ContentPage
         using var paint = new SKPaint { Color = color, IsAntialias = true };
         var m = font.Metrics;
         c.DrawText(text, x, centreY - (m.Ascent + m.Descent) / 2f, align, font, paint);
+    }
+
+    private static void DrawOutlined(SKCanvas c, string text, float x, float centreY, float size, SKColor fill, SKColor edge, float maxWidth)
+    {
+        using var font = Font(FitSize(text, maxWidth, size, 22));
+        var m = font.Metrics;
+        var y = centreY - (m.Ascent + m.Descent) / 2f;
+        using var outline = new SKPaint { Color = edge, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 8f, StrokeJoin = SKStrokeJoin.Round };
+        c.DrawText(text, x, y, SKTextAlign.Left, font, outline);
+        using var paint = new SKPaint { Color = fill, IsAntialias = true };
+        c.DrawText(text, x, y, SKTextAlign.Left, font, paint);
     }
 
     /// <summary>The largest size (down to a minimum) at which the text fits the width.</summary>
@@ -257,56 +265,72 @@ public sealed class RotomProfilePage : ContentPage
         return size;
     }
 
-    private void DrawHeader(SKCanvas c)
+    private BankEntry? CardEntry()
     {
-        // The card: a beige border around the dark card.
-        Fill(c, new SKRect(40, 41, 1039, 634), 44f, Beige);
-        Fill(c, new SKRect(52, 53, 1027, 622), 34f, Navy);
-
-        // Trainer picture on its teal square.
-        var square = new SKRect(63, 64, 293, 294);
-        using (var back = new SKPaint { Color = SKColor.Parse("#07656a") }) c.DrawRect(square, back);
-        var picture = RotomAssets.Get("rotomphone/trainers/trainer_default.png");
-        if (picture is not null)
+        for (var i = 0; i < 6; i++)
         {
-            var side = Math.Min(picture.Width, picture.Height * 0.85f);
-            var src = new SKRect((picture.Width - side) / 2f, 0f, (picture.Width + side) / 2f, side);
-            c.DrawImage(picture, src, square, Smooth);
+            var entry = TeamEntry((_cardSlot + i) % 6);
+            if (entry is not null) return entry;
+        }
+        return null;
+    }
+
+    private static readonly SKRect CardTap = new(216f, 60f, 920f, 911f);
+
+    private void DrawCard(SKCanvas c)
+    {
+        var entry = CardEntry();
+        // The picture window shows the type background of the chosen team Pokémon.
+        var window = new SKRect(53f, 54f, 1027f, 962f);
+        c.Save();
+        c.ClipRect(window);
+        var type = entry is { Info.Species: > 0 and <= 1025 } ? Math.Clamp(DexCatalog.All[entry.Info.Species - 1].Type1, 0, 17) : 0;
+        if (RotomAssets.Get($"rotomphone/summary/summary_bg_{RotomAssets.TypeNames[type]}.png") is { } back)
+        {
+            var scale = Math.Max(window.Width / back.Width, window.Height / back.Height);
+            var bw = back.Width * scale;
+            var bh = back.Height * scale;
+            c.DrawImage(back, new SKRect(window.MidX - bw / 2f, window.Top, window.MidX + bw / 2f, window.Top + bh), Smooth);
+        }
+        else
+        {
+            using var plain = new SKPaint { Color = SKColor.Parse("#9ADDDA") };
+            c.DrawRect(window, plain);
         }
 
-        // Name, title and Pokédex count: two columns of cells.
-        var label = Pill;
-        var cells = new (float Y, SKColor Fill, string Left, string Right)[]
+        using (var shade = new SKPaint { Color = SKColors.Black.WithAlpha(55), IsAntialias = true })
         {
-            (91f, SKColor.Parse("#31535d"), "Nom :", _data.Name),
-            (142f, SKColor.Parse("#476568"), "Titre :", _data.Title),
-            (217f, SKColor.Parse("#63706e"), "Pokédex National :", $"{_data.NationalCaught}/{ProfileCatalog.NationalTotal}"),
-        };
-        foreach (var (y, fill, left, right) in cells)
+            c.DrawOval(new SKRect(278f, 491f, 754f, 684f), shade);
+            c.DrawOval(new SKRect(573f, 833f, 890f, 911f), shade);
+        }
+        if (entry is not null && CardImage(entry) is { } monImage) DrawFit(c, monImage, new SKRect(216f, 40f, 865f, 670f), true);
+        Draw(c, "trainer_default", new SKRect(540f, 199f, 918f, 909f));
+        c.Restore();
+
+        Draw(c, "card_shape", new SKRect(41f, 42f, 1040f, 1590f));
+
+        var orange = SKColor.Parse("#FF9A4D");
+        DrawOutlined(c, _data.Name, 96f, 160f, 84f, orange, SKColors.White, 440f);
+        var nick = entry is null ? "" : string.IsNullOrWhiteSpace(entry.Info.Nickname) ? DexName(entry.Info.Species) : entry.Info.Nickname;
+        if (nick.Length > 0) DrawOutlined(c, $"et {nick}", 96f, 232f, 52f, SKColors.White, orange, 440f);
+
+        (float Y, string Text)[] values = [(1056f, _data.Name), (1112f, _data.Title), (1194f, $"{_data.NationalCaught}/{ProfileCatalog.NationalTotal}")];
+        foreach (var (y, text) in values)
         {
-            using var paint = new SKPaint { Color = fill };
-            c.DrawRect(new SKRect(311, y, 644, y + 51), paint);
-            c.DrawRect(new SKRect(672, y, 1005, y + 51), paint);
-            using (var f = Font(FitSize(left, 310, 30, 20))) DrawText(c, left, 323f, y + 25.5f, f, label, SKTextAlign.Left);
-            using (var f = Font(FitSize(right, 300, 30, 18))) DrawText(c, right, 684f, y + 25.5f, f, label, SKTextAlign.Left);
+            using var font = Font(FitSize(text, 480f, 40f, 20));
+            DrawText(c, text, 463f, y, font, Ink2, SKTextAlign.Left);
         }
 
-        // The "Statistiques" caption with its two lines.
-        using (var line = new SKPaint { Color = Pill, IsAntialias = true, StrokeWidth = 3f, Style = SKPaintStyle.Stroke })
-        {
-            c.DrawLine(69, 354, 242, 354, line);
-            c.DrawLine(839, 354, 1012, 354, line);
-        }
-        Fill(c, new SKRect(260, 314, 820, 394), 40f, Pill);
-        using (var f = Font(44f)) DrawText(c, "Statistiques", 540f, 354f, f, Ink, SKTextAlign.Center);
-
-        // The team: six slots; an empty one shows a plus.
         for (var i = 0; i < 6; i++) DrawTeamSlot(c, i);
     }
 
+    private static string DexName(int species) => species is >= 1 and <= 1025 ? DexCatalog.All[species - 1].NameFr : "";
+
+    private static SKRect SlotRect(int slot) => new(137f + 158f * slot - 75f, 1365f, 137f + 158f * slot + 75f, 1515f);
+
     private void DrawTeamSlot(SKCanvas c, int slot)
     {
-        var rect = new SKRect(TeamX[slot], 484, TeamX[slot] + 130, 614);
+        var rect = SlotRect(slot);
         var entry = TeamEntry(slot);
         var image = entry is null ? null : TeamImage(entry);
         if (image is not null)
@@ -315,13 +339,30 @@ public sealed class RotomProfilePage : ContentPage
             return;
         }
         if (entry is not null) return; // the picture is still loading
-        Fill(c, rect, 32f, SKColor.Parse("#31535d"));
         using var plus = new SKPaint
         {
-            Color = SKColor.Parse("#7f9aa0"), IsAntialias = true, StrokeWidth = 9f, StrokeCap = SKStrokeCap.Round, Style = SKPaintStyle.Stroke,
+            Color = SKColor.Parse("#9FC3D2"), IsAntialias = true, StrokeWidth = 8f, StrokeCap = SKStrokeCap.Round, Style = SKPaintStyle.Stroke,
         };
-        c.DrawLine(rect.MidX - 24, rect.MidY, rect.MidX + 24, rect.MidY, plus);
-        c.DrawLine(rect.MidX, rect.MidY - 24, rect.MidX, rect.MidY + 24, plus);
+        c.DrawLine(rect.MidX - 20, rect.MidY, rect.MidX + 20, rect.MidY, plus);
+        c.DrawLine(rect.MidX, rect.MidY - 20, rect.MidX, rect.MidY + 20, plus);
+    }
+
+    private readonly Dictionary<SKBitmap, SKImage> _cardImages = [];
+
+    /// <summary>The HOME picture of the Pokémon beside the trainer (kept as an image so it is not rebuilt every frame).</summary>
+    private SKImage? CardImage(BankEntry entry)
+    {
+        var look = entry.Info.Look;
+        var bitmap = _sprites.GetHome(look);
+        if (bitmap is null)
+        {
+            if (!_sprites.HomeUnavailable(look)) _sprites.WarmHome(look, () => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
+            else bitmap = _sprites.GetSprite(look);
+        }
+        if (bitmap is null) return null;
+        if (_cardImages.TryGetValue(bitmap, out var known)) return known;
+        if (_cardImages.Count > 8) _cardImages.Clear();
+        return _cardImages[bitmap] = SKImage.FromBitmap(bitmap);
     }
 
     /// <summary>The Pokémon's picture scaled once to its slot (a big picture shrunk every frame would make scrolling stutter).</summary>
@@ -335,7 +376,7 @@ public sealed class RotomProfilePage : ContentPage
             else bitmap = _sprites.GetSprite(look);
         }
         if (bitmap is null) return null;
-        var size = Math.Max(1, (int)MathF.Ceiling(130f * _scale));
+        var size = Math.Max(1, (int)MathF.Ceiling(150f * _scale));
         if (_teamImages.TryGetValue(entry.Id, out var known) && ReferenceEquals(known.Source, bitmap) && known.Size == size) return known.Image;
 
         using var source = SKImage.FromBitmap(bitmap);
@@ -354,144 +395,122 @@ public sealed class RotomProfilePage : ContentPage
         return image;
     }
 
-    private void DrawPanel(SKCanvas c, float top, float bottom)
+    private void DrawSocle(SKCanvas c, string id, float top, string[] regionIds)
     {
-        // The big beige panel with its dark title bar.
-        Fill(c, new SKRect(40, 674, 1039, _panelBottom), 44f, Beige);
-        c.Save();
-        c.ClipRect(new SKRect(40, 674, 1039, 790));
-        Fill(c, new SKRect(40, 674, 1039, 840), 44f, Navy);
-        c.Restore();
-        var title = "Avancement des Pokédex";
-        using (var f = Font(FitSize(title, 800, 56, 30))) DrawText(c, title, 540f, 732f, f, Pill, SKTextAlign.Center);
+        Draw(c, $"socle_{id}", new SKRect(58f, top, 1023f, top + SocleHeight(id)));
 
-        foreach (var block in _blocks)
+        // The games: dimmed until a save of that game has been imported.
+        (string, ProfileGame)[] games = id == "go"
+            ? new[] { ("go", new ProfileGame("go", [])) }
+            : regionIds.SelectMany(r => ProfileCatalog.Regions.First(x => x.Id == r).Games.Select(g => (r, g))).ToArray();
+        var x = 540f - (games.Length * 110f - 9f) / 2f;
+        foreach (var (regionId, game) in games)
         {
-            if (block.Top + block.Height < top || block.Top > bottom) continue;
-            switch (block.Kind)
+            var owned = _data.OwnedGames.Contains($"{regionId}/{game.Id}");
+            var rect = new SKRect(x, top + 8f, x + 101f, top + 105f);
+            if (id != "go") _gameHits.Add((rect, regionId, game.Id));
+            DrawImage(c, RotomAssets.Get(ProfileCatalog.GameAsset(regionId, game.Id)), rect, false, owned ? 1f : 0.4f);
+            x += 110f;
+        }
+
+        // The Pokédex counts with their grey bar that fills as the Pokédex does.
+        var line = top + 110f;
+        if (id == "go") DrawStat(c, "Pokédex de Go", _data.GoCaught, ProfileCatalog.NationalTotal, line);
+        else
+            foreach (var regionId in regionIds)
             {
-                case BlockKind.National: DrawNational(c, block); break;
-                case BlockKind.Region: DrawRegion(c, block); break;
-                case BlockKind.Go: DrawGo(c, block); break;
+                var region = ProfileCatalog.Regions.First(r => r.Id == regionId);
+                var caught = _data.RegionCaught.TryGetValue(regionId, out var n) ? n : 0;
+                DrawStat(c, region.Title, caught, ProfileCatalog.Total(regionId), line);
+                line += 108f;
             }
+
+        if (!BadgeRows.TryGetValue(id, out var rows)) return;
+        var region0 = ProfileCatalog.Regions.First(r => r.Id == id);
+        var keys = region0.Badges;
+        int[] sizes = id == "paldea" ? [8, 5, 5] : [keys.Length];
+        var index = 0;
+        for (var r = 0; r < rows.Length; r++)
+        {
+            var row = rows[r];
+            DrawBadgeRow(c, region0, keys.Skip(index).Take(sizes[r]).ToArray(), index, new SKRect(row.X, top + row.Y, row.X + row.W, top + row.Y + row.H), id == "alola");
+            index += sizes[r];
         }
     }
 
-    private static void DrawBar(SKCanvas c, Block block, string title, string count)
+    private static float SocleHeight(string id) => id switch { "sinnoh" => 444f, "galar" => 400f, "paldea" => 484f, "go" => 232f, _ => 336f };
+
+    private static void DrawStat(SKCanvas c, string title, int caught, int total, float pillTop)
     {
-        var bar = new SKRect(121f, block.Top + 184f, 961f, block.Top + 184f + 99f);
-        Fill(c, bar, 49.5f, Pill);
-        using (var f = Font(FitSize(count, 220, 52, 30))) DrawText(c, count, bar.Right - 28f, bar.MidY, f, Ink, SKTextAlign.Right);
-        using (var f = Font(FitSize(title, 560, 52, 26))) DrawText(c, title, bar.Left + 26f, bar.MidY, f, Ink, SKTextAlign.Left);
+        var centre = pillTop + 49.5f;
+        using (var font = Font(FitSize(title, 420f, 38f, 22))) DrawText(c, title, 158f, centre, font, Ink2, SKTextAlign.Left);
+        using (var font = Font(38f)) DrawText(c, $"{caught}/{total}", 929f, centre, font, Ink2, SKTextAlign.Right);
+        var y = pillTop + 82f;
+        using var back = new SKPaint { Color = SKColor.Parse("#C9D3D8"), IsAntialias = true, StrokeWidth = 7f, StrokeCap = SKStrokeCap.Round, Style = SKPaintStyle.Stroke };
+        c.DrawLine(162f, y, 922f, y, back);
+        if (total <= 0 || caught <= 0) return;
+        using var fill = new SKPaint { Color = SKColor.Parse("#E9563B"), IsAntialias = true, StrokeWidth = 7f, StrokeCap = SKStrokeCap.Round, Style = SKPaintStyle.Stroke };
+        c.DrawLine(162f, y, 162f + 760f * Math.Min(1f, caught / (float)total), y, fill);
     }
 
-    private void DrawNational(SKCanvas c, Block block)
-    {
-        Fill(c, new SKRect(66, block.Top, 1014, block.Top + block.Height), 40f, Navy);
-        DrawImageFit(c, "rotomphone/profile/icon_national.png", new SKRect(476, block.Top + 20, 604, block.Top + 148));
-        DrawBar(c, block, "Pokémon capturés", _data.Captured.ToString());
-    }
+    private bool BadgeOwned(ProfileRegion region, string badge) => _data.OwnedBadges.Contains($"{region.Id}/{badge}");
 
-    private void DrawGo(SKCanvas c, Block block)
+    /// <summary>One line of badges, spread over the Figma row at the row's height (Alola's diamonds overlap in a zigzag).</summary>
+    private void DrawBadgeRow(SKCanvas c, ProfileRegion region, string[] keys, int firstIndex, SKRect row, bool zigzag)
     {
-        Fill(c, new SKRect(66, block.Top, 1014, block.Top + block.Height), 40f, Navy);
-        DrawBar(c, block, "Pokédex de GO", _data.GoCaught.ToString());
-    }
-
-    private void DrawRegion(SKCanvas c, Block block)
-    {
-        var region = block.Region!;
-        Fill(c, new SKRect(66, block.Top, 1014, block.Top + block.Height), 40f, Navy);
-
-        // Games: dimmed until a save of that game has been imported.
-        var count = region.Games.Length;
-        var gap = count > 1 ? Math.Min(32f, (934f - 128f * count) / (count - 1)) : 0f;
-        var x = 540f - (128f * count + gap * (count - 1)) / 2f;
-        foreach (var game in region.Games)
+        if (keys.Length == 0) return;
+        var images = keys.Select(k => RotomAssets.Get(ProfileCatalog.BadgeAsset(region.Id, k))).ToArray();
+        var tallest = images.Where(i => i is not null).Select(i => (float)i!.Height).DefaultIfEmpty(1f).Max();
+        var scale = row.Height / tallest;
+        var widths = images.Select(i => i is null ? row.Height : i.Width * scale).ToArray();
+        float gap;
+        if (zigzag) gap = (row.Width - widths[0]) / Math.Max(1, keys.Length - 1) - widths[0];
+        else gap = keys.Length > 1 ? (row.Width - widths.Sum()) / (keys.Length - 1) : 0f;
+        var x = row.Left;
+        for (var i = 0; i < keys.Length; i++)
         {
-            var owned = _data.OwnedGames.Contains($"{region.Id}/{game.Id}");
-            var gameRect = new SKRect(x, block.Top + 18, x + 128, block.Top + 146);
-            _gameHits.Add((gameRect, region.Id, game.Id));
-            DrawImageFit(c, ProfileCatalog.GameAsset(region.Id, game.Id), gameRect, owned ? 1f : 0.4f);
-            x += 128f + gap;
-        }
-
-        var caught = _data.RegionCaught.TryGetValue(region.Id, out var n) ? n : 0;
-        DrawBar(c, block, region.Title, $"{caught}/{ProfileCatalog.Total(region.Id)}");
-
-        var pill = new SKRect(122f, block.Top + 319f, 962f, block.Top + 319f + region.BadgePillHeight);
-        Fill(c, pill, Math.Min(region.BadgePillHeight / 2f, 100f), Pill);
-        DrawBadges(c, region, pill);
-    }
-
-    private float BadgeAlpha(ProfileRegion region, string badge) =>
-        _data.OwnedBadges.Contains($"{region.Id}/{badge}") ? 1f : 0.4f;
-
-    private void DrawBadges(SKCanvas c, ProfileRegion region, SKRect pill)
-    {
-        var names = region.Badges;
-        switch (region.Style)
-        {
-            case BadgeStyle.Row:
-            case BadgeStyle.Large:
-                DrawBadgeRow(c, region, names, pill, region.Style == BadgeStyle.Large ? 80f : 64f, region.Style == BadgeStyle.Large ? 640f : 757f, pill.MidY);
-                break;
-            case BadgeStyle.Zigzag:
-            {
-                // Eighteen diamonds, each one a little lower or higher than its neighbour.
-                var pitch = (792f - 80f) / Math.Max(1, names.Length - 1);
-                var left = pill.MidX - 792f / 2f;
-                for (var i = 0; i < names.Length; i++)
-                {
-                    var boxTop = pill.Top - 1f + (i % 2 == 0 ? 0f : 22f);
-                    DrawImageFit(c, ProfileCatalog.BadgeAsset(region.Id, names[i]),
-                        new SKRect(left + i * pitch, boxTop, left + i * pitch + 80f, boxTop + 80f), BadgeAlpha(region, names[i]));
-                }
-                break;
-            }
-            case BadgeStyle.Pair:
-            {
-                var left = pill.MidX - (2 * 165f + 20f) / 2f;
-                for (var i = 0; i < names.Length; i++)
-                    DrawImageFit(c, ProfileCatalog.BadgeAsset(region.Id, names[i]),
-                        new SKRect(left + i * 185f, pill.MidY - 82.5f, left + i * 185f + 165f, pill.MidY + 82.5f), BadgeAlpha(region, names[i]));
-                break;
-            }
-            case BadgeStyle.Rows:
-            {
-                // 8 + 5 + 5 round medals.
-                int[] perRow = [8, 5, 5];
-                var index = 0;
-                var rowTop = pill.Top + 27f;
-                foreach (var count in perRow)
-                {
-                    var left = pill.MidX - (96f * (count - 1) + 66f) / 2f;
-                    for (var i = 0; i < count && index < names.Length; i++, index++)
-                        DrawImageFit(c, ProfileCatalog.BadgeAsset(region.Id, names[index]),
-                            new SKRect(left + i * 96f, rowTop, left + i * 96f + 66f, rowTop + 66f), BadgeAlpha(region, names[index]));
-                    rowTop += 81f;
-                }
-                break;
-            }
+            var h = images[i] is null ? row.Height : images[i]!.Height * scale;
+            var top = row.Top + (row.Height - h) / 2f + (zigzag && i % 2 == 1 ? 28f : 0f);
+            var rect = new SKRect(x, top, x + widths[i], top + h);
+            var owned = BadgeOwned(region, keys[i]);
+            DrawImage(c, images[i], rect, !owned);
+            _badgeHits.Add((rect, region.Id, firstIndex + i, owned));
+            x += widths[i] + gap;
         }
     }
 
-    /// <summary>One line of badges, evenly spaced across the pill.</summary>
-    private void DrawBadgeRow(SKCanvas c, ProfileRegion region, string[] names, SKRect pill, float height, float width, float centreY)
+    // The French names of the Kanto badges and their gym leaders; the other regions get theirs with the leader pictures.
+    private static readonly string[] KantoBadges =
+        ["Badge Roche", "Badge Cascade", "Badge Foudre", "Badge Prisme", "Badge Âme", "Badge Marais", "Badge Volcan", "Badge Terre"];
+
+    private static readonly string[] KantoLeaders =
+        ["Pierre", "Ondine", "Major Bob", "Erika", "Koga", "Morgane", "Auguste", "Giovanni"];
+
+    private void DrawBadgeWindow(SKCanvas c)
     {
-        var images = names.Select(n => RotomAssets.Get(ProfileCatalog.BadgeAsset(region.Id, n))).ToArray();
-        var widths = images.Select(i => i is null ? height : i.Width * (height / i.Height)).ToArray();
-        // Keep a very wide badge from crowding its neighbours.
-        for (var i = 0; i < widths.Length; i++) widths[i] = Math.Min(widths[i], height * 1.4f);
-        var free = width - widths.Sum();
-        var spacing = names.Length > 1 ? Math.Clamp(free / (names.Length - 1), 6f, 48f) : 0f;
-        var x = pill.MidX - (widths.Sum() + spacing * (names.Length - 1)) / 2f;
-        for (var i = 0; i < names.Length; i++)
+        if (_badge is not { } shown) return;
+        var anchor = shown.Rect;
+        var left = Math.Clamp(anchor.MidX - 237f, 20f, DesignW - 474f - 20f);
+        var above = anchor.Top - 149f - 14f >= 0f;
+        var top = above ? anchor.Top - 149f - 14f : anchor.Bottom + 14f;
+        Draw(c, "badge_window", new SKRect(left, top, left + 474f, top + 149f));
+        var title = shown.Region == "kanto" ? KantoBadges[Math.Clamp(shown.Index, 0, 7)] : $"Badge n° {shown.Index + 1}";
+        var text = shown.Region == "kanto" ? $"Champion d’arène : {KantoLeaders[Math.Clamp(shown.Index, 0, 7)]}" : "Description à venir.";
+        using (var font = Font(FitSize(title, 250f, 30f, 18))) DrawText(c, title, left + 237f, top + 26f, font, Ink2, SKTextAlign.Center);
+        var lines = new List<string>();
+        using (var font = Font(22f, false))
         {
-            DrawImageFit(c, ProfileCatalog.BadgeAsset(region.Id, names[i]),
-                new SKRect(x, centreY - height / 2f, x + widths[i], centreY + height / 2f), BadgeAlpha(region, names[i]));
-            x += widths[i] + spacing;
+            var line = "";
+            foreach (var word in text.Split(' '))
+            {
+                var test = line.Length == 0 ? word : $"{line} {word}";
+                if (font.MeasureText(test) > 270f && line.Length > 0) { lines.Add(line); line = word; }
+                else line = test;
+            }
+            if (line.Length > 0) lines.Add(line);
+            for (var i = 0; i < Math.Min(3, lines.Count); i++) DrawText(c, lines[i], left + 15f, top + 64f + i * 28f, font, Ink2, SKTextAlign.Left);
         }
+        if (!shown.Owned) DrawText(c, "Pas encore obtenu", left + 237f, top + 134f, Font(20f, false), SKColor.Parse("#7A8A93"), SKTextAlign.Center);
     }
 
     // ── Touch: drag to scroll, tap a team slot to choose, hold to empty it ──
@@ -501,8 +520,22 @@ public sealed class RotomProfilePage : ContentPage
         var x = p.X / _scale;
         var y = (p.Y + _scrollY) / _scale;
         for (var i = 0; i < 6; i++)
-            if (x >= TeamX[i] && x <= TeamX[i] + 130 && y >= 484 && y <= 614) return i;
+            if (SlotRect(i).Contains(x, y)) return i;
         return -1;
+    }
+
+    private SKPoint ToDesign(SKPoint p) => new(p.X / _scale, (p.Y + _scrollY) / _scale);
+
+    private bool ExitAt(SKPoint p) => _exitRect.Contains(ToDesign(p));
+
+    private bool CardAt(SKPoint p) => CardTap.Contains(ToDesign(p));
+
+    private (SKRect Rect, string Region, int Index, bool Owned)? BadgeAt(SKPoint p)
+    {
+        var point = ToDesign(p);
+        foreach (var hit in _badgeHits)
+            if (hit.Rect.Contains(point)) return hit;
+        return null;
     }
 
     private (string Region, string Game)? GameAt(SKPoint p)
@@ -567,6 +600,10 @@ public sealed class RotomProfilePage : ContentPage
                     StartFling();
                 }
                 else if (!_holdFired && _pressSlot >= 0) _ = PickForSlotAsync(_pressSlot);
+                else if (!_holdFired && ExitAt(args.Location)) _ = Navigation.PopAsync();
+                else if (!_holdFired && BadgeAt(args.Location) is { } badge) _badge = _badge is { } open && open.Index == badge.Index && open.Region == badge.Region ? null : badge;
+                else if (!_holdFired && CardAt(args.Location)) _cardSlot = (_cardSlot + 1) % 6;
+                else if (_badge is not null) _badge = null;
                 else if (!_holdFired && GameAt(args.Location) is { } game) _ = OpenGameAsync(game.Region, game.Game);
                 break;
             case SKTouchAction.Cancelled:
