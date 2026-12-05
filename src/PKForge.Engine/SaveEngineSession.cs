@@ -1590,6 +1590,16 @@ public sealed class SaveEngineSession : ISaveEngineSession
                 case SAV5B2W2 b2w2: Bits("unys", b2w2.Misc.Badges, 2, 9, 3, 4, 5, 6, 10, 8); break;
                 case SAV6XY xy: Bits("kalos", xy.Badges); break;
                 case SAV6AO ao: Bits("hoenn", ao.Badges); break;
+                // Sun / Moon / Ultra: no badges, the eighteen Z-Crystals of the bag stand in for them (numbered as the profile pictures).
+                case SAV7 sav7:
+                    int[] crystals = [776, 782, 785, 783, 784, 788, 787, 789, 792, 777, 778, 780, 779, 786, 781, 790, 791, 793];
+                    foreach (var pouch in sav7.Inventory.Pouches)
+                        foreach (var item in pouch.Items)
+                        {
+                            var at = Array.IndexOf(crystals, item.Index);
+                            if (item.Count > 0 && at >= 0 && !owned.Contains($"alola/{at + 1:00}")) owned.Add($"alola/{at + 1:00}");
+                        }
+                    break;
             }
         }
         catch (Exception)

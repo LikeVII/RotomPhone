@@ -52,7 +52,7 @@ public static class ProfileBadges
         new("Badge Palustre", "Lovis · Verchamps (Eau)", "Le quatrième badge de la Ligue de Sinnoh.", "Permet Anti-Brume (Surf dans Platine). Obéissance jusqu’au niv. 50.", P("sinnoh", "water")),
         new("Badge Fantôme", "Kiméra · Unionpolis (Spectre)", "Le cinquième badge de la Ligue de Sinnoh.", "Permet Surf (Anti-Brume dans Platine).", P("sinnoh", "ghost")),
         new("Badge Mine", "Charles · Joliberges (Acier)", "Le sixième badge de la Ligue de Sinnoh.", "Permet d’utiliser Force. Obéissance jusqu’au niv. 70.", P("sinnoh", "steel")),
-        new("Badge Glaçon", "Gladys · Frimapic (Glace)", "Le septième badge de la Ligue de Sinnoh.", "Permet d’utiliser Escalade.", null),
+        new("Badge Glaçon", "Gladys · Frimapic (Glace)", "Le septième badge de la Ligue de Sinnoh.", "Permet d’utiliser Escalade.", P("sinnoh", "ice")),
         new("Badge Phare", "Tanguy · Rivamar (Électrik)", "Le huitième badge de la Ligue de Sinnoh.", "Tous les Pokémon vous obéissent. Permet d’utiliser Cascade.", P("sinnoh", "electric")),
     ];
 
@@ -107,13 +107,14 @@ public static class ProfileBadges
     }
 
     // Alola has no badges: the eighteen Z-Crystals, in the order of the pictures.
-    private static readonly (string Type, string Fr, string Portrait)[] Crystals =
+    private static readonly (string Fr, string Portrait, string Giver)[] Crystals =
     [
-        ("normal", "Normal", "normal"), ("fighting", "Combat", "fighting"), ("flying", "Vol", "flying"), ("poison", "Poison", "poison"),
-        ("ground", "Sol", "ground"), ("rock", "Roche", "rock"), ("bug", "Insecte", "bug"), ("ghost", "Spectre", "ghost"),
-        ("steel", "Acier", "steel"), ("fire", "Feu", "fire"), ("water", "Eau", "water"), ("grass", "Plante", "grass"),
-        ("electric", "Électrik", "electric"), ("psychic", "Psy", ""), ("ice", "Glace", ""), ("dragon", "Dragon", ""),
-        ("dark", "Ténèbres", "dark"), ("fairy", "Fée", "fairy"),
+        ("Normal", "normal", "Althéo · Capitaine d’épreuve"), ("Combat", "fighting", "Hala · Kahuna de Mele-Mele"), ("Vol", "flying", "Cristal Z d’Alola"),
+        ("Poison", "poison", "Plumeria · Team Skull"), ("Sol", "ground", "Hapu · Kahuna de Poni"), ("Roche", "rock", "Olivia · Kahuna d’Akala"),
+        ("Insecte", "bug", "Guzma · Team Skull"), ("Spectre", "ghost", "Margie · Capitaine d’épreuve"), ("Acier", "steel", "Cristal Z d’Alola"),
+        ("Feu", "fire", "Kiawe · Capitaine d’épreuve"), ("Eau", "water", "Néphie · Capitaine d’épreuve"), ("Plante", "grass", "Barbara · Capitaine d’épreuve"),
+        ("Électrik", "electric", "Chrys · Capitaine d’épreuve"), ("Psy", "", "Cristal Z d’Alola"), ("Glace", "", "Cristal Z d’Alola"),
+        ("Dragon", "", "Cristal Z d’Alola"), ("Ténèbres", "dark", "Nanu · Kahuna d’Ula-Ula"), ("Fée", "fairy", "Oléa · Capitaine d’épreuve"),
     ];
 
     private static readonly string[] Paldea =
@@ -139,8 +140,8 @@ public static class ProfileBadges
             case "galar": return Galar(index, shield);
             case "alola":
                 if (index < 0 || index >= Crystals.Length) return null;
-                var (_, fr, portrait) = Crystals[index];
-                return new($"Cristal Z {fr}", "Cristal Z d’Alola", $"Permet de lancer une capacité Z de type {fr} à Alola.", "Remplace les badges : se gagne en relevant les épreuves de l’archipel.", portrait.Length == 0 ? null : P("alola", portrait));
+                var (fr, portrait, giver) = Crystals[index];
+                return new($"Cristal Z {fr}", giver, $"Permet de lancer une capacité Z de type {fr} à Alola.", "Remplace les badges : se gagne en relevant les épreuves de l’archipel.", portrait.Length == 0 ? null : P("alola", portrait));
             case "paldea":
                 if (index < 8)
                 {

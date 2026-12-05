@@ -683,7 +683,7 @@ public sealed class RotomProfilePage : ContentPage
         DrawImage(c, image, dest);
         for (var i = 0; i < GalarPieces.Length; i++)
         {
-            var key = (i + 1).ToString();
+            var key = $"{i + 1:00}";
             var owned = BadgeOwned("galar", key);
             using var path = new SKPath();
             path.MoveTo(origin.X + GalarPieces[i][0].X * scale, origin.Y + GalarPieces[i][0].Y * scale);
@@ -770,16 +770,18 @@ public sealed class RotomProfilePage : ContentPage
         var left = (DesignW - WindowW) / 2f;
         var top = anchor.Top - WindowH - 16f >= 20f ? anchor.Top - WindowH - 16f : anchor.Bottom + 16f;
         top = Math.Clamp(top, 20f, ContentH - WindowH - 20f);
-        Draw(c, "badge_window", new SKRect(left, top, left + WindowW, top + WindowH));
+        var box = new SKRect(left, top, left + WindowW, top + WindowH);
+        using (var back = new SKPaint { Color = SKColor.Parse("#595959").WithAlpha(191), IsAntialias = true }) c.DrawRoundRect(box, 40f, 40f, back);
+
+        // The leader's portrait sits at the right, centred on the window.
+        var hasPortrait = info.Portrait is not null;
+        if (hasPortrait && RotomAssets.Get(info.Portrait!) is { } portrait)
+            DrawFit(c, portrait, new SKRect(box.Right - 280f, box.MidY - 105f, box.Right - 28f, box.MidY + 105f), false);
 
         var x0 = left + 36f;
-        if (info.Portrait is not null && RotomAssets.Get(info.Portrait) is { } portrait)
-        {
-            DrawFit(c, portrait, new SKRect(left + 24f, top + 28f, left + 264f, top + 28f + 210f), false);
-            x0 = left + 296f;
-        }
-        else if (info.Portrait is not null) x0 = left + 296f;
-        var width = left + WindowW - 30f - x0;
+        var rightEdge = box.Right - (hasPortrait ? 310f : 30f);
+        var width = rightEdge - x0;
+        var white = SKColors.White;
 
         if (RotomAssets.Get(BadgeIcon(shown.Region, shown.Index)) is { } icon)
         {
@@ -791,24 +793,23 @@ public sealed class RotomProfilePage : ContentPage
             x0 += 100f;
             width -= 100f;
         }
-        using (var font = Font(FitSize(info.Name, width, 40f, 22))) DrawText(c, info.Name, x0, top + 50f, font, Ink2, SKTextAlign.Left);
-        using (var font = Font(FitSize(info.Leader, width, 26f, 15), false)) DrawText(c, info.Leader, x0, top + 90f, font, SKColor.Parse("#5A6A73"), SKTextAlign.Left);
+        using (var font = Font(FitSize(info.Name, width, 40f, 22))) DrawText(c, info.Name, x0, top + 50f, font, white, SKTextAlign.Left);
+        using (var font = Font(FitSize(info.Leader, width, 26f, 15), false)) DrawText(c, info.Leader, x0, top + 90f, font, SKColor.Parse("#E4E4E4"), SKTextAlign.Left);
 
-        // The text under the title may use the whole width.
-        var bodyX = left + (info.Portrait is not null ? 296f : 36f);
-        var bodyW = left + WindowW - 30f - bodyX;
+        var bodyX = left + 36f;
+        var bodyW = rightEdge - bodyX;
         var y = top + 148f;
         using var body = Font(25f, false);
         foreach (var line in Wrap(info.Text, body, bodyW))
         {
-            DrawText(c, line, bodyX, y, body, Ink2, SKTextAlign.Left);
+            DrawText(c, line, bodyX, y, body, white, SKTextAlign.Left);
             y += 31f;
         }
         y += 8f;
         using var bonus = Font(25f);
         foreach (var line in Wrap(info.Bonus, bonus, bodyW).Take(4))
         {
-            DrawText(c, line, bodyX, y, bonus, SKColor.Parse("#B0482A"), SKTextAlign.Left);
+            DrawText(c, line, bodyX, y, bonus, white, SKTextAlign.Left);
             y += 31f;
         }
     }
