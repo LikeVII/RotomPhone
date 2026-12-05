@@ -773,10 +773,21 @@ public sealed class RotomProfilePage : ContentPage
         var box = new SKRect(left, top, left + WindowW, top + WindowH);
         using (var back = new SKPaint { Color = SKColor.Parse("#595959").WithAlpha(191), IsAntialias = true }) c.DrawRoundRect(box, 40f, 40f, back);
 
-        // The leader's portrait sits at the right, centred on the window.
+        // "Name · City (Type)": the city and the type stay under the badge name, the leader's name goes under the portrait.
+        var split = info.Leader.IndexOf(" · ", StringComparison.Ordinal);
+        var leaderName = split > 0 ? info.Leader[..split] : "";
+        var place = split > 0 ? info.Leader[(split + 3)..] : info.Leader;
+
+        // The leader's portrait sits at the right, centred, with his name under it.
         var hasPortrait = info.Portrait is not null;
-        if (hasPortrait && RotomAssets.Get(info.Portrait!) is { } portrait)
-            DrawFit(c, portrait, new SKRect(box.Right - 280f, box.MidY - 105f, box.Right - 28f, box.MidY + 105f), false);
+        if (hasPortrait)
+        {
+            var centre = box.Right - 154f;
+            if (RotomAssets.Get(info.Portrait!) is { } portrait)
+                DrawFit(c, portrait, new SKRect(centre - 126f, top + 36f, centre + 126f, top + 36f + 220f), false);
+            if (leaderName.Length > 0)
+                using (var font = Font(FitSize(leaderName, 270f, 28f, 16))) DrawText(c, leaderName, centre, top + 288f, font, SKColors.White, SKTextAlign.Center);
+        }
 
         var x0 = left + 36f;
         var rightEdge = box.Right - (hasPortrait ? 310f : 30f);
@@ -794,7 +805,7 @@ public sealed class RotomProfilePage : ContentPage
             width -= 100f;
         }
         using (var font = Font(FitSize(info.Name, width, 40f, 22))) DrawText(c, info.Name, x0, top + 50f, font, white, SKTextAlign.Left);
-        using (var font = Font(FitSize(info.Leader, width, 26f, 15), false)) DrawText(c, info.Leader, x0, top + 90f, font, SKColor.Parse("#E4E4E4"), SKTextAlign.Left);
+        using (var font = Font(FitSize(place, width, 26f, 15), false)) DrawText(c, place, x0, top + 90f, font, SKColor.Parse("#E4E4E4"), SKTextAlign.Left);
 
         var bodyX = left + 36f;
         var bodyW = rightEdge - bodyX;

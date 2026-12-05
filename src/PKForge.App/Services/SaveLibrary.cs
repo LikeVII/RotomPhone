@@ -121,8 +121,8 @@ public sealed class SaveLibrary(ISaveEngine engine)
         var changed = false;
         for (var i = 0; i < entries.Count; i++)
         {
-            // Alola saves imported before their Z-Crystals were read are read again.
-            if (entries[i].Badges is { } known && !(known.Length == 0 && entries[i].Region == "alola")) continue;
+            // Saves of games whose badges were not read yet (Z-Crystals, Galar, Paldea) are read again.
+            if (entries[i].Badges is { } known && !(known.Length == 0 && entries[i].Region is "alola" or "galar" or "paldea")) continue;
             string[] badges = [];
             try
             {

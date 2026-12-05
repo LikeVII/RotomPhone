@@ -111,7 +111,7 @@ public static class ProfileCatalog
     public static bool BadgesReadable(string region, string game) => region switch
     {
         "kanto" => game is not ("letsgo_pikachu" or "letsgo_eevee"),
-        "johto" or "hoenn" or "unys" or "kalos" => true,
+        "johto" or "hoenn" or "unys" or "kalos" or "alola" or "galar" or "paldea" => true,
         "sinnoh" => game is not ("brilliantdiamond" or "shiningpearl"),
         _ => false,
     };
