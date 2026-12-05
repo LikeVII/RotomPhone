@@ -48,7 +48,7 @@ public static class ProfileCatalog
             Numbered(18), BadgeStyle.Zigzag, 449, 99),
         new("galar", "Pokédex de Galar",
             [new("sword", [GV.SW]), new("shield", [GV.SH])],
-            Numbered(7), BadgeStyle.Pair, 523, 168),
+            Numbered(8), BadgeStyle.Pair, 523, 168),
         new("hisui", "Pokédex de Hisui",
             [new("arceus", [GV.PLA])],
             [], BadgeStyle.None, 449, 99),
@@ -74,7 +74,7 @@ public static class ProfileCatalog
     private static readonly string[] AlolaFiles =
         ["normal", "fighting", "flying", "poison", "sol", "rock", "insect", "ghost", "steel", "fire", "waterr", "plante", "electric", "psychic", "ice", "dragon", "dark", "fairy"];
 
-    private static readonly string[] GalarFiles = ["4_1", "4_2", "5", "6_1", "6_2", "7", "8"];
+    private static readonly string[] GalarFiles = ["1", "2", "3", "4_1", "5", "6_1", "7", "8"];
 
     private static readonly (string Region, int From, int To)[] Ranges =
     [
@@ -163,6 +163,8 @@ public static class ProfileCatalog
         foreach (var region in new[] { "kanto", "johto", "hoenn", "sinnoh", "unys", "kalos", "alola", "galar", "paldea", "go" }) yield return $"rotomphone/profile/profile_socle_{region}.png";
         yield return "rotomphone/shell/menu_close_button.png";
         yield return GameAsset("go", "go");
+        yield return "rotomphone/profile/profile_badge_galar_sword.png";
+        yield return "rotomphone/profile/profile_badge_galar_shield.png";
         foreach (var region in Regions)
         {
             foreach (var game in region.Games) yield return GameAsset(region.Id, game.Id);
@@ -210,7 +212,6 @@ public static class ProfileStats
                 continue;
             }
             if (ProfileCatalog.Origin(gv) is not { } origin) continue;
-            games.Add($"{origin.Region}/{origin.Game}");
             if (ProfileCatalog.InDex(origin.Region, entry.Info.Species)) sets[origin.Region].Add(entry.Info.Species);
         }
         var quick = Quick(all, name);
