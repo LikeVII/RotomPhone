@@ -55,7 +55,7 @@ import urllib.request
 import urllib.robotparser
 from pathlib import Path
 
-ALLOWED_HOSTS = {"raw.githubusercontent.com", "www.serebii.net", "www.spriters-resource.com"}
+ALLOWED_HOSTS = {"raw.githubusercontent.com", "www.serebii.net", "www.spriters-resource.com", "bulbapedia.bulbagarden.net", "archives.bulbagarden.net", "www.deviantart.com", "pokemon.fandom.com", "www.pokepedia.fr", "www.pokepedia.fr"}
 MAX_BYTES = 8 * 1024 * 1024
 OUT_DIR = Path(__file__).resolve().parent / "rotomphone_art"
 USER_AGENT = "RotomPhone-student-project/1.0 (personal use; slow, one file at a time)"
@@ -234,8 +234,27 @@ def main():
     ap.add_argument("--spriters-url", dest="spriters", help="a game page of The Spriters Resource")
     ap.add_argument("--limit", type=int, default=150, help="most new files per run (default 150)")
     ap.add_argument("--dry-run", action="store_true", help="only show what would be downloaded")
+    ap.add_argument("--probe", nargs="+", help="only look at these pages and report what is reachable (no download)")
     ap.add_argument("--test", action="store_true", help="try only 3 files, to check an address works")
     args = ap.parse_args()
+
+    if args.probe:
+        for url in args.probe:
+            try:
+                data = fetch(url, max_bytes=3 * 1024 * 1024)
+            except Exception as error:
+                print(f"PROBE {url}\n  FAILED: {error}")
+                continue
+            if data is None:
+                print(f"PROBE {url}\n  404")
+                continue
+            html = data.decode("utf-8", "replace")
+            imgs = re.findall(r'(?:src|href|data-src)="([^"]+\.(?:png|jpg|jpeg|webp))"', html, re.I)
+            assets = re.findall(r'/asset/(\d+)/', html)
+            print(f"PROBE {url}\n  OK {len(data)} bytes, {len(imgs)} image links, {len(set(assets))} spriters assets")
+            for i in imgs[:8]:
+                print("   ", i)
+        return 0
 
     if args.list or not (args.chosen or args.spriters):
         for key, (description, *_rest) in SETS.items():

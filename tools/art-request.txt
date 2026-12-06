@@ -1,1 +1,1 @@
---set serebii-sv --limit 1100
+--probe https://bulbapedia.bulbagarden.net/wiki/List_of_Pok%C3%A9mon_with_form_differences https://www.deviantart.com/rattafratz/gallery/all https://www.spriters-resource.com/3ds/pokemonsunmoon/ https://www.spriters-resource.com/3ds/pokemonultrasunultramoon/ https://www.spriters-resource.com/nintendo_switch/pokemonlegendsarceus/ https://www.spriters-resource.com/nintendo_switch/pokemonlegendsza/ https://www.serebii.net/scarletviolet/pokemon/new/906.png https://www.serebii.net/pokearth/
