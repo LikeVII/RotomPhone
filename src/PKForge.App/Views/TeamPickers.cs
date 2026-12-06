@@ -1,0 +1,161 @@
+using System.Globalization;
+using System.Text;
+using PKForge.App.Services;
+using PKForge.Domain;
+
+namespace PKForge.App.Views;
+
+/// <summary>
+/// Choosing a Pokémon for a team: the new Pokédex page with every form shown, one tap picks.
+/// A button at the bottom opens the boxes instead (the Pokémon is only read, never taken out).
+/// </summary>
+public sealed class TeamDexPickPage : ContentPage
+{
+    private readonly IBankService _bank;
+    private readonly ISpriteService _sprites;
+    private readonly Action<DexCard?, BankEntry?> _picked;
+    private readonly PokedexView _dex;
+    private readonly Grid _root;
+    private PokedexPanel? _search;
+    private bool _closeOnAppear;
+
+    public TeamDexPickPage(IBankService bank, ISpriteService sprites, Action<DexCard?, BankEntry?> picked)
+    {
+        _bank = bank;
+        _sprites = sprites;
+        _picked = picked;
+        BackgroundColor = Color.FromArgb("#E5435F");
+        SafeAreaEdges = SafeAreaEdges.None;
+        NavigationPage.SetHasNavigationBar(this, false);
+
+        _dex = new PokedexView(bank)
+        {
+            PickCard = card =>
+            {
+                _picked(card, null);
+                _ = Navigation.PopAsync();
+            },
+        };
+        _dex.Query.ShowForms = true;
+        _dex.Rebuild();
+
+        var bar = new HorizontalStackLayout { Spacing = 12, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.End, Margin = new Thickness(0, 0, 0, 28) };
+        bar.Add(BarButton("Retour", () => _ = Navigation.PopAsync()));
+        bar.Add(BarButton("Rechercher", OpenSearch));
+        bar.Add(BarButton("Mes boîtes", () => _ = OpenBoxesAsync()));
+        _root = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { _dex, bar } };
+        Content = _root;
+    }
+
+    private static Button BarButton(string text, Action tapped)
+    {
+        var button = new Button { Text = text, TextColor = Colors.White, FontSize = 16, BackgroundColor = Color.FromArgb("#CC1E1E2E"), CornerRadius = 22, Padding = new Thickness(18, 0), HeightRequest = 44 };
+        button.Clicked += (_, _) => tapped();
+        return button;
+    }
+
+    private void OpenSearch()
+    {
+        if (_search is null)
+        {
+            _search = new PokedexPanel(_dex.Query, DexPanelMode.Search, _dex.Rebuild);
+            _root.Add(_search);
+        }
+        _search.Open();
+    }
+
+    private async Task OpenBoxesAsync()
+    {
+        var page = new TeamPickPage(_bank, _sprites, entry =>
+        {
+            _picked(null, entry);
+            _closeOnAppear = true;
+        });
+        await Navigation.PushAsync(page);
+    }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        if (_closeOnAppear) { _closeOnAppear = false; _ = Navigation.PopAsync(); return; }
+        _dex.Refresh();
+    }
+
+    protected override void OnDisappearing()
+    {
+        _dex.Pause();
+        base.OnDisappearing();
+    }
+}
+
+/// <summary>Type a few letters, the closest names show up (moves, abilities, items, natures); tap one to choose it.</summary>
+public sealed class TeamSearchPage : ContentPage
+{
+    private readonly IReadOnlyList<(int Id, string Name)> _items;
+    private readonly IReadOnlyList<(int Id, string Name)> _suggested;
+    private readonly Action<int> _picked;
+    private readonly VerticalStackLayout _results = new() { Spacing = 0 };
+
+    public TeamSearchPage(string title, IReadOnlyList<(int Id, string Name)> items, IReadOnlyList<(int Id, string Name)> suggested, Action<int> picked)
+    {
+        _items = items;
+        _suggested = suggested;
+        _picked = picked;
+        BackgroundColor = Color.FromArgb("#1B8FB0");
+        SafeAreaEdges = SafeAreaEdges.Container;
+        NavigationPage.SetHasNavigationBar(this, false);
+
+        var entry = new Entry { Placeholder = $"{title}…", PlaceholderColor = Color.FromArgb("#B8E6F2"), TextColor = Colors.White, FontSize = 20, BackgroundColor = Color.FromArgb("#33FFFFFF"), HeightRequest = 52, Margin = new Thickness(16, 16, 16, 8) };
+        entry.TextChanged += (_, e) => Fill(e.NewTextValue ?? "");
+        var back = new Button { Text = "Annuler", TextColor = Colors.White, BackgroundColor = Color.FromArgb("#33000000"), HeightRequest = 48, Margin = new Thickness(16, 8, 16, 16), CornerRadius = 24 };
+        back.Clicked += (_, _) => _ = Navigation.PopAsync();
+        var grid = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) } };
+        grid.Add(entry, 0, 0);
+        grid.Add(new ScrollView { Content = _results }, 0, 1);
+        grid.Add(back, 0, 2);
+        Content = grid;
+        Fill("");
+        Loaded += (_, _) => entry.Focus();
+    }
+
+    private static string Fold(string text)
+    {
+        var decomposed = text.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        foreach (var ch in decomposed)
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark) sb.Append(char.ToLowerInvariant(ch));
+        return sb.ToString();
+    }
+
+    private void Fill(string text)
+    {
+        _results.Clear();
+        var query = Fold(text.Trim());
+        IEnumerable<(int Id, string Name)> shown;
+        if (query.Length == 0) shown = _suggested.Count > 0 ? _suggested : _items.Take(40);
+        else
+        {
+            shown = _items
+                .Select(i => (Item: i, Folded: Fold(i.Name)))
+                .Where(x => x.Folded.Contains(query, StringComparison.Ordinal))
+                .OrderBy(x => x.Folded.StartsWith(query, StringComparison.Ordinal) ? 0 : 1)
+                .ThenBy(x => x.Folded.Length)
+                .Select(x => x.Item)
+                .Take(40);
+        }
+        foreach (var (id, name) in shown)
+        {
+            var label = new Label { Text = name, TextColor = Colors.White, FontSize = 20, Padding = new Thickness(24, 14) };
+            var tap = new TapGestureRecognizer();
+            var chosen = id;
+            tap.Tapped += (_, _) =>
+            {
+                _picked(chosen);
+                _ = Navigation.PopAsync();
+            };
+            label.GestureRecognizers.Add(tap);
+            _results.Add(label);
+        }
+        if (_results.Count == 0) _results.Add(new Label { Text = "Aucun résultat", TextColor = Colors.White, Padding = new Thickness(24, 14) });
+    }
+}

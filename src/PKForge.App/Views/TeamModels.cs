@@ -18,6 +18,8 @@ public sealed class TeamMember
     public int Species { get; set; }
     public int Form { get; set; }
     public bool Shiny { get; set; }
+    /// <summary>The Pokédex picture id of the form (0 = the species itself).</summary>
+    public int ArtId { get; set; }
     public int Gender { get; set; } = 2;
     public string Nickname { get; set; } = "";
     public int Nature { get; set; } = -1;
@@ -93,9 +95,11 @@ public static class TeamStore
     /// <summary>The frames that exist as pictures, in the order the choice list shows them.</summary>
     public static readonly (string Id, string Label)[] Frames =
     [
-        ("kanto", "Kanto (Let's Go)"), ("kanto_og", "Kanto (Rouge/Bleu)"), ("johto", "Johto"), ("johto_og", "Johto (Or/Argent)"),
-        ("johto_remake", "Johto (HGSS)"), ("hoenn", "Hoenn"), ("hoenn_og", "Hoenn (Rubis/Saphir)"), ("sinnoh", "Sinnoh"),
-        ("unys", "Unys"), ("kalos", "Kalos"), ("illumis", "Illumis"), ("paldea", "Paldea"),
+        ("kanto", "Kanto (Let's Go)"), ("kanto_og", "Kanto (Rouge/Bleu)"), ("kanto_remake", "Kanto (Rouge Feu/Vert Feuille)"),
+        ("johto", "Johto"), ("johto_og", "Johto (Or/Argent)"), ("johto_remake", "Johto (HGSS)"),
+        ("hoenn", "Hoenn"), ("hoenn_og", "Hoenn (Rubis/Saphir)"), ("sinnoh", "Sinnoh"), ("sinnoh_og", "Sinnoh (Diamant/Perle)"),
+        ("unys", "Unys"), ("kalos", "Kalos"), ("illumis", "Illumis"), ("alola", "Alola"), ("alola_og", "Alola (Soleil/Lune)"),
+        ("galar", "Galar"), ("paldea", "Paldea"),
     ];
 }
 

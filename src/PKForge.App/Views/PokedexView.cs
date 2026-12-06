@@ -191,6 +191,9 @@ public sealed class PokedexView : SKCanvasView
     /// <summary>A card was tapped (the Pokémon page opens from here).</summary>
     public Action<IReadOnlyList<DexLine>, int, string>? OpenEntry { get; set; }
 
+    /// <summary>When set, a tap on a card hands the card to this instead of opening its page (the team builder picks a Pokémon this way).</summary>
+    public Action<DexCard>? PickCard { get; set; }
+
     public Action? DragBegan { get; set; }
 
     public Action<double>? DragMoved { get; set; }
@@ -519,7 +522,8 @@ public sealed class PokedexView : SKCanvasView
                 else if (!cancelled && !_moved && _pressIndex >= 0 && _pressIndex < _cards.Count)
                 {
                     try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
-                    OpenEntry?.Invoke(_list, _cards[_pressIndex].LineIndex, _cards[_pressIndex].Slug);
+                    if (PickCard is { } pick) pick(_cards[_pressIndex]);
+                    else OpenEntry?.Invoke(_list, _cards[_pressIndex].LineIndex, _cards[_pressIndex].Slug);
                 }
                 break;
             }
