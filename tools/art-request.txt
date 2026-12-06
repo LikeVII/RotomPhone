@@ -1,1 +1,1 @@
---set serebii-sv --test
+--set serebii-la --test
