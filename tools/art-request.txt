@@ -1,1 +1,1 @@
---set serebii-la --test
+--spriters-url https://www.spriters-resource.com/3ds/pokemonultrasunultramoon/ --test
