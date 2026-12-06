@@ -1,1 +1,1 @@
---set official-artwork --limit 3
+--set official-artwork --limit 2000
