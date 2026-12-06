@@ -102,7 +102,7 @@ public sealed class TeamSearchPage : ContentPage
         _suggested = suggested;
         _picked = picked;
         BackgroundColor = Color.FromArgb("#1B8FB0");
-        SafeAreaEdges = SafeAreaEdges.Container;
+        SafeAreaEdges = SafeAreaEdges.Default;
         NavigationPage.SetHasNavigationBar(this, false);
 
         var entry = new Entry { Placeholder = $"{title}…", PlaceholderColor = Color.FromArgb("#B8E6F2"), TextColor = Colors.White, FontSize = 20, BackgroundColor = Color.FromArgb("#33FFFFFF"), HeightRequest = 52, Margin = new Thickness(16, 16, 16, 8) };

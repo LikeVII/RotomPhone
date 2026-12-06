@@ -848,7 +848,7 @@ public sealed class RotomTeamsPage : ContentPage
                 case "Talent": m.Ability = id; break;
                 case "Objet": m.Item = id; break;
                 default:
-                    var type = id > 0 && id <= ushort.MaxValue ? MoveInfo.GetType((ushort)id, EntityContext.Gen9) : -1;
+                    var type = id > 0 && id <= ushort.MaxValue ? PKHeX.Core.MoveInfo.GetType((ushort)id, EntityContext.Gen9) : -1;
                     var entry = new TeamMove { Id = id, Type = type };
                     if (move < m.Moves.Count) m.Moves[move] = entry; else m.Moves.Add(entry);
                     break;
