@@ -112,6 +112,7 @@ public static class MauiProgram
         builder.Services.AddTransient<MainShellPage>();
         builder.Services.AddTransient<RotomIntroPage>();
         builder.Services.AddTransient<RotomProfilePage>();
+        builder.Services.AddTransient<RotomTeamsPage>();
         builder.Services.AddTransient<ShinyHuntPage>();
         builder.Services.AddSingleton<SaveLibrary>();
         builder.Services.AddTransient<SecondScreenBoxPage>();

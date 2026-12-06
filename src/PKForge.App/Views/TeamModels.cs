@@ -1,0 +1,209 @@
+using System.Text;
+using System.Text.Json;
+using PKHeX.Core;
+using PKForge.Domain;
+
+namespace PKForge.App.Views;
+
+/// <summary>One move of a team Pokémon: its id and type (-1 when the type is not known).</summary>
+public sealed class TeamMove
+{
+    public int Id { get; set; }
+    public int Type { get; set; } = -1;
+}
+
+/// <summary>A Pokémon of a team, copied (not linked) from a box Pokémon: the team keeps what it was when it was added.</summary>
+public sealed class TeamMember
+{
+    public int Species { get; set; }
+    public int Form { get; set; }
+    public bool Shiny { get; set; }
+    public int Gender { get; set; } = 2;
+    public string Nickname { get; set; } = "";
+    public int Nature { get; set; } = -1;
+    public int Ability { get; set; }
+    public int Item { get; set; }
+    public List<int> Types { get; set; } = [];
+    public List<TeamMove> Moves { get; set; } = [];
+    public int[] Evs { get; set; } = new int[6];
+    public int[] Ivs { get; set; } = [31, 31, 31, 31, 31, 31];
+
+    public SpriteLook Look => new(Species, Form, Shiny, default);
+
+    public static TeamMember From(MonSummary s) => new()
+    {
+        Species = s.Species,
+        Form = s.Form,
+        Shiny = s.IsShiny,
+        Gender = s.Gender,
+        Nickname = s.Nickname ?? "",
+        Nature = s.Nature ?? -1,
+        Ability = s.Ability ?? 0,
+        Item = s.HeldItem,
+        Types = s.Types.ToList(),
+        Moves = s.Moves.Where(m => m.Id > 0).Take(4).Select(m => new TeamMove { Id = m.Id, Type = m.Type }).ToList(),
+        Evs = s.EVs.Take(6).Concat(new int[6]).Take(6).ToArray(),
+        Ivs = s.IVs.Take(6).Concat(new[] { 31, 31, 31, 31, 31, 31 }).Take(6).ToArray(),
+    };
+}
+
+public sealed class TeamData
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "Nouvelle équipe";
+    /// <summary>The picture behind the team (kanto, johto_og...), empty until one is chosen.</summary>
+    public string Frame { get; set; } = "";
+    public List<TeamMember?> Members { get; set; } = [null, null, null, null, null, null];
+
+    public TeamData Clone() => JsonSerializer.Deserialize<TeamData>(JsonSerializer.Serialize(this))!;
+    public string Snapshot() => JsonSerializer.Serialize(this);
+}
+
+/// <summary>The saved teams, kept as text in the app preferences.</summary>
+public static class TeamStore
+{
+    private const string Key = "rotom_teams_v2";
+
+    public static List<TeamData> Load()
+    {
+        try
+        {
+            var text = Preferences.Default.Get(Key, "");
+            if (string.IsNullOrWhiteSpace(text)) return [];
+            var list = JsonSerializer.Deserialize<List<TeamData>>(text) ?? [];
+            foreach (var team in list)
+            {
+                while (team.Members.Count < 6) team.Members.Add(null);
+                if (team.Members.Count > 6) team.Members.RemoveRange(6, team.Members.Count - 6);
+            }
+            return list;
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    public static void Save(IReadOnlyList<TeamData> teams)
+    {
+        try { Preferences.Default.Set(Key, JsonSerializer.Serialize(teams)); }
+        catch (Exception) { /* the teams are just not remembered */ }
+    }
+
+    /// <summary>The frames that exist as pictures, in the order the choice list shows them.</summary>
+    public static readonly (string Id, string Label)[] Frames =
+    [
+        ("kanto", "Kanto (Let's Go)"), ("kanto_og", "Kanto (Rouge/Bleu)"), ("johto", "Johto"), ("johto_og", "Johto (Or/Argent)"),
+        ("johto_remake", "Johto (HGSS)"), ("hoenn", "Hoenn"), ("hoenn_og", "Hoenn (Rubis/Saphir)"), ("sinnoh", "Sinnoh"),
+        ("unys", "Unys"), ("kalos", "Kalos"), ("illumis", "Illumis"), ("paldea", "Paldea"),
+    ];
+}
+
+/// <summary>Pokémon Showdown text: export a team, read one back.</summary>
+public static class TeamShowdown
+{
+    private static readonly string[] StatNames = ["HP", "Atk", "Def", "SpA", "SpD", "Spe"];
+    private static GameStrings En => GameInfo.GetStrings("en");
+
+    public static string Export(TeamData team)
+    {
+        var en = En;
+        var text = new StringBuilder();
+        foreach (var m in team.Members.Where(x => x is not null).Cast<TeamMember>())
+        {
+            var species = Name(en.specieslist, m.Species);
+            text.Append(m.Nickname.Length > 0 && m.Nickname != species ? $"{m.Nickname} ({species})" : species);
+            if (m.Gender == 0) text.Append(" (M)");
+            else if (m.Gender == 1) text.Append(" (F)");
+            if (m.Item > 0) text.Append(" @ ").Append(Name(en.itemlist, m.Item));
+            text.AppendLine();
+            if (m.Ability > 0) text.AppendLine($"Ability: {Name(en.abilitylist, m.Ability)}");
+            if (m.Shiny) text.AppendLine("Shiny: Yes");
+            var evs = Parts(m.Evs, 0);
+            if (evs.Length > 0) text.AppendLine($"EVs: {evs}");
+            if (m.Nature >= 0) text.AppendLine($"{Name(en.natures, m.Nature)} Nature");
+            var ivs = Parts(m.Ivs, 31);
+            if (ivs.Length > 0) text.AppendLine($"IVs: {ivs}");
+            foreach (var move in m.Moves) text.AppendLine($"- {Name(en.movelist, move.Id)}");
+            text.AppendLine();
+        }
+        return text.ToString().TrimEnd();
+    }
+
+    private static string Name(string[] list, int index) => index >= 0 && index < list.Length ? list[index] : "";
+
+    private static string Parts(int[] values, int skip) =>
+        string.Join(" / ", values.Select((v, i) => (v, i)).Where(x => x.v != skip).Select(x => $"{x.v} {StatNames[x.i]}"));
+
+    /// <summary>Reads up to six Pokémon from Showdown text. Returns how many were read.</summary>
+    public static int Import(string text, TeamData team)
+    {
+        var en = En;
+        var blocks = text.Replace("\r", "").Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var read = 0;
+        foreach (var block in blocks)
+        {
+            if (read >= 6) break;
+            var member = ParseBlock(block, en);
+            if (member is null) continue;
+            team.Members[read++] = member;
+        }
+        return read;
+    }
+
+    private static TeamMember? ParseBlock(string block, GameStrings en)
+    {
+        var lines = block.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length == 0) return null;
+        var first = lines[0];
+        string? item = null;
+        var at = first.IndexOf(" @ ", StringComparison.Ordinal);
+        if (at >= 0) { item = first[(at + 3)..].Trim(); first = first[..at]; }
+        var member = new TeamMember();
+        if (first.EndsWith(" (M)", StringComparison.Ordinal)) { member.Gender = 0; first = first[..^4]; }
+        else if (first.EndsWith(" (F)", StringComparison.Ordinal)) { member.Gender = 1; first = first[..^4]; }
+        string speciesText = first.Trim();
+        var open = first.LastIndexOf('(');
+        if (open > 0 && first.EndsWith(')'))
+        {
+            var inside = first[(open + 1)..^1];
+            if (Find(en.specieslist, inside) > 0) { member.Nickname = first[..open].Trim(); speciesText = inside; }
+        }
+        member.Species = Find(en.specieslist, speciesText);
+        if (member.Species <= 0) return null;
+        if (item is not null) member.Item = Math.Max(0, Find(en.itemlist, item));
+        foreach (var line in lines.Skip(1))
+        {
+            if (line.StartsWith("Ability:", StringComparison.OrdinalIgnoreCase)) member.Ability = Math.Max(0, Find(en.abilitylist, line[8..].Trim()));
+            else if (line.StartsWith("Shiny:", StringComparison.OrdinalIgnoreCase)) member.Shiny = line.Contains("Yes", StringComparison.OrdinalIgnoreCase);
+            else if (line.StartsWith("EVs:", StringComparison.OrdinalIgnoreCase)) ReadStats(line[4..], member.Evs);
+            else if (line.StartsWith("IVs:", StringComparison.OrdinalIgnoreCase)) ReadStats(line[4..], member.Ivs);
+            else if (line.EndsWith(" Nature", StringComparison.OrdinalIgnoreCase)) member.Nature = Find(en.natures, line[..^7].Trim());
+            else if (line.StartsWith('-') && member.Moves.Count < 4)
+            {
+                var move = Find(en.movelist, line[1..].Trim());
+                if (move > 0) member.Moves.Add(new TeamMove { Id = move });
+            }
+        }
+        return member;
+    }
+
+    private static void ReadStats(string text, int[] target)
+    {
+        foreach (var part in text.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var pieces = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (pieces.Length != 2 || !int.TryParse(pieces[0], out var value)) continue;
+            var index = Array.FindIndex(StatNames, s => s.Equals(pieces[1], StringComparison.OrdinalIgnoreCase));
+            if (index >= 0) target[index] = value;
+        }
+    }
+
+    /// <summary>The index of a name in a list (ignoring case), or -1.</summary>
+    public static int Find(string[] list, string name)
+    {
+        for (var i = 0; i < list.Length; i++)
+            if (list[i].Length > 0 && list[i].Equals(name, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+}

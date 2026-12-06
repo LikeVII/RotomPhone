@@ -1,0 +1,744 @@
+using PKHeX.Core;
+using PKForge.App.Services;
+using PKForge.Domain;
+using SkiaSharp;
+using SkiaSharp.Views.Maui;
+using SkiaSharp.Views.Maui.Controls;
+
+namespace PKForge.App.Views;
+
+/// <summary>
+/// The team builder, from the Figma frame "Ecran Equipe" (1080 design units wide): the list of saved teams as
+/// framed portraits, and one team's screen with its six cards (moves or stats), its options menu and an edit mode.
+/// </summary>
+public sealed class RotomTeamsPage : ContentPage
+{
+    private const float DesignW = 1080f;
+    private const float FrameW = 1050f;
+    private const float FrameH = 511f;
+    private const float ListTop = 250f;
+    private const float ListStep = 528f;
+    private const float CardLeft = 149f, CardW = 782f, CardH = 202f, CardTop = 790f, CardStep = 225f;
+    private const int HoldMs = 550, DoubleMs = 300;
+
+    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.None);
+    private static readonly string[] StatLabels = ["PV", "Attaque", "Défense", "Atq. Spé", "Déf. Spé", "Vitesse"];
+
+    private readonly IBankService _bank;
+    private readonly ISpriteService _sprites;
+    private readonly SKCanvasView _canvas;
+    private readonly GameStrings _fr = GameInfo.GetStrings("fr");
+    private readonly Dictionary<SKBitmap, SKImage> _images = [];
+
+    private List<TeamData> _teams = [];
+    private TeamData? _work;       // the team open on its own screen (a working copy)
+    private string _origin = "";   // what it looked like when last saved
+    private bool _isNew, _stats, _edit, _menuOpen;
+
+    private float _scale = 1f, _scroll, _viewH;
+    private readonly List<(SKRect Rect, string Kind, int A, int B)> _hits = [];
+
+    // Touch
+    private bool _touching, _moved, _holdFired;
+    private SKPoint _press;
+    private float _pressScroll;
+    private (string Kind, int A, int B) _target;
+    private IDispatcherTimer? _holdTimer, _tapTimer;
+    private (string Kind, int A, int B)? _pendingTap;
+    private int _dragFrom = -1;
+    private float _dragY;
+
+    public RotomTeamsPage(IBankService bank, ISpriteService sprites)
+    {
+        _bank = bank;
+        _sprites = sprites;
+        BackgroundColor = Color.FromArgb("#27D3E0");
+        SafeAreaEdges = SafeAreaEdges.None;
+        NavigationPage.SetHasNavigationBar(this, false);
+        _canvas = new SKCanvasView { EnableTouchEvents = true };
+        _canvas.PaintSurface += OnPaint;
+        _canvas.Touch += OnTouch;
+        Content = _canvas;
+        _ = RotomAssets.WarmAsync(AssetNames()).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
+        _ = RotomFont.WarmAsync().ContinueWith(_ => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
+    }
+
+    private static IEnumerable<string> AssetNames()
+    {
+        foreach (var n in new[] { "team_card_main", "team_menu_window", "team_switch_ring", "team_frame_empty", "team_btn_rename", "team_btn_edit", "team_btn_showdown", "team_btn_save" })
+            yield return $"rotomphone/team/{n}.png";
+        foreach (var (id, _) in TeamStore.Frames) yield return $"rotomphone/team/team_frame_{id}.png";
+        foreach (var t in RotomAssets.TypeNames) yield return $"rotomphone/types/type_{t}.png";
+        yield return "rotomphone/shell/menu_close_button.png";
+        yield return "rotomphone/shell/icon_gender_male.png";
+        yield return "rotomphone/shell/icon_gender_female.png";
+    }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        if (_work is null) _teams = TeamStore.Load();
+        _canvas.InvalidateSurface();
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        _ = BackAsync();
+        return true;
+    }
+
+    private void Repaint() => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface);
+
+    // ── Fonts and small drawing helpers ──────────────────────────────────────
+
+    private static SKFont Font(float size, bool bold = true) =>
+        new(RotomFont.Face, size) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = bold };
+
+    private static void Text(SKCanvas c, string text, float x, float centreY, float size, SKColor color, SKTextAlign align = SKTextAlign.Left, float maxW = 0f, bool bold = true)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        using var font = Font(size, bold);
+        if (maxW > 0f) while (size > 14f && font.MeasureText(text) > maxW) { size -= 1f; font.Size = size; }
+        using var paint = new SKPaint { Color = color, IsAntialias = true };
+        var m = font.Metrics;
+        c.DrawText(text, x, centreY - (m.Ascent + m.Descent) / 2f, align, font, paint);
+    }
+
+    private static void Img(SKCanvas c, string name, SKRect dest, float alpha = 1f)
+    {
+        if (RotomAssets.Get(name) is not { } image) return;
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(255 * alpha)) };
+        c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), dest, Smooth, paint);
+    }
+
+    private SKImage? PokeImage(SpriteLook look)
+    {
+        var bitmap = _sprites.GetHome(look);
+        if (bitmap is null)
+        {
+            if (!_sprites.HomeUnavailable(look)) _sprites.WarmHome(look, Repaint);
+            else bitmap = _sprites.GetSprite(look);
+        }
+        if (bitmap is null) return null;
+        if (_images.TryGetValue(bitmap, out var known)) return known;
+        if (_images.Count > 60) _images.Clear();
+        return _images[bitmap] = SKImage.FromBitmap(bitmap);
+    }
+
+    private SKImage? IconImage(SpriteLook look)
+    {
+        var bitmap = _sprites.GetSprite(look);
+        if (bitmap is null) { _sprites.Warm(look, Repaint); return null; }
+        if (_images.TryGetValue(bitmap, out var known)) return known;
+        if (_images.Count > 60) _images.Clear();
+        return _images[bitmap] = SKImage.FromBitmap(bitmap);
+    }
+
+    private void Hit(SKRect rect, string kind, int a = 0, int b = 0) => _hits.Add((rect, kind, a, b));
+
+    // ── Painting ─────────────────────────────────────────────────────────────
+
+    private void OnPaint(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        var c = e.Surface.Canvas;
+        float w = e.Info.Width, h = e.Info.Height;
+        if (w <= 0 || h <= 0) return;
+        _scale = w / DesignW;
+        _viewH = h / _scale;
+        _hits.Clear();
+
+        using (var back = new SKPaint { Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, h), new[] { SKColor.Parse("#2BE6E8"), SKColor.Parse("#25B4D2") }, SKShaderTileMode.Clamp) })
+            c.DrawRect(0, 0, w, h, back);
+
+        c.Save();
+        c.Scale(_scale);
+        if (_work is null) PaintList(c); else PaintTeam(c);
+        if (_menuOpen && _work is not null) PaintMenu(c);
+        c.Restore();
+    }
+
+    private float MaxScroll() => Math.Max(0f, ListTop + (_teams.Count + 1) * ListStep + 200f - _viewH);
+
+    private void PaintList(SKCanvas c)
+    {
+        _scroll = Math.Clamp(_scroll, 0f, MaxScroll());
+        Text(c, "Équipe", 417f, 160f - _scroll, 56f, SKColors.White);
+        for (var k = -1; k < _teams.Count; k++)
+        {
+            var top = ListTop + (k + 1) * ListStep - _scroll;
+            if (_dragFrom >= 0 && k == _dragFrom) top = _dragY - FrameH / 2f - _scroll;
+            if (top > _viewH || top + FrameH < 0f) continue;
+            var rect = new SKRect(15f, top, 15f + FrameW, top + FrameH);
+            if (k < 0)
+            {
+                Img(c, "rotomphone/team/team_frame_empty.png", rect);
+                PlusSign(c, rect.MidX, rect.MidY, 70f);
+                Hit(rect, "new");
+                continue;
+            }
+            PaintFramed(c, _teams[k], rect, true);
+            Hit(rect, "team", k);
+        }
+        var bw = 140f;
+        var bh = 157f;
+        var exit = new SKRect(DesignW / 2f - bw / 2f, _viewH - bh - 24f, DesignW / 2f + bw / 2f, _viewH - 24f);
+        Img(c, "rotomphone/shell/menu_close_button.png", exit);
+        Hit(exit, "exit");
+    }
+
+    private static void PlusSign(SKCanvas c, float x, float y, float size)
+    {
+        using var p = new SKPaint { Color = SKColors.White.WithAlpha(200), IsAntialias = true, StrokeWidth = 10f, StrokeCap = SKStrokeCap.Round };
+        c.DrawLine(x - size / 2f, y, x + size / 2f, y, p);
+        c.DrawLine(x, y - size / 2f, x, y + size / 2f, p);
+    }
+
+    /// <summary>A team portrait: the region picture with the six Pokémon on it (and the name tab in the list).</summary>
+    private void PaintFramed(SKCanvas c, TeamData team, SKRect rect, bool withName)
+    {
+        var frame = team.Frame.Length > 0 ? $"rotomphone/team/team_frame_{team.Frame}.png" : "rotomphone/team/team_frame_empty.png";
+        Img(c, frame, rect);
+        if (team.Frame.Length == 0) PlusSign(c, rect.MidX, rect.MidY, 70f);
+        c.Save();
+        c.ClipRect(rect);
+        for (var i = 0; i < 6; i++)
+        {
+            if (team.Members[i] is not { } m) continue;
+            var size = i % 3 == 1 ? 300f : 250f;
+            var cx = rect.Left + 120f + i * (rect.Width - 240f) / 5f;
+            if (PokeImage(m.Look) is not { } image) continue;
+            var fit = Math.Min(size / image.Width, size / image.Height);
+            var dw = image.Width * fit;
+            var dh = image.Height * fit;
+            c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), new SKRect(cx - dw / 2f, rect.Bottom - 22f - dh, cx + dw / 2f, rect.Bottom - 22f), Smooth, null);
+        }
+        c.Restore();
+        if (!withName) return;
+        var tab = new SKRect(rect.Left + 4f, rect.Top + 2f, rect.Left + 260f, rect.Top + 56f);
+        using var fill = new SKPaint { Color = SKColor.Parse("#1FB4D3"), IsAntialias = true };
+        c.DrawRoundRect(tab, 18f, 18f, fill);
+        Text(c, team.Name, tab.Left + 22f, tab.MidY, 28f, SKColors.White, SKTextAlign.Left, 212f);
+    }
+
+    private void PaintTeam(SKCanvas c)
+    {
+        var team = _work!;
+        // Header: the name, and the options button (three lines).
+        var nameRect = new SKRect(60f, 110f, 940f, 190f);
+        Text(c, team.Name, 367f, 150f, 44f, SKColors.White, SKTextAlign.Left, 580f);
+        var opt = new SKRect(950f, 112f, 1050f, 188f);
+        using (var bar = new SKPaint { Color = SKColors.White, IsAntialias = true, StrokeWidth = 8f, StrokeCap = SKStrokeCap.Round })
+            for (var i = 0; i < 3; i++) c.DrawLine(972f, 128f + i * 22f, 1028f, 128f + i * 22f, bar);
+        Hit(nameRect, "options");
+        Hit(opt, "options");
+
+        var frame = new SKRect(15f, 253f, 15f + FrameW, 253f + FrameH);
+        PaintFramed(c, team, frame, false);
+        if (_edit) Hit(frame, "frame");
+
+        for (var i = 0; i < 6; i++)
+        {
+            if (_dragFrom == i) continue;
+            PaintCard(c, i, CardTop + i * CardStep);
+        }
+        if (_dragFrom >= 0) PaintCard(c, _dragFrom, _dragY - CardH / 2f);
+        PaintBottom(c);
+    }
+
+    private void PaintCard(SKCanvas c, int i, float top)
+    {
+        var m = _work!.Members[i];
+        var card = new SKRect(CardLeft, top, CardLeft + CardW, top + CardH);
+        Img(c, "rotomphone/team/team_card_main.png", card);
+        var ink = SKColor.Parse("#0E3B52");
+        var white = SKColors.White;
+        Text(c, (i + 1).ToString(), card.Left + 690f, card.Top + 150f, 90f, SKColors.White.WithAlpha(70));
+        if (m is null)
+        {
+            PlusSign(c, card.Left + 38f, card.Top + 30f, 32f);
+            Text(c, "Ajouter un Pokémon", card.Left + 77f, card.Top + 30f, 28f, white);
+            Text(c, "Nature", card.Left + 87f, card.Top + 78f, 24f, white.WithAlpha(190), SKTextAlign.Left, 300f, false);
+            Text(c, "Objet", card.Left + 60f, card.Top + 126f, 24f, white.WithAlpha(190), SKTextAlign.Left, 300f, false);
+            for (var k = 0; k < 4; k++) Text(c, "Ajouter attaque", card.Left + 520f, card.Top + 30f + k * 48f, 22f, white.WithAlpha(190), SKTextAlign.Left, 240f, false);
+            Hit(card, "pick", i);
+            return;
+        }
+        Hit(card, "card", i);
+        if (IconImage(m.Look) is { } icon)
+            c.DrawImage(icon, new SKRect(0, 0, icon.Width, icon.Height), new SKRect(card.Left + 6f, card.Top - 10f, card.Left + 76f, card.Top + 60f), new SKSamplingOptions(SKFilterMode.Nearest), null);
+        var name = m.Nickname.Length > 0 ? m.Nickname : Name(_fr.specieslist, m.Species);
+        Text(c, name, card.Left + 80f, card.Top + 28f, 28f, white, SKTextAlign.Left, 230f);
+        if (_edit) Hit(new SKRect(card.Left + 70f, card.Top, card.Left + 330f, card.Top + 56f), "nick", i);
+
+        // Gender and types, on the light tab.
+        var ix = card.Left + 345f;
+        if (m.Gender is 0 or 1)
+        {
+            Img(c, m.Gender == 0 ? "rotomphone/shell/icon_gender_male.png" : "rotomphone/shell/icon_gender_female.png", new SKRect(ix, card.Top + 10f, ix + 34f, card.Top + 44f));
+            ix += 42f;
+        }
+        foreach (var type in m.Types.Take(2).Where(t => t >= 0 && t < RotomAssets.TypeNames.Length))
+        {
+            Img(c, $"rotomphone/types/type_{RotomAssets.TypeNames[type]}.png", new SKRect(ix, card.Top + 10f, ix + 40f, card.Top + 44f));
+            ix += 44f;
+        }
+
+        if (_stats) PaintStats(c, m, card);
+        else PaintInfo(c, m, card, i, white);
+    }
+
+    private void PaintInfo(SKCanvas c, TeamMember m, SKRect card, int i, SKColor white)
+    {
+        var nature = m.Nature >= 0 ? Name(_fr.natures, m.Nature) : "Nature";
+        var ability = m.Ability > 0 ? Name(_fr.abilitylist, m.Ability) : "Talent";
+        Text(c, nature, card.Left + 38f, card.Top + 80f, 24f, white, SKTextAlign.Left, 150f, false);
+        Text(c, ability, card.Left + 200f, card.Top + 80f, 22f, white.WithAlpha(220), SKTextAlign.Left, 250f, false);
+        var item = m.Item > 0 ? Name(_fr.itemlist, m.Item) : "Objet";
+        using (var dot = new SKPaint { Color = SKColor.Parse("#FF6B4A"), IsAntialias = true }) c.DrawCircle(card.Left + 52f, card.Top + 128f, 10f, dot);
+        Text(c, item, card.Left + 74f, card.Top + 128f, 24f, white, SKTextAlign.Left, 330f, false);
+        if (_edit)
+        {
+            Hit(new SKRect(card.Left + 20f, card.Top + 56f, card.Left + 190f, card.Top + 104f), "nature", i);
+            Hit(new SKRect(card.Left + 190f, card.Top + 56f, card.Left + 460f, card.Top + 104f), "ability", i);
+            Hit(new SKRect(card.Left + 20f, card.Top + 104f, card.Left + 460f, card.Top + 156f), "item", i);
+        }
+        for (var k = 0; k < 4; k++)
+        {
+            var y = card.Top + 30f + k * 48f;
+            if (k < m.Moves.Count)
+            {
+                var move = m.Moves[k];
+                if (move.Type >= 0 && move.Type < RotomAssets.TypeNames.Length)
+                    Img(c, $"rotomphone/types/type_{RotomAssets.TypeNames[move.Type]}.png", new SKRect(card.Left + 478f, y - 15f, card.Left + 514f, y + 15f));
+                Text(c, Name(_fr.movelist, move.Id), card.Left + 524f, y, 22f, white, SKTextAlign.Left, 230f, false);
+            }
+            else Text(c, "Ajouter attaque", card.Left + 524f, y, 22f, white.WithAlpha(170), SKTextAlign.Left, 230f, false);
+            if (_edit) Hit(new SKRect(card.Left + 470f, y - 24f, card.Right - 10f, y + 24f), "move", i, k);
+        }
+    }
+
+    private void PaintStats(SKCanvas c, TeamMember m, SKRect card)
+    {
+        var up = m.Nature >= 0 ? NatureFacts.Raised(m.Nature) : (int?)null;
+        var down = m.Nature >= 0 ? NatureFacts.Lowered(m.Nature) : (int?)null;
+        for (var s = 0; s < 6; s++)
+        {
+            var col = s < 3 ? 0 : 1;
+            var row = s % 3;
+            var x = card.Left + 40f + col * 365f;
+            var y = card.Top + 80f + row * 44f;
+            var label = up == s && down != s ? SKColor.Parse("#FFC9B8") : down == s && up != s ? SKColor.Parse("#B8DFFF") : SKColors.White;
+            Text(c, StatLabels[s], x, y, 22f, label, SKTextAlign.Left, 120f, false);
+            Text(c, $"EV {m.Evs[s]}", x + 130f, y, 22f, SKColors.White, SKTextAlign.Left, 110f, false);
+            using var bar = new SKPaint { Color = SKColors.White.WithAlpha(90), IsAntialias = true };
+            c.DrawRoundRect(new SKRect(x + 245f, y - 3f, x + 245f + 40f, y + 3f), 3f, 3f, bar);
+            using var fill = new SKPaint { Color = SKColors.White, IsAntialias = true };
+            c.DrawRoundRect(new SKRect(x + 245f, y - 3f, x + 245f + 40f * Math.Clamp(m.Evs[s] / 252f, 0f, 1f), y + 3f), 3f, 3f, fill);
+            Text(c, $"IV {m.Ivs[s]}", x + 292f, y, 22f, SKColors.White, SKTextAlign.Left, 70f, false);
+        }
+    }
+
+    private void PaintBottom(SKCanvas c)
+    {
+        var cy = _viewH - 119f;
+        if (_edit)
+        {
+            var save = new SKRect(DesignW / 2f - 250f, cy - 50f, DesignW / 2f + 250f, cy + 50f);
+            Img(c, "rotomphone/team/team_btn_save.png", save);
+            Hit(save, "save");
+            return;
+        }
+        var pill = new SKRect(172f, cy - 45f, 908f, cy + 45f);
+        var left = new SKRect(pill.Left, pill.Top, DesignW / 2f + 40f, pill.Bottom);
+        var right = new SKRect(DesignW / 2f - 40f, pill.Top, pill.Right, pill.Bottom);
+        DrawPill(c, left, !_stats, "Attaque et Autre");
+        DrawPill(c, right, _stats, "Stats");
+        Hit(left, "tab_main");
+        Hit(right, "tab_stats");
+        var ring = new SKRect(DesignW / 2f - 82f, cy - 118f, DesignW / 2f + 82f, cy + 70f);
+        Img(c, "rotomphone/team/team_switch_ring.png", ring);
+        Hit(ring, "back");
+    }
+
+    private static void DrawPill(SKCanvas c, SKRect rect, bool selected, string label)
+    {
+        using var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(50), IsAntialias = true };
+        c.DrawRoundRect(new SKRect(rect.Left, rect.Top + 6f, rect.Right, rect.Bottom + 6f), 45f, 45f, shadow);
+        using var edge = new SKPaint { Color = selected ? SKColors.White : SKColor.Parse("#A9BFCA"), IsAntialias = true };
+        c.DrawRoundRect(rect, 45f, 45f, edge);
+        using var fill = new SKPaint { Color = selected ? SKColor.Parse("#A6FFFF") : SKColor.Parse("#366680"), IsAntialias = true };
+        c.DrawRoundRect(new SKRect(rect.Left + 6f, rect.Top + 6f, rect.Right - 6f, rect.Bottom - 6f), 39f, 39f, fill);
+        var centre = rect.MidX + (label == "Stats" ? 40f : -40f);
+        Text(c, label, centre, rect.MidY, 30f, selected ? SKColor.Parse("#2B5870") : SKColors.White, SKTextAlign.Center, 260f);
+    }
+
+    private void PaintMenu(SKCanvas c)
+    {
+        using (var dim = new SKPaint { Color = SKColors.Black.WithAlpha(60) }) c.DrawRect(0, 0, DesignW, _viewH, dim);
+        var window = new SKRect(529f, 224f, 1080f, 720f);
+        Img(c, "rotomphone/team/team_menu_window.png", window);
+        var names = new[] { "rename", "edit", "showdown", "save" };
+        for (var i = 0; i < 4; i++)
+        {
+            var r = new SKRect(556f, 250f + i * 112f, 1054f, 250f + i * 112f + 99f);
+            Img(c, $"rotomphone/team/team_btn_{names[i]}.png", r);
+            _hits.Add((r, "menu", i, 0));
+        }
+        _hits.Add((window, "menu_inside", 0, 0));
+    }
+
+    private static string Name(string[] list, int index) => index >= 0 && index < list.Length ? list[index] : "";
+
+    // ── Touch ────────────────────────────────────────────────────────────────
+
+    private (string Kind, int A, int B) HitAt(SKPoint px)
+    {
+        var p = new SKPoint(px.X / _scale, px.Y / _scale);
+        for (var i = _hits.Count - 1; i >= 0; i--)
+            if (_hits[i].Rect.Contains(p)) return (_hits[i].Kind, _hits[i].A, _hits[i].B);
+        return ("", 0, 0);
+    }
+
+    private void OnTouch(object? sender, SKTouchEventArgs args)
+    {
+        args.Handled = true;
+        switch (args.ActionType)
+        {
+            case SKTouchAction.Pressed:
+                _touching = true;
+                _moved = false;
+                _holdFired = false;
+                _press = args.Location;
+                _pressScroll = _scroll;
+                _target = HitAt(args.Location);
+                if (!_menuOpen && (_target.Kind is "team" or "card")) StartHold();
+                break;
+            case SKTouchAction.Moved:
+                if (!_touching) break;
+                if (_dragFrom >= 0)
+                {
+                    _dragY = args.Location.Y / _scale + (_work is null ? _scroll : 0f);
+                    _canvas.InvalidateSurface();
+                    break;
+                }
+                var dy = args.Location.Y - _press.Y;
+                if (!_moved && (Math.Abs(dy) > 16f * Math.Max(1f, _scale) || Math.Abs(args.Location.X - _press.X) > 40f))
+                {
+                    _moved = true;
+                    _holdTimer?.Stop();
+                }
+                if (_moved && _work is null)
+                {
+                    _scroll = Math.Clamp(_pressScroll - dy / _scale, 0f, MaxScroll());
+                    _canvas.InvalidateSurface();
+                }
+                break;
+            case SKTouchAction.Released:
+                _holdTimer?.Stop();
+                _touching = false;
+                if (_dragFrom >= 0) { Drop(); break; }
+                if (_moved || _holdFired) break;
+                Tapped(_target);
+                break;
+            case SKTouchAction.Cancelled:
+                _holdTimer?.Stop();
+                _touching = false;
+                _dragFrom = -1;
+                _canvas.InvalidateSurface();
+                break;
+        }
+    }
+
+    private void StartHold()
+    {
+        _holdTimer ??= Dispatcher.CreateTimer();
+        _holdTimer.Interval = TimeSpan.FromMilliseconds(HoldMs);
+        _holdTimer.IsRepeating = false;
+        _holdTimer.Tick -= OnHold;
+        _holdTimer.Tick += OnHold;
+        _holdTimer.Start();
+    }
+
+    private void OnHold(object? sender, EventArgs e)
+    {
+        _holdTimer?.Stop();
+        if (!_touching || _moved) return;
+        _holdFired = true;
+        _pendingTap = null;
+        if (_target.Kind == "team") { _dragFrom = _target.A; _dragY = _press.Y / _scale + _scroll; }
+        else if (_target.Kind == "card" && _work is not null) { _dragFrom = _target.A; _dragY = _press.Y / _scale; }
+        _canvas.InvalidateSurface();
+    }
+
+    /// <summary>Drops the dragged team or card at the place under the finger.</summary>
+    private void Drop()
+    {
+        var from = _dragFrom;
+        _dragFrom = -1;
+        if (_work is null)
+        {
+            // _dragY is a page position here (the first frame, the "+", sits at index -1).
+            var to = Math.Clamp((int)MathF.Round((_dragY - FrameH / 2f - ListTop) / ListStep) - 1, 0, _teams.Count - 1);
+            if (to != from && from >= 0 && from < _teams.Count)
+            {
+                var team = _teams[from];
+                _teams.RemoveAt(from);
+                _teams.Insert(to, team);
+                TeamStore.Save(_teams);
+            }
+        }
+        else
+        {
+            var to = Math.Clamp((int)MathF.Round((_dragY - CardH / 2f - CardTop) / CardStep), 0, 5);
+            if (to != from)
+            {
+                var member = _work.Members[from];
+                _work.Members.RemoveAt(from);
+                _work.Members.Insert(to, member);
+            }
+        }
+        _canvas.InvalidateSurface();
+    }
+
+    private void Tapped((string Kind, int A, int B) hit)
+    {
+        // Menu and buttons act at once; teams and cards wait to see if a second tap comes (delete).
+        if (hit.Kind is "team" or "card" && !_menuOpen)
+        {
+            if (_pendingTap is { } p && p.Kind == hit.Kind && p.A == hit.A)
+            {
+                _tapTimer?.Stop();
+                _pendingTap = null;
+                _ = DeleteAsync(hit);
+                return;
+            }
+            _pendingTap = hit;
+            _tapTimer ??= Dispatcher.CreateTimer();
+            _tapTimer.Interval = TimeSpan.FromMilliseconds(DoubleMs);
+            _tapTimer.IsRepeating = false;
+            _tapTimer.Tick -= OnTapTimer;
+            _tapTimer.Tick += OnTapTimer;
+            _tapTimer.Start();
+            return;
+        }
+        _ = ActAsync(hit);
+    }
+
+    private void OnTapTimer(object? sender, EventArgs e)
+    {
+        _tapTimer?.Stop();
+        if (_pendingTap is { } p) { _pendingTap = null; _ = ActAsync(p); }
+    }
+
+    private async Task ActAsync((string Kind, int A, int B) hit)
+    {
+        if (_menuOpen)
+        {
+            if (hit.Kind == "menu") { _menuOpen = false; await MenuAsync(hit.A); }
+            else if (hit.Kind != "menu_inside") _menuOpen = false;
+            _canvas.InvalidateSurface();
+            return;
+        }
+        switch (hit.Kind)
+        {
+            case "exit": await Navigation.PopAsync(); break;
+            case "new": NewTeam(); break;
+            case "team": Open(_teams[hit.A].Clone(), false); break;
+            case "back": await BackAsync(); break;
+            case "save": await SaveAsync(); break;
+            case "options": _menuOpen = true; break;
+            case "tab_main": _stats = false; break;
+            case "tab_stats": _stats = true; break;
+            case "frame": await ChooseFrameAsync(); break;
+            case "pick": await PickAsync(hit.A); break;
+            case "card" when _edit: break;
+            case "nick": await EditTextAsync(hit.A, "Surnom", ""); break;
+            case "nature": await EditTextAsync(hit.A, "Nature", ""); break;
+            case "ability": await EditTextAsync(hit.A, "Talent", ""); break;
+            case "item": await EditTextAsync(hit.A, "Objet", ""); break;
+            case "move": await EditTextAsync(hit.A, "Attaque", "", hit.B); break;
+        }
+        _canvas.InvalidateSurface();
+    }
+
+    // ── Actions ──────────────────────────────────────────────────────────────
+
+    private void Open(TeamData team, bool isNew)
+    {
+        _work = team;
+        _origin = isNew ? "" : team.Snapshot();
+        _isNew = isNew;
+        _edit = isNew;
+        _stats = false;
+        _menuOpen = false;
+        _canvas.InvalidateSurface();
+    }
+
+    private void NewTeam() => Open(new TeamData(), true);
+
+    private bool Changed => _work is not null && _work.Snapshot() != _origin;
+
+    private async Task BackAsync()
+    {
+        if (_menuOpen) { _menuOpen = false; _canvas.InvalidateSurface(); return; }
+        if (_work is null) { await Navigation.PopAsync(); return; }
+        if (Changed)
+        {
+            var choice = await DisplayActionSheetAsync("Enregistrer les modifications ?", null, null, "Oui", "Non", "Annuler les modifications");
+            if (choice == "Oui") Commit();
+            else if (choice == "Non" || choice is null) return;
+            // "Annuler les modifications": the team goes back to how it was saved.
+        }
+        _work = null;
+        _edit = false;
+        _canvas.InvalidateSurface();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_work is null) return;
+        var choice = await DisplayActionSheetAsync("Enregistrer les modifications ?", null, null, "Oui", "Non", "Annuler les modifications");
+        if (choice == "Oui") { Commit(); _edit = false; }
+        else if (choice == "Annuler les modifications")
+        {
+            if (_isNew) { _work = null; }
+            else _work = _teams.First(t => t.Id == _work.Id).Clone();
+            _edit = false;
+            _origin = _work?.Snapshot() ?? "";
+        }
+    }
+
+    private void Commit()
+    {
+        if (_work is null) return;
+        var i = _teams.FindIndex(t => t.Id == _work.Id);
+        if (i >= 0) _teams[i] = _work.Clone(); else _teams.Insert(0, _work.Clone());
+        TeamStore.Save(_teams);
+        _origin = _work.Snapshot();
+        _isNew = false;
+    }
+
+    private async Task DeleteAsync((string Kind, int A, int B) hit)
+    {
+        if (hit.Kind == "team")
+        {
+            if (hit.A < 0 || hit.A >= _teams.Count) return;
+            if (!await DisplayAlertAsync("Supprimer l'équipe", $"Supprimer « {_teams[hit.A].Name} » ?", "Supprimer", "Annuler")) return;
+            _teams.RemoveAt(hit.A);
+            TeamStore.Save(_teams);
+        }
+        else if (_work is not null && _work.Members[hit.A] is not null)
+        {
+            if (!await DisplayAlertAsync("Retirer le Pokémon", "Retirer ce Pokémon de l'équipe ?", "Retirer", "Annuler")) return;
+            _work.Members[hit.A] = null;
+        }
+        _canvas.InvalidateSurface();
+    }
+
+    private async Task MenuAsync(int index)
+    {
+        if (_work is null) return;
+        switch (index)
+        {
+            case 0:
+                var name = await DisplayPromptAsync("Renommer l'équipe", "Nom de l'équipe :", "OK", "Annuler", initialValue: _work.Name, maxLength: 24);
+                if (!string.IsNullOrWhiteSpace(name)) _work.Name = name.Trim();
+                break;
+            case 1:
+                _edit = !_edit;
+                break;
+            case 2:
+                var way = await DisplayActionSheetAsync("Showdown", "Annuler", null, "Exporter (copier le texte)", "Importer (coller le texte)", "Ajouter depuis les boîtes");
+                if (way is not null && way.StartsWith("Exporter", StringComparison.Ordinal))
+                {
+                    await Clipboard.Default.SetTextAsync(TeamShowdown.Export(_work));
+                    await DisplayAlertAsync("Showdown", "L'équipe est copiée : colle-la dans Pokémon Showdown.", "OK");
+                }
+                else if (way is not null && way.StartsWith("Importer", StringComparison.Ordinal))
+                {
+                    var pasted = await Clipboard.Default.GetTextAsync();
+                    var text = await DisplayPromptAsync("Importer", "Colle le texte Showdown :", "OK", "Annuler", initialValue: pasted ?? "", maxLength: 6000);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        var read = TeamShowdown.Import(text, _work);
+                        await DisplayAlertAsync("Showdown", read == 0 ? "Aucun Pokémon reconnu (noms en anglais attendus)." : $"{read} Pokémon importé(s).", "OK");
+                    }
+                }
+                else if (way is not null && way.StartsWith("Ajouter", StringComparison.Ordinal))
+                {
+                    var free = Array.FindIndex(_work.Members.ToArray(), m => m is null);
+                    if (free >= 0) await PickAsync(free);
+                }
+                break;
+            case 3:
+                await SaveAsync();
+                break;
+        }
+    }
+
+    private async Task ChooseFrameAsync()
+    {
+        if (_work is null) return;
+        var choice = await DisplayActionSheetAsync("Cadre de l'équipe", "Annuler", null, TeamStore.Frames.Select(f => f.Label).ToArray());
+        var found = TeamStore.Frames.FirstOrDefault(f => f.Label == choice);
+        if (found.Id is not null) _work.Frame = found.Id;
+    }
+
+    private async Task PickAsync(int slot)
+    {
+        if (_work is null) return;
+        var picker = new TeamPickPage(_bank, _sprites, entry => _ = FillAsync(slot, entry));
+        await Navigation.PushAsync(picker);
+    }
+
+    private async Task FillAsync(int slot, BankEntry entry)
+    {
+        if (_work is null) return;
+        try
+        {
+            var services = IPlatformApplication.Current!.Services;
+            var engine = services.GetRequiredService<ISaveEngine>();
+            var summaries = services.GetRequiredService<IMonSummaryService>();
+            var summary = await SummaryLoaders.FromBank(_bank, engine, summaries, entry, false);
+            _work.Members[slot] = summary is null
+                ? new TeamMember { Species = entry.Info.Species, Form = entry.Info.Form, Shiny = entry.Info.Shiny, Nickname = entry.Info.Nickname }
+                : TeamMember.From(summary);
+        }
+        catch (Exception)
+        {
+            _work.Members[slot] = new TeamMember { Species = entry.Info.Species, Form = entry.Info.Form, Shiny = entry.Info.Shiny, Nickname = entry.Info.Nickname };
+        }
+        Repaint();
+    }
+
+    /// <summary>Edit mode: type a name; it is matched against the French names of the game.</summary>
+    private async Task EditTextAsync(int slot, string what, string _, int move = 0)
+    {
+        if (_work?.Members[slot] is not { } m) return;
+        var text = await DisplayPromptAsync(what, "Écris le nom :", "OK", "Annuler", maxLength: 24);
+        if (string.IsNullOrWhiteSpace(text)) return;
+        text = text.Trim();
+        switch (what)
+        {
+            case "Surnom": m.Nickname = text; break;
+            case "Nature":
+                var n = TeamShowdown.Find(_fr.natures, text);
+                if (n >= 0) m.Nature = n; else await DisplayAlertAsync(what, "Nom inconnu.", "OK");
+                break;
+            case "Talent":
+                var a = TeamShowdown.Find(_fr.abilitylist, text);
+                if (a > 0) m.Ability = a; else await DisplayAlertAsync(what, "Nom inconnu.", "OK");
+                break;
+            case "Objet":
+                var it = TeamShowdown.Find(_fr.itemlist, text);
+                if (it > 0) m.Item = it; else await DisplayAlertAsync(what, "Nom inconnu.", "OK");
+                break;
+            case "Attaque":
+                var mv = TeamShowdown.Find(_fr.movelist, text);
+                if (mv <= 0) { await DisplayAlertAsync(what, "Nom inconnu.", "OK"); break; }
+                var entry = new TeamMove { Id = mv };
+                if (move < m.Moves.Count) m.Moves[move] = entry; else m.Moves.Add(entry);
+                break;
+        }
+    }
+}
