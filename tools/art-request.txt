@@ -1,1 +1,1 @@
---set official-artwork --limit 2000
+--set serebii-sv --limit 1100
