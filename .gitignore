@@ -59,3 +59,6 @@ tools/ChromePreview/out/
 /docs/*.md
 dist-diagnostic/
 dist/
+
+# Artwork downloaded by tools/download_art.py
+tools/rotomphone_art/

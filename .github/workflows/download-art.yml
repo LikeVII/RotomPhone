@@ -1,0 +1,46 @@
+name: Download artwork
+
+# Runs tools/download_art.py on GitHub's computers (nothing to install on your PC).
+# Start it by changing tools/art-request.txt (one line of options), or with "Run workflow" once this file is on main.
+# The result is a zip you download from the run page: section "Artifacts".
+on:
+  push:
+    paths:
+      - tools/art-request.txt
+  workflow_dispatch:
+    inputs:
+      options:
+        description: 'Options, e.g. --set official-artwork --limit 400'
+        required: true
+        default: '--set official-artwork --limit 150'
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download
+        env:
+          DISPATCH_OPTIONS: ${{ github.event.inputs.options }}
+        run: |
+          if [ -n "$DISPATCH_OPTIONS" ]; then OPTIONS="$DISPATCH_OPTIONS"; else OPTIONS="$(head -n 1 tools/art-request.txt)"; fi
+          echo "Options: $OPTIONS"
+          read -r -a ARGS <<< "$OPTIONS"
+          python tools/download_art.py "${ARGS[@]}"
+      - name: Pack
+        run: |
+          mkdir -p tools/rotomphone_art
+          ls -R tools/rotomphone_art | head -50
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rotomphone_art
+          path: tools/rotomphone_art
+          if-no-files-found: warn
+          retention-days: 30
