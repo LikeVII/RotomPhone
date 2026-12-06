@@ -1,1 +1,1 @@
---set serebii-la --numbers 722,155,899 --test
+--set serebii-art --numbers 6,10034 --test
