@@ -1,1 +1,1 @@
---set serebii-art --numbers 6,25 --test
+--set official-artwork --limit 3
