@@ -219,8 +219,9 @@ def spriters_jobs(game_url):
     return jobs
 
 
-def dex_jobs(template, folder):
-    return [(template.format(n=n), f"{folder}/{n:04d}.png") for n in range(1, MAX_SPECIES + 1)]
+def dex_jobs(template, folder, numbers=None):
+    chosen = numbers or range(1, MAX_SPECIES + 1)
+    return [(template.format(n=n), f"{folder}/{n:04d}.png") for n in chosen]
 
 
 # ---------------------------------------------------------------- main
@@ -229,6 +230,7 @@ def main():
     ap = argparse.ArgumentParser(description="Slow, safe artwork downloader for Rotom Phone.")
     ap.add_argument("--list", action="store_true", help="show the available sets and exit")
     ap.add_argument("--set", dest="chosen", choices=sorted(SETS), help="which set to download")
+    ap.add_argument("--numbers", help="only these species numbers, e.g. 722,155,899 (for the Serebii sets)")
     ap.add_argument("--spriters-url", dest="spriters", help="a game page of The Spriters Resource")
     ap.add_argument("--limit", type=int, default=150, help="most new files per run (default 150)")
     ap.add_argument("--dry-run", action="store_true", help="only show what would be downloaded")
@@ -247,13 +249,30 @@ def main():
         except OSError:
             pass
 
-    if args.spriters:
-        print(f"The Spriters Resource: {args.spriters}")
-        jobs = spriters_jobs(args.spriters)
-    else:
-        description, kind, template, folder = SETS[args.chosen]
-        print(f"Set: {description}")
-        jobs = pokeapi_jobs(template, folder) if kind == "pokeapi" else dex_jobs(template, folder)
+    numbers = None
+    if args.numbers:
+        try:
+            numbers = [int(x) for x in args.numbers.split(",") if x.strip()]
+        except ValueError:
+            print("--numbers must look like 722,155,899")
+            return 2
+        if any(n < 1 or n > MAX_SPECIES for n in numbers):
+            print(f"--numbers must be between 1 and {MAX_SPECIES}")
+            return 2
+    try:
+        if args.spriters:
+            print(f"The Spriters Resource: {args.spriters}")
+            jobs = spriters_jobs(args.spriters)
+        else:
+            description, kind, template, folder = SETS[args.chosen]
+            print(f"Set: {description}")
+            jobs = pokeapi_jobs(template, folder) if kind == "pokeapi" else dex_jobs(template, folder, numbers)
+    except urllib.error.HTTPError as error:
+        print(f"The website refused the request (HTTP {error.code}). It probably blocks automatic downloads: nothing was downloaded.")
+        return 1
+    except Exception as error:
+        print(f"Could not get the list of files: {error}")
+        return 1
 
     def already(rel):
         target = OUT_DIR / rel
