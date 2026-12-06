@@ -1,1 +1,1 @@
---set serebii-art --numbers 6,10034 --test
+--set serebii-art --numbers 6,25 --test
