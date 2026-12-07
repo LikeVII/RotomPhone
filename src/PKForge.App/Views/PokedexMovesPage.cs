@@ -48,14 +48,18 @@ public sealed class PokedexMovesPage : ContentPage
     private readonly Label _generationPill;
     private readonly Grid _sheet = new() { IsVisible = false };
 
-    public PokedexMovesPage(int pokemonId, string name, int species, Func<int, HashSet<int>>? known = null)
+    private readonly Action<int>? _pick;
+
+    /// <param name="pick">When set the page is a chooser (team builder): a tap on a move hands its id back and closes; the background is the team one.</param>
+    public PokedexMovesPage(int pokemonId, string name, int species, Func<int, HashSet<int>>? known = null, Action<int>? pick = null)
     {
+        _pick = pick;
         _pokemonId = pokemonId;
         _species = species;
         _known = known;
         _name = name;
         NavigationPage.SetHasNavigationBar(this, false);
-        BackgroundColor = Color.FromArgb("#E5435F");
+        BackgroundColor = Color.FromArgb(pick is null ? "#E5435F" : "#27D3E0");
 
         _methodPill = PillLabel(Methods[0].Label);
         _generationPill = PillLabel("Génération");
@@ -93,7 +97,7 @@ public sealed class PokedexMovesPage : ContentPage
         var content = new VerticalStackLayout { Children = { title, pills, searchHeader, searchCard, _status, _rows } };
         var scroll = new ScrollView { Content = content };
         var root = new Grid();
-        root.Add(new Image { Source = Asset("pokedex_pattern_background.webp"), Aspect = Aspect.AspectFill });
+        root.Add(new Image { Source = pick is null ? Asset("pokedex_pattern_background.webp") : ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/team/team_grid_background.jpg").GetAwaiter().GetResult()), Aspect = Aspect.AspectFill });
         root.Add(scroll);
 
         var exit = new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/shell/menu_close_button.png").GetAwaiter().GetResult()), HeightRequest = 78, VerticalOptions = LayoutOptions.End, HorizontalOptions = LayoutOptions.Center, Margin = new Thickness(0, 0, 0, 18) };
@@ -267,7 +271,11 @@ public sealed class PokedexMovesPage : ContentPage
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 31 },
                 Content = grid,
             };
-            TapOn(row, () => ShowSheet(m));
+            TapOn(row, () =>
+            {
+                if (_pick is { } pick) { pick(m.Id); _ = Navigation.PopAsync(); }
+                else ShowSheet(m);
+            });
             _rows.Add(row);
         }
     }

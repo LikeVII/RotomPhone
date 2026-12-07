@@ -127,23 +127,38 @@ public sealed class TeamSearchPage : ContentPage
         return sb.ToString();
     }
 
+    private List<(int Id, string Name)> _current = [];
+    private int _count;
+    private const int PageSize = 80;
+
     private void Fill(string text)
     {
-        _results.Clear();
         var query = Fold(text.Trim());
-        IEnumerable<(int Id, string Name)> shown;
-        if (query.Length == 0) shown = _suggested.Count > 0 ? _suggested : _items.Take(40);
+        if (query.Length == 0)
+        {
+            // Everything, the suggestions (the Pokémon's own abilities) first.
+            var suggestedIds = _suggested.Select(x => x.Id).ToHashSet();
+            _current = _suggested.Concat(_items.Where(i => !suggestedIds.Contains(i.Id))).ToList();
+        }
         else
         {
-            shown = _items
+            _current = _items
                 .Select(i => (Item: i, Folded: Fold(i.Name)))
                 .Where(x => x.Folded.Contains(query, StringComparison.Ordinal))
                 .OrderBy(x => x.Folded.StartsWith(query, StringComparison.Ordinal) ? 0 : 1)
                 .ThenBy(x => x.Folded.Length)
                 .Select(x => x.Item)
-                .Take(40);
+                .ToList();
         }
-        foreach (var (id, name) in shown)
+        _count = 0;
+        _results.Clear();
+        More();
+    }
+
+    private void More()
+    {
+        if (_results.Count > 0 && _results[^1] is Label last && last.ClassId == "more") _results.Remove(last);
+        foreach (var (id, name) in _current.Skip(_count).Take(PageSize))
         {
             var label = new Label { Text = name, TextColor = Colors.White, FontSize = 20, Padding = new Thickness(24, 14) };
             var tap = new TapGestureRecognizer();
@@ -156,6 +171,15 @@ public sealed class TeamSearchPage : ContentPage
             label.GestureRecognizers.Add(tap);
             _results.Add(label);
         }
-        if (_results.Count == 0) _results.Add(new Label { Text = "Aucun résultat", TextColor = Colors.White, Padding = new Thickness(24, 14) });
+        _count = Math.Min(_current.Count, _count + PageSize);
+        if (_current.Count == 0) _results.Add(new Label { Text = "Aucun résultat", TextColor = Colors.White, Padding = new Thickness(24, 14) });
+        else if (_count < _current.Count)
+        {
+            var more = new Label { Text = $"Voir plus ({_current.Count - _count})…", ClassId = "more", TextColor = Color.FromArgb("#A6FFFF"), FontSize = 20, Padding = new Thickness(24, 18), HorizontalTextAlignment = TextAlignment.Center };
+            var tapMore = new TapGestureRecognizer();
+            tapMore.Tapped += (_, _) => More();
+            more.GestureRecognizers.Add(tapMore);
+            _results.Add(more);
+        }
     }
 }

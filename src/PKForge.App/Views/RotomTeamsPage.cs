@@ -71,6 +71,8 @@ public sealed class RotomTeamsPage : ContentPage
         foreach (var (id, _) in TeamStore.Frames) yield return $"rotomphone/team/team_frame_{id}.png";
         foreach (var t in RotomAssets.TypeNames) yield return $"rotomphone/shell/home_type_{t}.png";
         yield return "rotomphone/shell/menu_close_button.png";
+        yield return "rotomphone/team/team_grid_background.jpg";
+        foreach (var n in new[] { "hp", "attack", "def", "attack_sp", "def_sp", "speed" }) yield return $"rotomphone/team/team_{n}.png";
         yield return "rotomphone/shell/icon_gender_male.png";
         yield return "rotomphone/shell/icon_gender_female.png";
     }
@@ -213,20 +215,15 @@ public sealed class RotomTeamsPage : ContentPage
         _viewH = h / _scale;
         _hits.Clear();
 
-        using (var back = new SKPaint { Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, h), new[] { SKColor.Parse("#2BE6E8"), SKColor.Parse("#25B4D2") }, SKShaderTileMode.Clamp) })
-            c.DrawRect(0, 0, w, h, back);
-        // The lattice of the Figma background: tall diamonds, drawn as thin pale lines.
-        using (var lattice = new SKPaint { Color = SKColors.White.WithAlpha(55), IsAntialias = true, StrokeWidth = 5f * _scale, Style = SKPaintStyle.Stroke })
+        c.Clear(SKColor.Parse("#27D3E0"));
+        if (RotomAssets.Get("rotomphone/team/team_grid_background.jpg") is { } grid)
         {
-            var step = 216f * _scale;
-            var slope = 0.36f;
-            for (var x = -h * slope - step; x < w + h * slope + step; x += step)
-            {
-                c.DrawLine(x, 0f, x + h * slope, h, lattice);
-                c.DrawLine(x + h * slope, 0f, x, h, lattice);
-            }
+            // Fill the screen with the picture (cropped, not stretched).
+            var cover = Math.Max(w / grid.Width, h / grid.Height);
+            var gw = grid.Width * cover;
+            var gh = grid.Height * cover;
+            c.DrawImage(grid, new SKRect(0, 0, grid.Width, grid.Height), new SKRect((w - gw) / 2f, 0f, (w + gw) / 2f, gh), Smooth, null);
         }
-
         c.Save();
         c.Scale(_scale);
         if (_work is null) PaintList(c); else PaintTeam(c);
@@ -352,7 +349,7 @@ public sealed class RotomTeamsPage : ContentPage
             Img(c, m.Gender == 0 ? "rotomphone/shell/icon_gender_male.png" : "rotomphone/shell/icon_gender_female.png", new SKRect(ix, card.Top + 14f, ix + 28f, card.Top + 42f));
             ix += 36f;
         }
-        foreach (var type in m.Types.Take(2).Where(t => t >= 0 && t < RotomAssets.TypeNames.Length))
+        foreach (var type in TypesOf(m).Take(2).Where(t => t >= 0 && t < RotomAssets.TypeNames.Length))
         {
             Img(c, $"rotomphone/shell/home_type_{RotomAssets.TypeNames[type]}.png", new SKRect(ix, card.Top + 12f, ix + 32f, card.Top + 44f));
             ix += 38f;
@@ -386,8 +383,9 @@ public sealed class RotomTeamsPage : ContentPage
             if (k < m.Moves.Count)
             {
                 var move = m.Moves[k];
-                if (move.Type >= 0 && move.Type < RotomAssets.TypeNames.Length)
-                    Img(c, $"rotomphone/shell/home_type_{RotomAssets.TypeNames[move.Type]}.png", new SKRect(card.Left + 480f, y - 15f, card.Left + 510f, y + 15f));
+                var moveType = move.Type >= 0 ? move.Type : TeamModelsHelp.MoveType(move.Id);
+                if (moveType >= 0 && moveType < RotomAssets.TypeNames.Length)
+                    Img(c, $"rotomphone/shell/home_type_{RotomAssets.TypeNames[moveType]}.png", new SKRect(card.Left + 480f, y - 15f, card.Left + 510f, y + 15f));
                 Text(c, Name(_fr.movelist, move.Id), card.Left + 524f, y, 22f, white, SKTextAlign.Left, 230f, false);
             }
             else Text(c, "Ajouter attaque", card.Left + 524f, y, 22f, white.WithAlpha(170), SKTextAlign.Left, 230f, false);
@@ -403,16 +401,23 @@ public sealed class RotomTeamsPage : ContentPage
         {
             var col = s < 3 ? 0 : 1;
             var row = s % 3;
-            var x = card.Left + 40f + col * 365f;
+            var x = card.Left + 30f + col * 365f;
             var y = card.Top + 80f + row * 44f;
             var label = up == s && down != s ? SKColor.Parse("#FFC9B8") : down == s && up != s ? SKColor.Parse("#B8DFFF") : SKColors.White;
-            Text(c, StatLabels[s], x, y, 22f, label, SKTextAlign.Left, 120f, false);
-            Text(c, $"EV {m.Evs[s]}", x + 130f, y, 22f, SKColors.White, SKTextAlign.Left, 110f, false);
+            var iconName = new[] { "hp", "attack", "def", "attack_sp", "def_sp", "speed" }[s];
+            if (RotomAssets.Get($"rotomphone/team/team_{iconName}.png") is { } statIcon)
+            {
+                var ih = 26f;
+                var iw = Math.Min(40f, statIcon.Width * ih / statIcon.Height);
+                c.DrawImage(statIcon, new SKRect(0, 0, statIcon.Width, statIcon.Height), new SKRect(x, y - ih / 2f, x + iw, y + ih / 2f), Smooth, null);
+            }
+            Text(c, StatLabels[s], x + 46f, y, 22f, label, SKTextAlign.Left, 100f, false);
+            Text(c, $"EV {m.Evs[s]}", x + 150f, y, 22f, SKColors.White, SKTextAlign.Left, 96f, false);
             using var bar = new SKPaint { Color = SKColors.White.WithAlpha(90), IsAntialias = true };
-            c.DrawRoundRect(new SKRect(x + 245f, y - 3f, x + 245f + 40f, y + 3f), 3f, 3f, bar);
+            c.DrawRoundRect(new SKRect(x + 250f, y - 3f, x + 250f + 36f, y + 3f), 3f, 3f, bar);
             using var fill = new SKPaint { Color = SKColors.White, IsAntialias = true };
-            c.DrawRoundRect(new SKRect(x + 245f, y - 3f, x + 245f + 40f * Math.Clamp(m.Evs[s] / 252f, 0f, 1f), y + 3f), 3f, 3f, fill);
-            Text(c, $"IV {m.Ivs[s]}", x + 292f, y, 22f, SKColors.White, SKTextAlign.Left, 70f, false);
+            c.DrawRoundRect(new SKRect(x + 250f, y - 3f, x + 250f + 36f * Math.Clamp(m.Evs[s] / 252f, 0f, 1f), y + 3f), 3f, 3f, fill);
+            Text(c, $"IV {m.Ivs[s]}", x + 294f, y, 22f, SKColors.White, SKTextAlign.Left, 60f, false);
         }
     }
 
@@ -463,6 +468,17 @@ public sealed class RotomTeamsPage : ContentPage
             Img(c, $"rotomphone/team/team_btn_{names[i]}.png", r);
             _hits.Add((r, "menu", i, 0));
         }
+    }
+
+    private static IEnumerable<int> TypesOf(TeamMember m)
+    {
+        if (m.Types.Count > 0) return m.Types.Distinct();
+        if (m.Species >= 1 && m.Species <= DexCatalog.All.Count)
+        {
+            var line = DexCatalog.All[m.Species - 1];
+            return line.Type1 == line.Type2 ? [line.Type1] : [line.Type1, line.Type2];
+        }
+        return [];
     }
 
     private static string Name(string[] list, int index) => index >= 0 && index < list.Length ? list[index] : "";
@@ -827,6 +843,19 @@ public sealed class RotomTeamsPage : ContentPage
             if (text is not null) m.Nickname = text.Trim();
             return;
         }
+        if (what == "Attaque")
+        {
+            // The same screen as the Pokédex "Capacités apprises": by game generation and way of learning.
+            var artId = m.ArtId > 0 ? m.ArtId : m.Species;
+            var name = Name(_fr.specieslist, m.Species);
+            await Navigation.PushAsync(new PokedexMovesPage(artId, name, m.Species, null, id =>
+            {
+                var entry = new TeamMove { Id = id, Type = TeamModelsHelp.MoveType(id) };
+                if (move < m.Moves.Count) m.Moves[move] = entry; else m.Moves.Add(entry);
+                Repaint();
+            }));
+            return;
+        }
         IReadOnlyList<(int Id, string Name)> items;
         IReadOnlyList<(int Id, string Name)> suggested = [];
         switch (what)
@@ -848,7 +877,7 @@ public sealed class RotomTeamsPage : ContentPage
                 case "Talent": m.Ability = id; break;
                 case "Objet": m.Item = id; break;
                 default:
-                    var type = id > 0 && id <= ushort.MaxValue ? PKHeX.Core.MoveInfo.GetType((ushort)id, EntityContext.Gen9) : -1;
+                    var type = TeamModelsHelp.MoveType(id);
                     var entry = new TeamMove { Id = id, Type = type };
                     if (move < m.Moves.Count) m.Moves[move] = entry; else m.Moves.Add(entry);
                     break;

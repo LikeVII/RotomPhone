@@ -1,11 +1,18 @@
 using System.Text;
 using System.Text.Json;
 using PKHeX.Core;
+using PKForge.App.Services;
 using PKForge.Domain;
 
 namespace PKForge.App.Views;
 
 /// <summary>One move of a team Pokémon: its id and type (-1 when the type is not known).</summary>
+public static class TeamModelsHelp
+{
+    /// <summary>The type (0-17) of a move in the current games, or -1.</summary>
+    public static int MoveType(int id) => id > 0 && id <= ushort.MaxValue ? PKHeX.Core.MoveInfo.GetType((ushort)id, EntityContext.Gen9) : -1;
+}
+
 public sealed class TeamMove
 {
     public int Id { get; set; }
@@ -175,6 +182,11 @@ public static class TeamShowdown
         }
         member.Species = Find(en.specieslist, speciesText);
         if (member.Species <= 0) return null;
+        if (member.Species <= DexCatalog.All.Count)
+        {
+            var line = DexCatalog.All[member.Species - 1];
+            member.Types = line.Type1 == line.Type2 ? [line.Type1] : [line.Type1, line.Type2];
+        }
         if (item is not null) member.Item = Math.Max(0, Find(en.itemlist, item));
         foreach (var line in lines.Skip(1))
         {
@@ -186,7 +198,7 @@ public static class TeamShowdown
             else if (line.StartsWith('-') && member.Moves.Count < 4)
             {
                 var move = Find(en.movelist, line[1..].Trim());
-                if (move > 0) member.Moves.Add(new TeamMove { Id = move });
+                if (move > 0) member.Moves.Add(new TeamMove { Id = move, Type = TeamModelsHelp.MoveType(move) });
             }
         }
         return member;
