@@ -625,6 +625,7 @@ public sealed class MainShellPage : ContentPage
     // Only the screen in view is animated.
     private void OnTick(object? sender, EventArgs e)
     {
+        _scene.SetVisible(_index == Home && !_menuOpen);
         if (_index == Home && !_menuOpen) _homeTop.Tick();
     }
 

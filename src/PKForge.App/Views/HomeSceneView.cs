@@ -133,6 +133,7 @@ public sealed class HomeSceneView : SKCanvasView
 
     private void StartAnimation()
     {
+        if (!_visible) return;
         _anim ??= Dispatcher.CreateTimer();
         _anim.Interval = TimeSpan.FromMilliseconds(50);
         _anim.Tick -= OnAnimTick;
@@ -140,10 +141,33 @@ public sealed class HomeSceneView : SKCanvasView
         if (!_anim.IsRunning) _anim.Start();
     }
 
+    private bool _visible = true;
+
+    /// <summary>False while another of the three screens (or the menu) is shown: the Pokémon then stops moving, so nothing repaints.</summary>
+    public void SetVisible(bool visible)
+    {
+        if (_visible == visible) return;
+        _visible = visible;
+        if (visible) StartAnimation();
+        else _anim?.Stop();
+    }
+
     private void OnAnimTick(object? sender, EventArgs e)
     {
-        if (_animated) InvalidateSurface();
+        if (!_animated || !_visible) return;
+        // Repaint only when the animation moved on to another picture.
+        if (_looks is null) { InvalidateSurface(); return; }
+        if (_sprites.TryGetShowdown(_looks.Value, out var sprite) && sprite is not null)
+        {
+            var frame = sprite.FrameAt(_clock.ElapsedMilliseconds);
+            if (ReferenceEquals(frame, _lastFrame)) return;
+            _lastFrame = frame;
+        }
+        InvalidateSurface();
     }
+
+    private SpriteLook? _looks;
+    private SKBitmap? _lastFrame;
 
     /// <summary>Stops the animations (the screen is not in view).</summary>
     public void Pause()
@@ -213,6 +237,7 @@ public sealed class HomeSceneView : SKCanvasView
             return;
         }
         _animated = animated is not null;
+        _looks = look;
         if (animated is not null)
         {
             var frame = animated.FrameAt(_clock.ElapsedMilliseconds);
@@ -226,7 +251,9 @@ public sealed class HomeSceneView : SKCanvasView
             var ha = frameImage.Height * fitA;
             var destA = new SKRect(PokemonBox.MidX - wa / 2f, PokemonBox.Bottom - ha, PokemonBox.MidX + wa / 2f, PokemonBox.Bottom);
             _pokeDest = destA;
-            ComposePokemon(c, frameImage, destA, Smooth);
+            using (var floor = new SKPaint { IsAntialias = true, Color = new SKColor(0, 0, 0, 55) })
+                c.DrawOval(new SKRect(destA.MidX - wa * 0.32f, destA.Bottom - 18f, destA.MidX + wa * 0.32f, destA.Bottom + 22f), floor);
+            c.DrawImage(frameImage, destA, Smooth);
             return;
         }
 
