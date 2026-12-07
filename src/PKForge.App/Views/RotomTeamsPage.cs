@@ -46,6 +46,13 @@ public sealed class RotomTeamsPage : ContentPage
     private (string Kind, int A, int B) _target;
     private IDispatcherTimer? _holdTimer, _tapTimer;
     private (string Kind, int A, int B)? _pendingTap;
+    private (int Kind, int Index)? _fe;
+    private readonly Dictionary<int, SKPoint> _fePts = [];
+    private int _feMode; // 0 waiting, 1 moving, 2 pinching, 3 done
+    private bool _feMoved;
+    private SKPoint _feStart;
+    private float _fePinch0, _feScale0;
+    private IDispatcherTimer? _feTimer;
     private int _dragFrom = -1;
     private float _dragY;
 
@@ -69,6 +76,7 @@ public sealed class RotomTeamsPage : ContentPage
         foreach (var n in new[] { "team_card_main", "team_menu_window", "team_switch_ring", "team_frame_empty", "team_btn_rename", "team_btn_edit", "team_btn_showdown", "team_btn_save" })
             yield return $"rotomphone/team/{n}.png";
         foreach (var (id, _) in TeamStore.Frames) yield return $"rotomphone/team/team_frame_{id}.png";
+        foreach (var (id, _) in TeamStore.Trainers) yield return $"rotomphone/team/team_trainer_{id}.png";
         foreach (var t in RotomAssets.TypeNames) yield return $"rotomphone/shell/home_type_{t}.png";
         yield return "rotomphone/shell/menu_close_button.png";
         yield return "rotomphone/team/team_grid_background.jpg";
@@ -266,6 +274,28 @@ public sealed class RotomTeamsPage : ContentPage
         c.DrawLine(x, y - size / 2f, x, y + size / 2f, p);
     }
 
+    private SKRect EditRect => new(15f, 253f, 15f + FrameW, 253f + FrameH);
+    private readonly List<(SKRect Rect, int Kind, int Index)> _frameItems = [];
+    private readonly Dictionary<string, SKImage?> _trainerImages = new();
+
+    /// <summary>Drawing order of the frame: back to front. Kind 0 = a Pokémon (Index = its slot), kind 1 = the trainer.</summary>
+    private static IEnumerable<(int Kind, int Index)> DrawOrder(TeamData team)
+    {
+        var all = new List<(int Z, int Order, int Kind, int Index)>();
+        for (var i = 0; i < 6; i++) if (team.Members[i] is { } m) all.Add((m.Place.Z, i + 1, 0, i));
+        if (team.Trainer.Length > 0) all.Add((team.TrainerPlace.Z, 0, 1, 0));
+        return all.OrderBy(x => x.Z).ThenBy(x => x.Order).Select(x => (x.Kind, x.Index));
+    }
+
+    private SKImage? TrainerImage(TeamData team)
+    {
+        if (team.Trainer.Length == 0) return null;
+        var name = $"rotomphone/team/team_trainer_{team.Trainer}.png";
+        if (RotomAssets.Get(name) is { } known) return known;
+        _ = RotomAssets.WarmAsync([name]).ContinueWith(_ => Repaint());
+        return null;
+    }
+
     /// <summary>A team portrait: the region picture with the six Pokémon on it (and the name tab in the list).</summary>
     private void PaintFramed(SKCanvas c, TeamData team, SKRect rect, bool withName)
     {
@@ -273,16 +303,23 @@ public sealed class RotomTeamsPage : ContentPage
         Img(c, frame, rect);
         c.Save();
         c.ClipRect(rect);
-        for (var i = 0; i < 6; i++)
+        if (rect == EditRect) _frameItems.Clear();
+        foreach (var item in DrawOrder(team))
         {
-            if (team.Members[i] is not { } m) continue;
-            var size = i % 3 == 1 ? 300f : 250f;
-            var cx = rect.Left + 120f + i * (rect.Width - 240f) / 5f;
-            if (Art(m) is not { } image) continue;
+            var (image, place, baseSize, defX, defY) = item.Kind == 1
+                ? (TrainerImage(team), team.TrainerPlace, 420f, 0.1f, 0.97f)
+                : (team.Members[item.Index] is { } mm ? Art(mm) : null, team.Members[item.Index]?.Place ?? new Placement(), item.Index % 3 == 1 ? 300f : 250f,
+                    (120f + item.Index * (rect.Width - 240f) / 5f) / rect.Width, (rect.Height - 22f) / rect.Height);
+            if (image is null) continue;
+            var size = baseSize * place.S;
             var fit = Math.Min(size / image.Width, size / image.Height);
             var dw = image.Width * fit;
             var dh = image.Height * fit;
-            c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), new SKRect(cx - dw / 2f, rect.Bottom - 22f - dh, cx + dw / 2f, rect.Bottom - 22f), Smooth, null);
+            var cx = rect.Left + (place.X >= 0f ? place.X : defX) * rect.Width;
+            var bottom = rect.Top + (place.Y >= 0f ? place.Y : defY) * rect.Height;
+            var dest = new SKRect(cx - dw / 2f, bottom - dh, cx + dw / 2f, bottom);
+            c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), dest, Smooth, null);
+            if (rect == EditRect) _frameItems.Add((dest, item.Kind, item.Index));
         }
         c.Restore();
         if (!withName) return;
@@ -496,6 +533,7 @@ public sealed class RotomTeamsPage : ContentPage
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
+        if (_work is not null && _edit && !_menuOpen && _dragFrom < 0 && FrameEditTouch(args)) return;
         switch (args.ActionType)
         {
             case SKTouchAction.Pressed:
@@ -543,6 +581,106 @@ public sealed class RotomTeamsPage : ContentPage
         }
     }
 
+    private Placement? PlaceOf((int Kind, int Index) f) => f.Kind == 1 ? _work?.TrainerPlace : _work?.Members[f.Index]?.Place;
+
+    private bool FrameEditTouch(SKTouchEventArgs args)
+    {
+        var px = args.Location;
+        switch (args.ActionType)
+        {
+            case SKTouchAction.Pressed:
+                if (_fe is null)
+                {
+                    var design = new SKPoint(px.X / _scale, px.Y / _scale);
+                    if (!EditRect.Contains(design)) return false;
+                    for (var i = _frameItems.Count - 1; i >= 0; i--)
+                    {
+                        if (!_frameItems[i].Rect.Contains(design)) continue;
+                        _fe = (_frameItems[i].Kind, _frameItems[i].Index);
+                        _fePts.Clear();
+                        _fePts[(int)args.Id] = px;
+                        _feMode = 0;
+                        _feMoved = false;
+                        _feStart = px;
+                        _feTimer ??= Dispatcher.CreateTimer();
+                        _feTimer.Interval = TimeSpan.FromMilliseconds(HoldMs);
+                        _feTimer.IsRepeating = false;
+                        _feTimer.Tick -= OnFeHold;
+                        _feTimer.Tick += OnFeHold;
+                        _feTimer.Start();
+                        return true;
+                    }
+                    return false;
+                }
+                _fePts[(int)args.Id] = px;
+                if (_fePts.Count == 2 && PlaceOf(_fe.Value) is { } place)
+                {
+                    _feTimer?.Stop();
+                    _feMode = 2;
+                    _feMoved = true;
+                    var pts = _fePts.Values.ToArray();
+                    _fePinch0 = Math.Max(1f, SKPoint.Distance(pts[0], pts[1]));
+                    _feScale0 = place.S;
+                }
+                return true;
+            case SKTouchAction.Moved:
+                if (_fe is null) return false;
+                _fePts[(int)args.Id] = px;
+                if (PlaceOf(_fe.Value) is not { } p) return true;
+                if (_feMode == 2 && _fePts.Count >= 2)
+                {
+                    var pts = _fePts.Values.ToArray();
+                    p.S = Math.Clamp(_feScale0 * SKPoint.Distance(pts[0], pts[1]) / _fePinch0, 0.4f, 3f);
+                    _canvas.InvalidateSurface();
+                }
+                else if (_feMode == 1)
+                {
+                    var frame = EditRect;
+                    p.X = Math.Clamp((px.X / _scale - frame.Left) / frame.Width, 0f, 1f);
+                    // The finger holds the middle of the picture: the bottom edge is half its height below.
+                    var half = _frameItems.FirstOrDefault(i => i.Kind == _fe.Value.Kind && i.Index == _fe.Value.Index).Rect.Height / 2f;
+                    p.Y = Math.Clamp((px.Y / _scale + half - frame.Top) / frame.Height, 0.1f, 1.2f);
+                    _canvas.InvalidateSurface();
+                }
+                else if (SKPoint.Distance(px, _feStart) > 20f)
+                {
+                    _feMoved = true;
+                    _feTimer?.Stop();
+                }
+                return true;
+            case SKTouchAction.Released:
+            case SKTouchAction.Cancelled:
+                if (_fe is null) return false;
+                _fePts.Remove((int)args.Id);
+                if (_fePts.Count > 0) { if (_feMode == 2) _feMode = 3; return true; }
+                _feTimer?.Stop();
+                if (_feMode == 0 && !_feMoved && args.ActionType == SKTouchAction.Released) ToggleFront(_fe.Value);
+                _fe = null;
+                _feMode = 0;
+                _canvas.InvalidateSurface();
+                return true;
+        }
+        return false;
+    }
+
+    private void OnFeHold(object? sender, EventArgs e)
+    {
+        _feTimer?.Stop();
+        if (_fe is not null && _feMode == 0 && !_feMoved) _feMode = 1;
+    }
+
+    /// <summary>One tap: a picture in front of the others goes to the back, any other comes to the front.</summary>
+    private void ToggleFront((int Kind, int Index) f)
+    {
+        if (_work is null || PlaceOf(f) is not { } place) return;
+        var all = new List<Placement>();
+        for (var i = 0; i < 6; i++) if (_work.Members[i] is { } m) all.Add(m.Place);
+        if (_work.Trainer.Length > 0) all.Add(_work.TrainerPlace);
+        var top = DrawOrder(_work).Last();
+        if (top.Kind == f.Kind && top.Index == f.Index) place.Z = all.Min(x => x.Z) - 1;
+        else place.Z = all.Max(x => x.Z) + 1;
+    }
+
     private void StartHold()
     {
         _holdTimer ??= Dispatcher.CreateTimer();
@@ -584,7 +722,9 @@ public sealed class RotomTeamsPage : ContentPage
         else
         {
             var to = Math.Clamp((int)MathF.Round((_dragY - CardH / 2f - CardTop) / CardStep), 0, 5);
-            if (to != from)
+            if (to != from && _edit)
+                (_work.Members[from], _work.Members[to]) = (_work.Members[to], _work.Members[from]);
+            else if (to != from)
             {
                 var member = _work.Members[from];
                 _work.Members.RemoveAt(from);
@@ -783,7 +923,13 @@ public sealed class RotomTeamsPage : ContentPage
         if (_work is null) return;
         var choice = await DisplayActionSheetAsync("Cadre de l'équipe", "Annuler", null, TeamStore.Frames.Select(f => f.Label).ToArray());
         var found = TeamStore.Frames.FirstOrDefault(f => f.Label == choice);
-        if (found.Id is not null) _work.Frame = found.Id;
+        if (found.Id is null) return;
+        _work.Frame = found.Id;
+        // Then the trainer who stands in the frame.
+        var labels = TeamStore.Trainers.Select(t => t.Label).Prepend("Aucun").ToArray();
+        var trainer = await DisplayActionSheetAsync("Dresseur", "Annuler", null, labels);
+        if (trainer == "Aucun") _work.Trainer = "";
+        else if (TeamStore.Trainers.FirstOrDefault(t => t.Label == trainer) is { Id: not null } t) { _work.Trainer = t.Id; _work.TrainerPlace = new Placement(); }
     }
 
     private async Task PickAsync(int slot)
@@ -862,9 +1008,10 @@ public sealed class RotomTeamsPage : ContentPage
         {
             case "Nature": items = _fr.natures.Select((n, i) => (i, n)).ToList(); break;
             case "Talent":
-                items = Named(_fr.abilitylist);
-                var abilities = m.Species >= 1 && m.Species <= DexCatalog.All.Count ? DexCatalog.All[m.Species - 1].Abilities : Array.Empty<int>();
-                suggested = abilities.Where(a => a > 0 && a < _fr.abilitylist.Length).Distinct().Select(a => (a, _fr.abilitylist[a])).ToList();
+                var line = m.Species >= 1 && m.Species <= DexCatalog.All.Count ? DexCatalog.All[m.Species - 1] : null;
+                var abilities = line is null ? Array.Empty<int>() : line.Abilities.Append(line.Hidden).ToArray();
+                // Only the talents this Pokémon can have.
+                items = abilities.Where(a => a > 0 && a < _fr.abilitylist.Length).Distinct().Select(a => (a, _fr.abilitylist[a])).ToList();
                 break;
             case "Objet": items = Named(_fr.itemlist); break;
             default: items = Named(_fr.movelist); break;

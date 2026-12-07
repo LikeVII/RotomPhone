@@ -13,6 +13,15 @@ public static class TeamModelsHelp
     public static int MoveType(int id) => id > 0 && id <= ushort.MaxValue ? PKHeX.Core.MoveInfo.GetType((ushort)id, EntityContext.Gen9) : -1;
 }
 
+/// <summary>Where a picture sits in the team frame: X and Y (0-1, the bottom centre of the picture; X below 0 = not moved yet), size factor and drawing order.</summary>
+public sealed class Placement
+{
+    public float X { get; set; } = -1f;
+    public float Y { get; set; } = -1f;
+    public float S { get; set; } = 1f;
+    public int Z { get; set; }
+}
+
 public sealed class TeamMove
 {
     public int Id { get; set; }
@@ -36,6 +45,8 @@ public sealed class TeamMember
     public List<TeamMove> Moves { get; set; } = [];
     public int[] Evs { get; set; } = new int[6];
     public int[] Ivs { get; set; } = [31, 31, 31, 31, 31, 31];
+
+    public Placement Place { get; set; } = new();
 
     public SpriteLook Look => new(Species, Form, Shiny, default);
 
@@ -62,6 +73,9 @@ public sealed class TeamData
     public string Name { get; set; } = "Nouvelle équipe";
     /// <summary>The picture behind the team (kanto, johto_og...), empty until one is chosen.</summary>
     public string Frame { get; set; } = "";
+    /// <summary>The trainer standing in the frame (empty = none).</summary>
+    public string Trainer { get; set; } = "";
+    public Placement TrainerPlace { get; set; } = new();
     public List<TeamMember?> Members { get; set; } = [null, null, null, null, null, null];
 
     public TeamData Clone() => JsonSerializer.Deserialize<TeamData>(JsonSerializer.Serialize(this))!;
@@ -98,6 +112,8 @@ public static class TeamStore
         try { Preferences.Default.Set(Key, JsonSerializer.Serialize(teams)); }
         catch (Exception) { /* the teams are just not remembered */ }
     }
+
+    public static readonly (string Id, string Label)[] Trainers = [("1", "Dresseur 1")];
 
     /// <summary>The frames that exist as pictures, in the order the choice list shows them.</summary>
     public static readonly (string Id, string Label)[] Frames =
