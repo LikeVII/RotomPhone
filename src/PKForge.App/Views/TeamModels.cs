@@ -135,7 +135,49 @@ public static class TeamStore
         catch (Exception) { /* the teams are just not remembered */ }
     }
 
-    public static readonly (string Id, string Label)[] Trainers = [("1", "Dresseur 1")];
+    public static readonly (string Id, string Label)[] Trainers =
+    [
+        ("letsgo_boy", "Let's Go – garçon"),
+        ("letsgo_girl_1", "Let's Go – fille 1"),
+        ("alola_girl", "Alola – fille"),
+        ("kalos_girl", "Kalos – fille"),
+        ("unys2_girl", "Unys 2 – fille"),
+        ("unys_girl", "Unys – fille"),
+        ("sinnoh_girl_1", "Sinnoh – fille 1"),
+        ("sinnoh_girl_2", "Sinnoh – fille 2"),
+        ("jumping_boy", "Garçon sauteur"),
+        ("alola_boy", "Alola – garçon"),
+        ("kalos_boy", "Kalos – garçon"),
+        ("unys2_boy", "Unys 2 – garçon"),
+        ("unys_boy", "Unys – garçon"),
+        ("sinnoh_boy_1", "Sinnoh – garçon 1"),
+        ("sinnoh_boy_2", "Sinnoh – garçon 2"),
+        ("hoenn_girl_1", "Hoenn – fille 1"),
+        ("hoenn_girl_2", "Hoenn – fille 2"),
+        ("hoenn_girl_3", "Hoenn – fille 3"),
+        ("1", "Kanto – Red (Jaune)"),
+        ("johto_girl_hgss", "Johto – fille (HGSS)"),
+        ("kanto_red", "Kanto – Red (RFVF)"),
+        ("johto_crystal", "Johto – Cristal"),
+        ("kanto_girl", "Kanto – fille (RFVF)"),
+        ("hoenn_boy_1", "Hoenn – garçon 1"),
+        ("hoenn_boy_2", "Hoenn – garçon 2"),
+        ("hoenn_boy_3", "Hoenn – garçon 3"),
+        ("johto_boy_hgss", "Johto – garçon (HGSS)"),
+        ("johto_boy_1", "Johto – garçon 1"),
+        ("johto_boy_2", "Johto – garçon 2"),
+        ("paldea_girl_1", "Paldea – fille 1"),
+        ("girl_green", "Fille (veste verte)"),
+        ("paldea_girl_2", "Paldea – fille 2"),
+        ("hisui_girl", "Hisui – fille"),
+        ("galar_girl", "Galar – fille"),
+        ("letsgo_girl_2", "Let's Go – fille 2 (Évoli)"),
+        ("galar_boy", "Galar – garçon"),
+        ("boy_green", "Garçon (veste verte)"),
+        ("paldea_boy", "Paldea – garçon"),
+        ("hisui_boy", "Hisui – garçon"),
+        ("boy_red", "Dresseur (pull rouge)"),
+    ];
 
     /// <summary>The frames that exist as pictures, in the order the choice list shows them.</summary>
     public static readonly (string Id, string Label)[] Frames =

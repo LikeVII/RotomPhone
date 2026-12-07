@@ -47,6 +47,9 @@ public sealed class RotomTeamsPage : ContentPage
     private (string Kind, int A, int B) _target;
     private IDispatcherTimer? _holdTimer, _tapTimer;
     private (string Kind, int A, int B)? _pendingTap;
+    private float _vel, _lastY;
+    private long _lastT;
+    private IDispatcherTimer? _flingTimer;
     private (int Kind, int Index)? _fe;
     private readonly Dictionary<int, SKPoint> _fePts = [];
     private int _feMode; // 0 waiting, 1 moving, 2 pinching, 3 done
@@ -360,6 +363,8 @@ public sealed class RotomTeamsPage : ContentPage
         Text(c, team.Name, tab.Left + 22f, tab.MidY, 28f, SKColors.White, SKTextAlign.Left, 212f);
     }
 
+    private bool _trainersWarm;
+    private int _fmPage;
     private string _fmChoice = "";   // "", "frame" or "trainer": the choice menu drawn on the turned screen
 
     private void PaintFrameMode(SKCanvas c)
@@ -420,16 +425,45 @@ public sealed class RotomTeamsPage : ContentPage
         }
         else
         {
-            var cell = new SKRect(60f, 150f, 360f, 150f + 130f);
-            using (var box = new SKPaint { Color = SKColors.White.WithAlpha(40), IsAntialias = true }) c.DrawRoundRect(cell, 24f, 24f, box);
-            Text(c, "Aucun", cell.MidX, cell.MidY, 34f, SKColors.White, SKTextAlign.Center, 260f);
-            _hits.Add((cell, "fm_trainer", -1, 0));
-            for (var i = 0; i < TeamStore.Trainers.Length; i++)
+            const int cols = 10, perPage = 20;
+            if (!_trainersWarm)
             {
-                var tc = new SKRect(400f + i * 330f, 150f, 400f + i * 330f + 300f, 150f + 560f);
-                using (var box = new SKPaint { Color = SKColors.White.WithAlpha(40), IsAntialias = true }) c.DrawRoundRect(tc, 24f, 24f, box);
-                Img(c, $"rotomphone/team/team_trainer_{TeamStore.Trainers[i].Id}.png", new SKRect(tc.Left + 20f, tc.Top + 20f, tc.Right - 20f, tc.Bottom - 20f));
-                _hits.Add((tc, "fm_trainer", i, 0));
+                _trainersWarm = true;
+                _ = RotomAssets.WarmAsync(TeamStore.Trainers.Select(t => $"rotomphone/team/team_trainer_{t.Id}.png")).ContinueWith(_ => Repaint());
+            }
+            var cellW = (wv - 120f) / cols;
+            var cellH = 440f;
+            var none = new SKRect(60f, 100f, 360f, 160f);
+            using (var box = new SKPaint { Color = SKColors.White.WithAlpha(50), IsAntialias = true }) c.DrawRoundRect(none, 20f, 20f, box);
+            Text(c, "Aucun dresseur", none.MidX, none.MidY, 28f, SKColors.White, SKTextAlign.Center, 270f);
+            _hits.Add((none, "fm_trainer", -1, 0));
+            var pages = (TeamStore.Trainers.Length + perPage - 1) / perPage;
+            _fmPage = Math.Clamp(_fmPage, 0, pages - 1);
+            for (var k = 0; k < perPage; k++)
+            {
+                var i = _fmPage * perPage + k;
+                if (i >= TeamStore.Trainers.Length) break;
+                var col = k % cols;
+                var row = k / cols;
+                var cell = new SKRect(60f + col * cellW + 6f, 190f + row * (cellH + 16f), 60f + (col + 1) * cellW - 6f, 190f + row * (cellH + 16f) + cellH);
+                using (var box = new SKPaint { Color = SKColors.White.WithAlpha(40), IsAntialias = true }) c.DrawRoundRect(cell, 18f, 18f, box);
+                Img(c, $"rotomphone/team/team_trainer_{TeamStore.Trainers[i].Id}.png", new SKRect(cell.Left + 8f, cell.Top + 8f, cell.Right - 8f, cell.Bottom - 46f));
+                Text(c, TeamStore.Trainers[i].Label, cell.MidX, cell.Bottom - 24f, 17f, SKColors.White, SKTextAlign.Center, cell.Width - 8f, false);
+                _hits.Add((cell, "fm_trainer", i, 0));
+            }
+            if (pages > 1)
+            {
+                var prev = new SKRect(wv / 2f - 330f, hv - 80f, wv / 2f - 30f, hv - 20f);
+                var next = new SKRect(wv / 2f + 30f, hv - 80f, wv / 2f + 330f, hv - 20f);
+                using (var box = new SKPaint { Color = SKColors.White.WithAlpha(60), IsAntialias = true })
+                {
+                    c.DrawRoundRect(prev, 20f, 20f, box);
+                    c.DrawRoundRect(next, 20f, 20f, box);
+                }
+                Text(c, "< Précédents", prev.MidX, prev.MidY, 28f, SKColors.White, SKTextAlign.Center, 270f);
+                Text(c, "Suivants >", next.MidX, next.MidY, 28f, SKColors.White, SKTextAlign.Center, 270f);
+                _hits.Add((prev, "fm_page", -1, 0));
+                _hits.Add((next, "fm_page", 1, 0));
             }
         }
     }
@@ -499,7 +533,7 @@ public sealed class RotomTeamsPage : ContentPage
             ix += 38f;
         }
 
-        if (_stats) PaintStats(c, m, card);
+        if (_stats) PaintStats(c, m, card, i);
         else PaintInfo(c, m, card, i, white);
     }
 
@@ -537,7 +571,7 @@ public sealed class RotomTeamsPage : ContentPage
         }
     }
 
-    private void PaintStats(SKCanvas c, TeamMember m, SKRect card)
+    private void PaintStats(SKCanvas c, TeamMember m, SKRect card, int slot)
     {
         var up = m.Nature >= 0 ? NatureFacts.Raised(m.Nature) : (int?)null;
         var down = m.Nature >= 0 ? NatureFacts.Lowered(m.Nature) : (int?)null;
@@ -557,6 +591,11 @@ public sealed class RotomTeamsPage : ContentPage
             }
             Text(c, StatLabels[s], x + 46f, y, 22f, label, SKTextAlign.Left, 100f, false);
             Text(c, $"EV {m.Evs[s]}", x + 150f, y, 22f, SKColors.White, SKTextAlign.Left, 96f, false);
+            if (_edit)
+            {
+                Hit(new SKRect(x + 140f, y - 24f, x + 290f, y + 24f), "ev", slot, s);
+                Hit(new SKRect(x + 290f, y - 24f, x + 365f, y + 24f), "iv", slot, s);
+            }
             using var bar = new SKPaint { Color = SKColors.White.WithAlpha(90), IsAntialias = true };
             c.DrawRoundRect(new SKRect(x + 250f, y - 3f, x + 250f + 36f, y + 3f), 3f, 3f, bar);
             using var fill = new SKPaint { Color = SKColors.White, IsAntialias = true };
@@ -648,6 +687,9 @@ public sealed class RotomTeamsPage : ContentPage
                 _touching = true;
                 _moved = false;
                 _holdFired = false;
+                _flingTimer?.Stop();
+                _vel = 0f;
+                _lastT = 0;
                 _press = args.Location;
                 _pressScroll = _scroll;
                 _target = HitAt(args.Location);
@@ -669,6 +711,11 @@ public sealed class RotomTeamsPage : ContentPage
                 }
                 if (_moved && _work is null)
                 {
+                    var now = Environment.TickCount64;
+                    var elapsed = Math.Max(1, now - _lastT);
+                    if (_lastT > 0) _vel = (_lastY - args.Location.Y) / _scale / elapsed * 1000f;
+                    _lastY = args.Location.Y;
+                    _lastT = now;
                     _scroll = Math.Clamp(_pressScroll - dy / _scale, 0f, MaxScroll());
                     _canvas.InvalidateSurface();
                 }
@@ -677,6 +724,7 @@ public sealed class RotomTeamsPage : ContentPage
                 _holdTimer?.Stop();
                 _touching = false;
                 if (_dragFrom >= 0) { Drop(); break; }
+                if (_moved && _work is null && Environment.TickCount64 - _lastT < 90 && Math.Abs(_vel) > 150f) StartFling();
                 if (_moved || _holdFired) break;
                 Tapped(_target);
                 break;
@@ -797,6 +845,23 @@ public sealed class RotomTeamsPage : ContentPage
         else place.Z = all.Max(x => x.Z) + 1;
     }
 
+    private void StartFling()
+    {
+        _flingTimer ??= Dispatcher.CreateTimer();
+        _flingTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _flingTimer.Tick -= OnFling;
+        _flingTimer.Tick += OnFling;
+        _flingTimer.Start();
+    }
+
+    private void OnFling(object? sender, EventArgs e)
+    {
+        _scroll = Math.Clamp(_scroll + _vel * 0.016f, 0f, MaxScroll());
+        _vel *= 0.95f;
+        if (Math.Abs(_vel) < 25f || _scroll <= 0f || _scroll >= MaxScroll()) _flingTimer?.Stop();
+        _canvas.InvalidateSurface();
+    }
+
     private void StartHold()
     {
         _holdTimer ??= Dispatcher.CreateTimer();
@@ -903,9 +968,11 @@ public sealed class RotomTeamsPage : ContentPage
             case "frame": _frameMode = true; _fmChoice = "frame"; break;
             case "fm_region": _fmChoice = "frame"; break;
             case "fm_cancel": _fmChoice = ""; break;
+            case "fm_page": _fmPage += hit.A; break;
             case "fm_frame":
                 if (_work is not null) _work.Frame = TeamStore.Frames[hit.A].Id;
                 _fmChoice = "trainer";
+                _fmPage = 0;
                 break;
             case "fm_trainer":
                 if (_work is not null)
@@ -917,6 +984,8 @@ public sealed class RotomTeamsPage : ContentPage
                 break;
             case "fm_done": _frameMode = false; break;
             case "pick": await PickAsync(hit.A); break;
+            case "ev": await EditStatAsync(hit.A, hit.B, true); break;
+            case "iv": await EditStatAsync(hit.A, hit.B, false); break;
             case "gender":
                 if (_work?.Members[hit.A] is { } gm && gm.Gender is 0 or 1) gm.Gender = 1 - gm.Gender;
                 break;
@@ -1046,6 +1115,20 @@ public sealed class RotomTeamsPage : ContentPage
                 await SaveAsync();
                 break;
         }
+    }
+
+    /// <summary>Edit mode, Stats view: tap an EV or IV number to type a new one.</summary>
+    private async Task EditStatAsync(int slot, int stat, bool ev)
+    {
+        if (_work?.Members[slot] is not { } m) return;
+        var values = ev ? m.Evs : m.Ivs;
+        var max = ev ? 252 : 31;
+        var others = ev ? m.Evs.Where((_, i) => i != stat).Sum() : 0;
+        var text = await DisplayPromptAsync($"{(ev ? "EV" : "IV")} · {StatLabels[stat]}", ev ? "0 à 252 (510 au total)" : "0 à 31", "OK", "Annuler", initialValue: values[stat].ToString(), maxLength: 3, keyboard: Keyboard.Numeric);
+        if (!int.TryParse(text, out var value)) return;
+        value = Math.Clamp(value, 0, max);
+        if (ev) value = Math.Min(value, Math.Max(0, 510 - others));
+        values[stat] = value;
     }
 
     private async Task RenameAsync()
