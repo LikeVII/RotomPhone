@@ -155,7 +155,7 @@ public sealed class PokedexView : SKCanvasView
 
     private readonly IBankService _bank;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
-    private readonly DexQuery _query = new();
+    private readonly DexQuery _query;
     private List<DexLine> _list = [];
     private List<DexCard> _cards = [];
     private HashSet<int> _registered = [];
@@ -175,9 +175,10 @@ public sealed class PokedexView : SKCanvasView
     private int _pressIndex = -1;
     private readonly List<(long T, float Y)> _samples = [];
 
-    public PokedexView(IBankService bank)
+    public PokedexView(IBankService bank, DexQuery? query = null)
     {
         _bank = bank;
+        _query = query ?? new DexQuery();
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
         Touch += OnTouch;
@@ -190,6 +191,9 @@ public sealed class PokedexView : SKCanvasView
 
     /// <summary>A card was tapped (the Pokémon page opens from here).</summary>
     public Action<IReadOnlyList<DexLine>, int, string>? OpenEntry { get; set; }
+
+    /// <summary>When set, a tap on a card hands the card to this instead of opening its page (the team builder picks a Pokémon this way).</summary>
+    public Action<DexCard>? PickCard { get; set; }
 
     public Action? DragBegan { get; set; }
 
@@ -519,7 +523,8 @@ public sealed class PokedexView : SKCanvasView
                 else if (!cancelled && !_moved && _pressIndex >= 0 && _pressIndex < _cards.Count)
                 {
                     try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch (Exception) { /* no vibrator */ }
-                    OpenEntry?.Invoke(_list, _cards[_pressIndex].LineIndex, _cards[_pressIndex].Slug);
+                    if (PickCard is { } pick) pick(_cards[_pressIndex]);
+                    else OpenEntry?.Invoke(_list, _cards[_pressIndex].LineIndex, _cards[_pressIndex].Slug);
                 }
                 break;
             }

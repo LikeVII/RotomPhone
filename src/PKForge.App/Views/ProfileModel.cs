@@ -25,7 +25,7 @@ public static class ProfileCatalog
     public static readonly ProfileRegion[] Regions =
     [
         new("kanto", "Pokédex de Kanto",
-            [new("red", [GV.RD]), new("blue", [GV.BU, GV.GN]), new("yellow", [GV.YW]), new("firered", [GV.FR]),
+            [new("red", [GV.RD]), new("green", [GV.GN]), new("blue", [GV.BU]), new("yellow", [GV.YW]), new("firered", [GV.FR]),
              new("leafgreen", [GV.LG]), new("letsgo_pikachu", [GV.GP]), new("letsgo_eevee", [GV.GE])],
             Numbered(8), BadgeStyle.Row, 449, 99),
         new("johto", "Pokédex de Johto",
@@ -41,21 +41,40 @@ public static class ProfileCatalog
             [new("black", [GV.B]), new("white", [GV.W]), new("black2", [GV.B2]), new("white2", [GV.W2])],
             Numbered(10), BadgeStyle.Row, 449, 99),
         new("kalos", "Pokédex de Kalos",
-            [new("x", [GV.X]), new("y", [GV.Y])],
+            [new("x", [GV.X]), new("y", [GV.Y]), new("za", [])],
             Numbered(8), BadgeStyle.Row, 449, 99),
         new("alola", "Pokédex d’Alola",
-            [new("moon", [GV.MN]), new("sun", [GV.SN]), new("ultramoon", [GV.UM]), new("ultrasun", [GV.US])],
+            [new("sun", [GV.SN]), new("moon", [GV.MN]), new("ultrasun", [GV.US]), new("ultramoon", [GV.UM])],
             Numbered(18), BadgeStyle.Zigzag, 449, 99),
         new("galar", "Pokédex de Galar",
-            [new("shield", [GV.SH]), new("sword", [GV.SW])],
-            ["sword", "shield"], BadgeStyle.Pair, 523, 168),
+            [new("sword", [GV.SW]), new("shield", [GV.SH])],
+            Numbered(8), BadgeStyle.Pair, 523, 168),
         new("hisui", "Pokédex de Hisui",
             [new("arceus", [GV.PLA])],
-            Numbered(5), BadgeStyle.Large, 449, 99),
+            [], BadgeStyle.None, 449, 99),
         new("paldea", "Pokédex de Paldea",
             [new("scarlet", [GV.SL]), new("violet", [GV.VL])],
             Numbered(18), BadgeStyle.Rows, 615, 282),
     ];
+
+    // The picture file of each game icon (profile_game_<file>.png).
+    private static readonly Dictionary<string, string> GameFiles = new()
+    {
+        ["red"] = "rouge", ["green"] = "vert", ["blue"] = "bleu", ["yellow"] = "jaune", ["firered"] = "rouge_feu", ["leafgreen"] = "vert_feuille",
+        ["letsgo_pikachu"] = "letsgo_pikachu", ["letsgo_eevee"] = "letsgo_evoli",
+        ["gold"] = "or", ["silver"] = "argent", ["crystal"] = "cristal", ["heartgold"] = "heartgold", ["soulsilver"] = "soulsilver",
+        ["ruby"] = "rubis", ["sapphire"] = "saphir", ["emerald"] = "emeraude", ["omegaruby"] = "rubis_omega", ["alphasapphire"] = "saphir_alpha",
+        ["diamond"] = "diamant", ["pearl"] = "perle", ["platinum"] = "platine", ["brilliantdiamond"] = "diamant_etincelant", ["shiningpearl"] = "perle_scintillante",
+        ["arceus"] = "legendes_arceus", ["black"] = "noir", ["white"] = "blanc", ["black2"] = "noir2", ["white2"] = "blanc2",
+        ["x"] = "x", ["y"] = "y", ["za"] = "legendes_za", ["sun"] = "soleil", ["moon"] = "lune", ["ultrasun"] = "ultrasoleil", ["ultramoon"] = "ultralune",
+        ["sword"] = "epee", ["shield"] = "bouclier", ["scarlet"] = "ecarlate", ["violet"] = "violet", ["go"] = "go",
+    };
+
+    // Alola's eighteen badges are named by type; they follow the usual type order.
+    private static readonly string[] AlolaFiles =
+        ["normal", "fighting", "flying", "poison", "sol", "rock", "insect", "ghost", "steel", "fire", "waterr", "plante", "electric", "psychic", "ice", "dragon", "dark", "fairy"];
+
+    private static readonly string[] GalarFiles = ["1", "2", "3", "4_1", "5", "6_1", "7", "8"];
 
     private static readonly (string Region, int From, int To)[] Ranges =
     [
@@ -92,7 +111,7 @@ public static class ProfileCatalog
     public static bool BadgesReadable(string region, string game) => region switch
     {
         "kanto" => game is not ("letsgo_pikachu" or "letsgo_eevee"),
-        "johto" or "hoenn" or "unys" or "kalos" => true,
+        "johto" or "hoenn" or "unys" or "kalos" or "alola" or "galar" or "paldea" => true,
         "sinnoh" => game is not ("brilliantdiamond" or "shiningpearl"),
         _ => false,
     };
@@ -122,16 +141,32 @@ public static class ProfileCatalog
         return null;
     }
 
-    public static string BadgeAsset(string region, string badge) => $"rotomphone/profile/badge_{region}_{badge}.png";
+    public static string BadgeAsset(string region, string badge)
+    {
+        var n = int.TryParse(badge, out var number) ? number : 1;
+        var file = region switch
+        {
+            "alola" => AlolaFiles[Math.Clamp(n - 1, 0, AlolaFiles.Length - 1)],
+            "galar" => GalarFiles[Math.Clamp(n - 1, 0, GalarFiles.Length - 1)],
+            _ => n.ToString(),
+        };
+        return $"rotomphone/profile/profile_badge_{region}_{file}.png";
+    }
 
-    public static string GameAsset(string region, string game) => $"rotomphone/profile/game_{region}_{game}.png";
+    public static string GameAsset(string region, string game) =>
+        $"rotomphone/profile/profile_game_{(GameFiles.TryGetValue(game, out var file) ? file : game)}.png";
 
     /// <summary>Every picture of the profile screen, for loading.</summary>
     public static IEnumerable<string> AssetNames()
     {
-        yield return "rotomphone/profile/icon_national.png";
-        yield return "rotomphone/profile/wave_tile.png";
-        yield return "rotomphone/trainers/trainer_default.png";
+        foreach (var name in new[] { "background", "card_shape", "trainer_default", "progress_shape", "badge_window" }) yield return $"rotomphone/profile/profile_{name}.png";
+        foreach (var region in new[] { "kanto", "johto", "hoenn", "sinnoh", "unys", "kalos", "alola", "galar", "paldea", "go" }) yield return $"rotomphone/profile/profile_socle_{region}.png";
+        yield return "rotomphone/shell/menu_close_button.png";
+        yield return GameAsset("go", "go");
+        yield return "rotomphone/profile/profile_badge_galar_sword.png";
+        yield return "rotomphone/profile/profile_badge_galar_shield.png";
+        foreach (var file in new[] { "sword", "shield" })
+            for (var n = 1; n <= 8; n++) yield return $"rotomphone/profile/profile_galar_dark_{file}_{n}.png";
         foreach (var region in Regions)
         {
             foreach (var game in region.Games) yield return GameAsset(region.Id, game.Id);
@@ -179,7 +214,6 @@ public static class ProfileStats
                 continue;
             }
             if (ProfileCatalog.Origin(gv) is not { } origin) continue;
-            games.Add($"{origin.Region}/{origin.Game}");
             if (ProfileCatalog.InDex(origin.Region, entry.Info.Species)) sets[origin.Region].Add(entry.Info.Species);
         }
         var quick = Quick(all, name);
@@ -187,7 +221,7 @@ public static class ProfileStats
         var badges = new HashSet<string>();
         if (library is not null)
         {
-            // Imported saves: every game that has a save counts as owned; the Pokédex of each game's prime save adds to its region.
+            // Imported saves: every game that has a save counts as owned and its prime save lights the badges. Their Pokédex flags are not counted: they also hold Pokémon transferred in from other games.
             foreach (var save in library.All)
             {
                 games.Add($"{save.Region}/{save.Game}");
@@ -196,12 +230,6 @@ public static class ProfileStats
                 if (save.IsPrime && save.Badges is { } earned)
                     foreach (var badge in earned)
                         if (badge.StartsWith(save.Region + "/", StringComparison.Ordinal)) badges.Add(badge);
-                if (!save.IsPrime || !sets.TryGetValue(save.Region, out var regionSet)) continue;
-                foreach (var species in save.Caught)
-                {
-                    national.Add(species);
-                    if (ProfileCatalog.InDex(save.Region, species)) regionSet.Add(species);
-                }
             }
         }
         return quick with
