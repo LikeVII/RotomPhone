@@ -44,7 +44,7 @@ public sealed class HomeSceneView : SKCanvasView
         return [.. list];
     }
 
-    private enum Target { None, Profile, LeftArm, RightArm, Pokemon }
+    private enum Target { None, Profile, LeftArm, RightArm, Pokemon, Bubble }
 
     private sealed record BubbleInfo(
         string Number, string Name, IReadOnlyList<int> Types, string Nickname, int Level, int Gender, bool Shiny, int Ball, string Description);
@@ -68,6 +68,9 @@ public sealed class HomeSceneView : SKCanvasView
     private IDispatcherTimer? _fast;
     private IDispatcherTimer? _hold;
 
+    private readonly Dictionary<SKBitmap, SKImage> _frames = [];
+    private bool _animated;
+    private IDispatcherTimer? _anim;
     private SKBitmap? _homeBitmap;
     private SKImage? _homeImage;
     private SKImage? _pokeCache;
@@ -124,12 +127,28 @@ public sealed class HomeSceneView : SKCanvasView
         {
             AppLog.Warn("home", $"Could not read the Bank: {error.Message}");
         }
+        StartAnimation();
         InvalidateSurface();
+    }
+
+    private void StartAnimation()
+    {
+        _anim ??= Dispatcher.CreateTimer();
+        _anim.Interval = TimeSpan.FromMilliseconds(50);
+        _anim.Tick -= OnAnimTick;
+        _anim.Tick += OnAnimTick;
+        if (!_anim.IsRunning) _anim.Start();
+    }
+
+    private void OnAnimTick(object? sender, EventArgs e)
+    {
+        if (_animated) InvalidateSurface();
     }
 
     /// <summary>Stops the animations (the screen is not in view).</summary>
     public void Pause()
     {
+        _anim?.Stop();
         _fast?.Stop();
         _hold?.Stop();
     }
@@ -186,6 +205,31 @@ public sealed class HomeSceneView : SKCanvasView
         }
 
         var look = _entry.Info.Look;
+
+        // The animated model of the summary when this form has one (the Pokémon moves); else the HOME render.
+        if (!_sprites.TryGetShowdown(look, out var animated))
+        {
+            _sprites.WarmShowdown(look, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
+            return;
+        }
+        _animated = animated is not null;
+        if (animated is not null)
+        {
+            var frame = animated.FrameAt(_clock.ElapsedMilliseconds);
+            if (!_frames.TryGetValue(frame, out var frameImage))
+            {
+                if (_frames.Count > 400) _frames.Clear();
+                _frames[frame] = frameImage = SKImage.FromBitmap(frame);
+            }
+            var fitA = Math.Min(PokemonBox.Width * 0.85f / frameImage.Width, PokemonBox.Height * 0.85f / frameImage.Height);
+            var wa = frameImage.Width * fitA;
+            var ha = frameImage.Height * fitA;
+            var destA = new SKRect(PokemonBox.MidX - wa / 2f, PokemonBox.Bottom - ha, PokemonBox.MidX + wa / 2f, PokemonBox.Bottom);
+            _pokeDest = destA;
+            ComposePokemon(c, frameImage, destA, Smooth);
+            return;
+        }
+
         var bitmap = _sprites.GetHome(look);
         var pixelArt = false;
         if (bitmap is null)
@@ -587,6 +631,8 @@ public sealed class HomeSceneView : SKCanvasView
         var x = point.X / k;
         var yTop = point.Y / k;
         var yBottom = DesignH - (CanvasSize.Height - point.Y) / k;
+        // The yellow bubble: a tap on it makes it go away.
+        if (_bubbleAlpha > 0.3f && _bubbleUntil > _clock.ElapsedMilliseconds && x >= 28f && x <= 481f && yTop >= 560f && yTop <= 860f) return Target.Bubble;
         if (x >= 290f && x <= 797f && yTop >= 279f && yTop <= 390f) return Target.Profile;
         if (yTop >= 200f && yTop <= 520f)
         {
@@ -684,6 +730,10 @@ public sealed class HomeSceneView : SKCanvasView
         {
             case Target.Profile:
                 OpenProfile?.Invoke();
+                break;
+            case Target.Bubble:
+                _bubbleUntil = 0;
+                StartFast();
                 break;
             case Target.LeftArm:
                 // Nothing yet.

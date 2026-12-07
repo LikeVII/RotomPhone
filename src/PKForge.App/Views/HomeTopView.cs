@@ -1,5 +1,6 @@
 using PKForge.App.Services;
 using PKForge.Domain;
+using PKForge.Engine;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -77,14 +78,53 @@ public sealed class HomeTopView : SKCanvasView
                     $"Espèces : {all.Select(e => e.Info.Species).Distinct().Count()}",
                     $"Boîtes : {_bank.BoxCount}",
                 ];
+            if (all.Count > 0) CountExtras(all);
         }
         catch (Exception error)
         {
             AppLog.Warn("home", $"Could not read the profile: {error.Message}");
         }
-        _statIndex = 0;
+        _statIndex = _random.Next(Math.Max(1, _stats.Length));
         _nextStat = _clock.ElapsedMilliseconds + 3500;
         InvalidateSurface();
+    }
+
+    /// <summary>Counts ribbons, marks, Mega Evolutions and Gigantamax in the background (it reads every Pokémon), then adds them to the statistics.</summary>
+    private void CountExtras(IReadOnlyList<BankEntry> all)
+    {
+        var entries = all.ToList();
+        _ = Task.Run(() =>
+        {
+            int ribbons = 0, marks = 0, megas = 0, gmax = 0;
+            var notes = SummaryNotes.Shared;
+            foreach (var entry in entries)
+            {
+                try
+                {
+                    var pk = EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                    if (pk is not null)
+                        foreach (var r in PKHeX.Core.RibbonInfo.GetRibbonInfo(pk))
+                        {
+                            var has = r.HasRibbon || r.RibbonCount > 0;
+                            if (!has) continue;
+                            if (r.Name.StartsWith("RibbonMark", StringComparison.Ordinal)) marks++;
+                            else ribbons++;
+                        }
+                }
+                catch (Exception error)
+                {
+                    AppLog.Warn("home", $"Could not count the ribbons: {error.Message}");
+                }
+                var forms = notes.FormsOf(entry.Id);
+                if (forms.Any(f => f.StartsWith("mega", StringComparison.Ordinal))) megas++;
+                if (forms.Contains("gmax")) gmax++;
+            }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _stats = [.. _stats.Take(4), $"Rubans : {ribbons}", $"Emblèmes : {marks}", $"Méga-Évolutions : {megas}", $"Gigamax : {gmax}"];
+                InvalidateSurface();
+            });
+        });
     }
 
     /// <summary>Advances the blinking and the statistics. Called a few times a second, only while the screen is visible.</summary>
@@ -96,7 +136,12 @@ public sealed class HomeTopView : SKCanvasView
         else if (!_eyesClosed && now >= _nextBlink) { _eyesClosed = true; _eyesReopen = now + 140; dirty = true; }
         if (now >= _nextStat)
         {
-            _statIndex = (_statIndex + 1) % Math.Max(1, _stats.Length);
+            if (_stats.Length > 1)
+            {
+                int next;
+                do { next = _random.Next(_stats.Length); } while (next == _statIndex);
+                _statIndex = next;
+            }
             _nextStat = now + 3500;
             dirty = true;
         }
