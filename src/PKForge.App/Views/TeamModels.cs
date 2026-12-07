@@ -9,6 +9,28 @@ namespace PKForge.App.Views;
 /// <summary>One move of a team Pokémon: its id and type (-1 when the type is not known).</summary>
 public static class TeamModelsHelp
 {
+    private static IPersonalInfo? Info(int species)
+    {
+        if (species < 1) return null;
+        IPersonalTable[] tables = [PersonalTable.SV, PersonalTable.ZA, PersonalTable.SWSH, PersonalTable.LA, PersonalTable.USUM];
+        foreach (var table in tables)
+            if (table.IsPresentInGame((ushort)species, 0)) return table.GetFormEntry((ushort)species, 0);
+        return null;
+    }
+
+    /// <summary>True when the species comes in both genders (so the gender icon can be flipped).</summary>
+    public static bool IsDualGender(int species) => Info(species) is { Genderless: false, OnlyMale: false, OnlyFemale: false };
+
+    /// <summary>A gender for a new team Pokémon: the only one it has, or drawn at random by the species' own ratio (0 male, 1 female, 2 none).</summary>
+    public static int RandomGender(int species)
+    {
+        var info = Info(species);
+        if (info is null || info.Genderless) return 2;
+        if (info.OnlyMale) return 0;
+        if (info.OnlyFemale) return 1;
+        return Random.Shared.Next(256) < info.Gender ? 1 : 0;
+    }
+
     /// <summary>The type (0-17) of a move in the current games, or -1.</summary>
     public static int MoveType(int id) => id > 0 && id <= ushort.MaxValue ? PKHeX.Core.MoveInfo.GetType((ushort)id, EntityContext.Gen9) : -1;
 }
@@ -198,6 +220,7 @@ public static class TeamShowdown
         }
         member.Species = Find(en.specieslist, speciesText);
         if (member.Species <= 0) return null;
+        if (member.Gender == 2) member.Gender = TeamModelsHelp.RandomGender(member.Species);
         if (member.Species <= DexCatalog.All.Count)
         {
             var line = DexCatalog.All[member.Species - 1];

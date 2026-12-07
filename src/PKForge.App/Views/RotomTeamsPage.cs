@@ -53,6 +53,7 @@ public sealed class RotomTeamsPage : ContentPage
     private bool _feMoved;
     private SKPoint _feStart;
     private float _fePinch0, _feScale0;
+    private SKPoint _feGrab, _feLast;
     private IDispatcherTimer? _feTimer;
     private int _dragFrom = -1;
     private float _dragY;
@@ -328,6 +329,15 @@ public sealed class RotomTeamsPage : ContentPage
             var cx = rect.Left + (place.X >= 0f ? place.X : defX) * rect.Width;
             var bottom = rect.Top + (place.Y >= 0f ? place.Y : defY) * rect.Height;
             var dest = new SKRect(cx - dw / 2f, bottom - dh, cx + dw / 2f, bottom);
+            var lifted = rect == EditRect && _frameMode && _fe is { } grabbed && grabbed.Kind == item.Kind && grabbed.Index == item.Index && _feMode == 1;
+            if (lifted)
+            {
+                // Picked up: a shadow on the ground, and the picture a little bigger and higher.
+                using (var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(90), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 12f) })
+                    c.DrawOval(new SKRect(dest.Left + dw * 0.1f, dest.Bottom - 14f, dest.Right - dw * 0.1f, dest.Bottom + 14f), shadow);
+                var grow = 1.07f;
+                dest = new SKRect(dest.MidX - dw * grow / 2f, dest.Bottom - 18f - dh * grow, dest.MidX + dw * grow / 2f, dest.Bottom - 18f);
+            }
             c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), dest, Smooth, null);
             if (rect == EditRect) _frameItems.Add((dest, item.Kind, item.Index));
         }
@@ -350,30 +360,78 @@ public sealed class RotomTeamsPage : ContentPage
         Text(c, team.Name, tab.Left + 22f, tab.MidY, 28f, SKColors.White, SKTextAlign.Left, 212f);
     }
 
+    private string _fmChoice = "";   // "", "frame" or "trainer": the choice menu drawn on the turned screen
+
     private void PaintFrameMode(SKCanvas c)
     {
         var team = _work!;
         var wv = _viewH;      // the long side, now horizontal
         var hv = DesignW;
-        var f = Math.Min((wv - 140f) / FrameW, (hv - 360f) / FrameH);
-        var ox = (wv - FrameW * f) / 2f;
-        var oy = (hv - FrameH * f) / 2f - 20f;
-        Text(c, "Cadre : touche pour devant/derrière · maintiens pour déplacer · pince pour agrandir", wv / 2f, oy - 60f, 30f, SKColors.White, SKTextAlign.Center, wv - 80f);
+        const float column = 330f;
+        var f = Math.Min((wv - column - 110f) / FrameW, (hv - 150f) / FrameH);
+        var ox = 40f;
+        var oy = 110f + (hv - 150f - FrameH * f) / 2f;
+        Text(c, "Maintiens pour déplacer · touche pour devant/derrière · pince pour agrandir", wv / 2f, 55f, 30f, SKColors.White, SKTextAlign.Center, wv - 80f);
         c.Save();
         c.Translate(ox, oy);
         c.Scale(f);
         _toFrame = c.TotalMatrix.TryInvert(out var inverse) ? inverse : SKMatrix.Identity;
         PaintFramed(c, team, new SKRect(0f, 0f, FrameW, FrameH), false);
         c.Restore();
-        var y = oy + FrameH * f + 70f;
-        var region = new SKRect(wv / 2f - 480f, y, wv / 2f - 30f, y + 100f);
-        var done = new SKRect(wv / 2f + 30f, y, wv / 2f + 480f, y + 100f);
+        var bx = ox + FrameW * f + 40f;
+        var region = new SKRect(bx, oy + 40f, bx + 300f, oy + 40f + 78f);
+        var done = new SKRect(bx, oy + 150f, bx + 300f, oy + 150f + 78f);
         Img(c, "rotomphone/team/team_btn_blank.png", region);
-        Text(c, "Région et dresseur", region.MidX, region.MidY, 34f, SKColors.White, SKTextAlign.Center, 380f);
+        Text(c, "Région / dresseur", region.MidX, region.MidY, 28f, SKColors.White, SKTextAlign.Center, 260f);
         Img(c, "rotomphone/team/team_btn_blank.png", done);
-        Text(c, "Terminé", done.MidX, done.MidY, 34f, SKColors.White, SKTextAlign.Center, 380f);
+        Text(c, "Terminé", done.MidX, done.MidY, 30f, SKColors.White, SKTextAlign.Center, 260f);
         Hit(region, "fm_region");
         Hit(done, "fm_done");
+        if (_fmChoice.Length > 0) PaintChoice(c, wv, hv);
+    }
+
+    /// <summary>The region / trainer choice, drawn on the turned screen as pictures to tap.</summary>
+    private void PaintChoice(SKCanvas c, float wv, float hv)
+    {
+        using (var dim = new SKPaint { Color = SKColors.Black.WithAlpha(150) }) c.DrawRect(0, 0, wv, hv, dim);
+        var back = new SKRect(wv - 280f, 24f, wv - 40f, 100f);
+        Img(c, "rotomphone/team/team_btn_blank.png", back);
+        Text(c, "Annuler", back.MidX, back.MidY, 30f, SKColors.White, SKTextAlign.Center, 200f);
+        Hit(back, "fm_cancel");
+        var title = _fmChoice == "frame" ? "Choisis la région" : "Choisis le dresseur";
+        Text(c, title, 60f, 62f, 40f, SKColors.White);
+        // A tap anywhere else on the dimmed screen does nothing (the full-screen hit sits under the pictures).
+        _hits.Add((new SKRect(0, 0, wv, hv), "fm_block", 0, 0));
+        if (_fmChoice == "frame")
+        {
+            const int cols = 6;
+            var cellW = (wv - 120f) / cols;
+            var cellH = cellW * 0.52f + 46f;
+            for (var i = 0; i < TeamStore.Frames.Length; i++)
+            {
+                var col = i % cols;
+                var row = i / cols;
+                var cell = new SKRect(60f + col * cellW + 8f, 130f + row * (cellH + 14f), 60f + (col + 1) * cellW - 8f, 130f + row * (cellH + 14f) + cellH);
+                var pic = new SKRect(cell.Left, cell.Top, cell.Right, cell.Top + cellW * 0.5f);
+                Img(c, $"rotomphone/team/team_frame_{TeamStore.Frames[i].Id}.png", pic);
+                Text(c, TeamStore.Frames[i].Label, cell.MidX, pic.Bottom + 24f, 22f, SKColors.White, SKTextAlign.Center, cell.Width);
+                _hits.Add((cell, "fm_frame", i, 0));
+            }
+        }
+        else
+        {
+            var cell = new SKRect(60f, 150f, 360f, 150f + 130f);
+            using (var box = new SKPaint { Color = SKColors.White.WithAlpha(40), IsAntialias = true }) c.DrawRoundRect(cell, 24f, 24f, box);
+            Text(c, "Aucun", cell.MidX, cell.MidY, 34f, SKColors.White, SKTextAlign.Center, 260f);
+            _hits.Add((cell, "fm_trainer", -1, 0));
+            for (var i = 0; i < TeamStore.Trainers.Length; i++)
+            {
+                var tc = new SKRect(400f + i * 330f, 150f, 400f + i * 330f + 300f, 150f + 560f);
+                using (var box = new SKPaint { Color = SKColors.White.WithAlpha(40), IsAntialias = true }) c.DrawRoundRect(tc, 24f, 24f, box);
+                Img(c, $"rotomphone/team/team_trainer_{TeamStore.Trainers[i].Id}.png", new SKRect(tc.Left + 20f, tc.Top + 20f, tc.Right - 20f, tc.Bottom - 20f));
+                _hits.Add((tc, "fm_trainer", i, 0));
+            }
+        }
     }
 
     private void PaintTeam(SKCanvas c)
@@ -420,6 +478,7 @@ public sealed class RotomTeamsPage : ContentPage
             return;
         }
         Hit(card, "card", i);
+        if (_edit) Hit(new SKRect(card.Left, card.Top - 10f, card.Left + 78f, card.Top + 70f), "pick", i);
         if (IconImage(m.Look) is { } icon)
             c.DrawImage(icon, new SKRect(0, 0, icon.Width, icon.Height), new SKRect(card.Left + 6f, card.Top - 10f, card.Left + 76f, card.Top + 60f), new SKSamplingOptions(SKFilterMode.Nearest), null);
         var name = m.Nickname.Length > 0 ? m.Nickname : Name(_fr.specieslist, m.Species);
@@ -430,6 +489,7 @@ public sealed class RotomTeamsPage : ContentPage
         var ix = card.Left + 284f;
         if (m.Gender is 0 or 1)
         {
+            if (TeamModelsHelp.IsDualGender(m.Species)) Hit(new SKRect(ix - 8f, card.Top + 4f, ix + 40f, card.Top + 52f), "gender", i);
             Img(c, m.Gender == 0 ? "rotomphone/shell/icon_gender_male.png" : "rotomphone/shell/icon_gender_female.png", new SKRect(ix, card.Top + 14f, ix + 28f, card.Top + 42f));
             ix += 36f;
         }
@@ -581,7 +641,7 @@ public sealed class RotomTeamsPage : ContentPage
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (_work is not null && _frameMode && !_menuOpen && FrameEditTouch(args)) return;
+        if (_work is not null && _frameMode && !_menuOpen && _fmChoice.Length == 0 && FrameEditTouch(args)) return;
         switch (args.ActionType)
         {
             case SKTouchAction.Pressed:
@@ -650,8 +710,9 @@ public sealed class RotomTeamsPage : ContentPage
                         _feMode = 0;
                         _feMoved = false;
                         _feStart = px;
+                        _feLast = px;
                         _feTimer ??= Dispatcher.CreateTimer();
-                        _feTimer.Interval = TimeSpan.FromMilliseconds(HoldMs);
+                        _feTimer.Interval = TimeSpan.FromMilliseconds(350);
                         _feTimer.IsRepeating = false;
                         _feTimer.Tick -= OnFeHold;
                         _feTimer.Tick += OnFeHold;
@@ -674,6 +735,7 @@ public sealed class RotomTeamsPage : ContentPage
             case SKTouchAction.Moved:
                 if (_fe is null) return false;
                 _fePts[(int)args.Id] = px;
+                _feLast = px;
                 if (PlaceOf(_fe.Value) is not { } p) return true;
                 if (_feMode == 2 && _fePts.Count >= 2)
                 {
@@ -684,10 +746,9 @@ public sealed class RotomTeamsPage : ContentPage
                 else if (_feMode == 1)
                 {
                     var frame = EditRect;
-                    p.X = Math.Clamp((px.X - frame.Left) / frame.Width, 0f, 1f);
-                    // The finger holds the middle of the picture: the bottom edge is half its height below.
-                    var half = _frameItems.FirstOrDefault(i => i.Kind == _fe.Value.Kind && i.Index == _fe.Value.Index).Rect.Height / 2f;
-                    p.Y = Math.Clamp((px.Y + half - frame.Top) / frame.Height, 0.1f, 1.2f);
+                    // The picture keeps the spot where the finger first grabbed it.
+                    p.X = Math.Clamp((px.X + _feGrab.X - frame.Left) / frame.Width, 0f, 1f);
+                    p.Y = Math.Clamp((px.Y + _feGrab.Y - frame.Top) / frame.Height, 0.1f, 1.25f);
                     _canvas.InvalidateSurface();
                 }
                 else if (SKPoint.Distance(px, _feStart) > 10f)
@@ -714,7 +775,14 @@ public sealed class RotomTeamsPage : ContentPage
     private void OnFeHold(object? sender, EventArgs e)
     {
         _feTimer?.Stop();
-        if (_fe is not null && _feMode == 0 && !_feMoved) _feMode = 1;
+        if (_fe is not null && _feMode == 0 && !_feMoved)
+        {
+            _feMode = 1;
+            var item = _frameItems.FirstOrDefault(i => i.Kind == _fe.Value.Kind && i.Index == _fe.Value.Index);
+            _feGrab = new SKPoint(item.Rect.MidX - _feLast.X, item.Rect.Bottom - _feLast.Y);
+            try { HapticFeedback.Default.Perform(HapticFeedbackType.LongPress); } catch (Exception) { /* no vibrator */ }
+            _canvas.InvalidateSurface();
+        }
     }
 
     /// <summary>One tap: a picture in front of the others goes to the back, any other comes to the front.</summary>
@@ -832,10 +900,26 @@ public sealed class RotomTeamsPage : ContentPage
             case "rename": await RenameAsync(); break;
             case "tab_main": _stats = false; break;
             case "tab_stats": _stats = true; break;
-            case "frame": _frameMode = true; await ChooseFrameAsync(); break;
-            case "fm_region": await ChooseFrameAsync(); break;
+            case "frame": _frameMode = true; _fmChoice = "frame"; break;
+            case "fm_region": _fmChoice = "frame"; break;
+            case "fm_cancel": _fmChoice = ""; break;
+            case "fm_frame":
+                if (_work is not null) _work.Frame = TeamStore.Frames[hit.A].Id;
+                _fmChoice = "trainer";
+                break;
+            case "fm_trainer":
+                if (_work is not null)
+                {
+                    if (hit.A < 0) _work.Trainer = "";
+                    else { _work.Trainer = TeamStore.Trainers[hit.A].Id; _work.TrainerPlace = new Placement(); }
+                }
+                _fmChoice = "";
+                break;
             case "fm_done": _frameMode = false; break;
             case "pick": await PickAsync(hit.A); break;
+            case "gender":
+                if (_work?.Members[hit.A] is { } gm && gm.Gender is 0 or 1) gm.Gender = 1 - gm.Gender;
+                break;
             case "card" when _edit: break;
             case "nick": await EditTextAsync(hit.A, "Surnom", ""); break;
             case "nature": await EditTextAsync(hit.A, "Nature", ""); break;
@@ -866,7 +950,7 @@ public sealed class RotomTeamsPage : ContentPage
     private async Task BackAsync()
     {
         if (_menuOpen) { _menuOpen = false; _canvas.InvalidateSurface(); return; }
-        if (_frameMode) { _frameMode = false; _canvas.InvalidateSurface(); return; }
+        if (_frameMode) { if (_fmChoice.Length > 0) _fmChoice = ""; else _frameMode = false; _canvas.InvalidateSurface(); return; }
         if (_work is null) { await Navigation.PopAsync(); return; }
         if (Changed)
         {
@@ -972,20 +1056,6 @@ public sealed class RotomTeamsPage : ContentPage
         _canvas.InvalidateSurface();
     }
 
-    private async Task ChooseFrameAsync()
-    {
-        if (_work is null) return;
-        var choice = await DisplayActionSheetAsync("Cadre de l'équipe", "Annuler", null, TeamStore.Frames.Select(f => f.Label).ToArray());
-        var found = TeamStore.Frames.FirstOrDefault(f => f.Label == choice);
-        if (found.Id is null) return;
-        _work.Frame = found.Id;
-        // Then the trainer who stands in the frame.
-        var labels = TeamStore.Trainers.Select(t => t.Label).Prepend("Aucun").ToArray();
-        var trainer = await DisplayActionSheetAsync("Dresseur", "Annuler", null, labels);
-        if (trainer == "Aucun") _work.Trainer = "";
-        else if (TeamStore.Trainers.FirstOrDefault(t => t.Label == trainer) is { Id: not null } t) { _work.Trainer = t.Id; _work.TrainerPlace = new Placement(); }
-    }
-
     private async Task PickAsync(int slot)
     {
         if (_work is null) return;
@@ -1004,6 +1074,7 @@ public sealed class RotomTeamsPage : ContentPage
         _work.Members[slot] = new TeamMember
         {
             Species = card.Line.Number,
+            Gender = TeamModelsHelp.RandomGender(card.Line.Number),
             ArtId = card.PokemonId == card.Line.Number ? 0 : card.PokemonId,
             Types = card.Type1 == card.Type2 ? new List<int> { card.Type1 } : new List<int> { card.Type1, card.Type2 },
         };

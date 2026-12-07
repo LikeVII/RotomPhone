@@ -37,7 +37,8 @@ public sealed class TeamDexPickPage : ContentPage
 
         var bar = new HorizontalStackLayout { Spacing = 12, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.End, Margin = new Thickness(0, 0, 0, 28) };
         bar.Add(BarButton("Retour", () => _ = Navigation.PopAsync()));
-        bar.Add(BarButton("Rechercher", OpenSearch));
+        bar.Add(BarButton("Rechercher", () => OpenPanel(DexPanelMode.Search)));
+        bar.Add(BarButton("Trier", () => OpenPanel(DexPanelMode.Sort)));
         bar.Add(BarButton("Mes boîtes", () => _ = OpenBoxesAsync()));
         _root = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { _dex, bar } };
         Content = _root;
@@ -66,14 +67,17 @@ public sealed class TeamDexPickPage : ContentPage
         }
     }
 
-    private void OpenSearch()
+    private PokedexPanel? _sort;
+
+    private void OpenPanel(DexPanelMode mode)
     {
-        if (_search is null)
+        ref var panel = ref (mode == DexPanelMode.Search ? ref _search : ref _sort);
+        if (panel is null)
         {
-            _search = new PokedexPanel(_dex.Query, DexPanelMode.Search, _dex.Rebuild);
-            _root.Add(_search);
+            panel = new PokedexPanel(_dex.Query, mode, _dex.Rebuild);
+            _root.Add(panel);
         }
-        _search.Open();
+        panel.Open();
     }
 
     private async Task OpenBoxesAsync()
