@@ -34,7 +34,8 @@ public sealed class RotomTeamsPage : ContentPage
     private List<TeamData> _teams = [];
     private TeamData? _work;       // the team open on its own screen (a working copy)
     private string _origin = "";   // what it looked like when last saved
-    private bool _isNew, _stats, _edit, _menuOpen;
+    private bool _isNew, _stats, _edit, _menuOpen, _frameMode;
+    private SKMatrix _toVirtual = SKMatrix.Identity, _toFrame = SKMatrix.Identity;
 
     private float _scale = 1f, _scroll, _viewH;
     private readonly List<(SKRect Rect, string Kind, int A, int B)> _hits = [];
@@ -73,7 +74,7 @@ public sealed class RotomTeamsPage : ContentPage
 
     private static IEnumerable<string> AssetNames()
     {
-        foreach (var n in new[] { "team_card_main", "team_menu_window", "team_switch_ring", "team_frame_empty", "team_btn_rename", "team_btn_edit", "team_btn_showdown", "team_btn_save" })
+        foreach (var n in new[] { "team_btn_blank", "team_card_main", "team_menu_window", "team_switch_ring", "team_frame_empty", "team_btn_rename", "team_btn_edit", "team_btn_showdown", "team_btn_save" })
             yield return $"rotomphone/team/{n}.png";
         foreach (var (id, _) in TeamStore.Frames) yield return $"rotomphone/team/team_frame_{id}.png";
         foreach (var (id, _) in TeamStore.Trainers) yield return $"rotomphone/team/team_trainer_{id}.png";
@@ -233,9 +234,18 @@ public sealed class RotomTeamsPage : ContentPage
             c.DrawImage(grid, new SKRect(0, 0, grid.Width, grid.Height), new SKRect((w - gw) / 2f, 0f, (w + gw) / 2f, gh), Smooth, null);
         }
         c.Save();
+        if (_work is not null && _frameMode)
+        {
+            // The screen is turned a quarter: the frame lies along the long side of the phone.
+            c.Translate(w, 0f);
+            c.RotateDegrees(90f);
+        }
         c.Scale(_scale);
-        if (_work is null) PaintList(c); else PaintTeam(c);
-        if (_menuOpen && _work is not null) PaintMenu(c);
+        _toVirtual = c.TotalMatrix.TryInvert(out var inverse) ? inverse : SKMatrix.Identity;
+        if (_work is null) PaintList(c);
+        else if (_frameMode) PaintFrameMode(c);
+        else PaintTeam(c);
+        if (_menuOpen && _work is not null && !_frameMode) PaintMenu(c);
         c.Restore();
     }
 
@@ -274,7 +284,7 @@ public sealed class RotomTeamsPage : ContentPage
         c.DrawLine(x, y - size / 2f, x, y + size / 2f, p);
     }
 
-    private SKRect EditRect => new(15f, 253f, 15f + FrameW, 253f + FrameH);
+    private SKRect EditRect => _frameMode ? new SKRect(0f, 0f, FrameW, FrameH) : new SKRect(15f, 253f, 15f + FrameW, 253f + FrameH);
     private readonly List<(SKRect Rect, int Kind, int Index)> _frameItems = [];
     private readonly Dictionary<string, SKImage?> _trainerImages = new();
 
@@ -302,7 +312,7 @@ public sealed class RotomTeamsPage : ContentPage
         var frame = team.Frame.Length > 0 ? $"rotomphone/team/team_frame_{team.Frame}.png" : "rotomphone/team/team_frame_empty.png";
         Img(c, frame, rect);
         c.Save();
-        c.ClipRect(rect);
+        c.ClipRoundRect(new SKRoundRect(new SKRect(rect.Left + 15f, rect.Top + 15f, rect.Right - 15f, rect.Bottom - 15f), 28f, 28f), SKClipOperation.Intersect, true);
         if (rect == EditRect) _frameItems.Clear();
         foreach (var item in DrawOrder(team))
         {
@@ -322,11 +332,48 @@ public sealed class RotomTeamsPage : ContentPage
             if (rect == EditRect) _frameItems.Add((dest, item.Kind, item.Index));
         }
         c.Restore();
+        // The blue outline always stays on top: the frame picture is drawn again, only on the border ring.
+        using (var ring = new SKPath { FillType = SKPathFillType.EvenOdd })
+        {
+            ring.AddRoundRect(new SKRoundRect(rect, 44f, 44f));
+            var inner = new SKRect(rect.Left + 17f, rect.Top + 17f, rect.Right - 17f, rect.Bottom - 17f);
+            ring.AddRoundRect(new SKRoundRect(inner, 26f, 26f));
+            c.Save();
+            c.ClipPath(ring, SKClipOperation.Intersect, true);
+            Img(c, frame, rect);
+            c.Restore();
+        }
         if (!withName) return;
         var tab = new SKRect(rect.Left + 4f, rect.Top + 2f, rect.Left + 260f, rect.Top + 56f);
         using var fill = new SKPaint { Color = SKColor.Parse("#1FB4D3"), IsAntialias = true };
         c.DrawRoundRect(tab, 18f, 18f, fill);
         Text(c, team.Name, tab.Left + 22f, tab.MidY, 28f, SKColors.White, SKTextAlign.Left, 212f);
+    }
+
+    private void PaintFrameMode(SKCanvas c)
+    {
+        var team = _work!;
+        var wv = _viewH;      // the long side, now horizontal
+        var hv = DesignW;
+        var f = Math.Min((wv - 140f) / FrameW, (hv - 360f) / FrameH);
+        var ox = (wv - FrameW * f) / 2f;
+        var oy = (hv - FrameH * f) / 2f - 20f;
+        Text(c, "Cadre : touche pour devant/derrière · maintiens pour déplacer · pince pour agrandir", wv / 2f, oy - 60f, 30f, SKColors.White, SKTextAlign.Center, wv - 80f);
+        c.Save();
+        c.Translate(ox, oy);
+        c.Scale(f);
+        _toFrame = c.TotalMatrix.TryInvert(out var inverse) ? inverse : SKMatrix.Identity;
+        PaintFramed(c, team, new SKRect(0f, 0f, FrameW, FrameH), false);
+        c.Restore();
+        var y = oy + FrameH * f + 70f;
+        var region = new SKRect(wv / 2f - 480f, y, wv / 2f - 30f, y + 100f);
+        var done = new SKRect(wv / 2f + 30f, y, wv / 2f + 480f, y + 100f);
+        Img(c, "rotomphone/team/team_btn_blank.png", region);
+        Text(c, "Région et dresseur", region.MidX, region.MidY, 34f, SKColors.White, SKTextAlign.Center, 380f);
+        Img(c, "rotomphone/team/team_btn_blank.png", done);
+        Text(c, "Terminé", done.MidX, done.MidY, 34f, SKColors.White, SKTextAlign.Center, 380f);
+        Hit(region, "fm_region");
+        Hit(done, "fm_done");
     }
 
     private void PaintTeam(SKCanvas c)
@@ -343,7 +390,7 @@ public sealed class RotomTeamsPage : ContentPage
 
         var frame = new SKRect(15f, 253f, 15f + FrameW, 253f + FrameH);
         PaintFramed(c, team, frame, false);
-        Hit(frame, "frame");
+        if (team.Frame.Length == 0) Hit(frame, "frame");
 
         for (var i = 0; i < 6; i++)
         {
@@ -495,14 +542,15 @@ public sealed class RotomTeamsPage : ContentPage
     private void PaintMenu(SKCanvas c)
     {
         using (var dim = new SKPaint { Color = SKColors.Black.WithAlpha(60) }) c.DrawRect(0, 0, DesignW, _viewH, dim);
-        var window = new SKRect(529f, 224f, 1080f, 720f);
+        var window = new SKRect(529f, 224f, 1080f, 224f + 620f);
         Img(c, "rotomphone/team/team_menu_window.png", window);
         _hits.Add((window, "menu_inside", 0, 0));
-        var names = new[] { "rename", "edit", "showdown", "save" };
-        for (var i = 0; i < 4; i++)
+        var names = new[] { "rename", "edit", "blank", "showdown", "save" };
+        for (var i = 0; i < 5; i++)
         {
             var r = new SKRect(556f, 250f + i * 112f, 1054f, 250f + i * 112f + 99f);
             Img(c, $"rotomphone/team/team_btn_{names[i]}.png", r);
+            if (i == 2) Text(c, "Modifier le cadre", r.MidX, r.MidY, 38f, SKColors.White, SKTextAlign.Center, 400f);
             _hits.Add((r, "menu", i, 0));
         }
     }
@@ -524,7 +572,7 @@ public sealed class RotomTeamsPage : ContentPage
 
     private (string Kind, int A, int B) HitAt(SKPoint px)
     {
-        var p = new SKPoint(px.X / _scale, px.Y / _scale);
+        var p = _toVirtual.MapPoint(px);
         for (var i = _hits.Count - 1; i >= 0; i--)
             if (_hits[i].Rect.Contains(p)) return (_hits[i].Kind, _hits[i].A, _hits[i].B);
         return ("", 0, 0);
@@ -533,7 +581,7 @@ public sealed class RotomTeamsPage : ContentPage
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (_work is not null && _edit && !_menuOpen && _dragFrom < 0 && FrameEditTouch(args)) return;
+        if (_work is not null && _frameMode && !_menuOpen && FrameEditTouch(args)) return;
         switch (args.ActionType)
         {
             case SKTouchAction.Pressed:
@@ -585,13 +633,13 @@ public sealed class RotomTeamsPage : ContentPage
 
     private bool FrameEditTouch(SKTouchEventArgs args)
     {
-        var px = args.Location;
+        var px = _toFrame.MapPoint(args.Location);
         switch (args.ActionType)
         {
             case SKTouchAction.Pressed:
                 if (_fe is null)
                 {
-                    var design = new SKPoint(px.X / _scale, px.Y / _scale);
+                    var design = px;
                     if (!EditRect.Contains(design)) return false;
                     for (var i = _frameItems.Count - 1; i >= 0; i--)
                     {
@@ -636,13 +684,13 @@ public sealed class RotomTeamsPage : ContentPage
                 else if (_feMode == 1)
                 {
                     var frame = EditRect;
-                    p.X = Math.Clamp((px.X / _scale - frame.Left) / frame.Width, 0f, 1f);
+                    p.X = Math.Clamp((px.X - frame.Left) / frame.Width, 0f, 1f);
                     // The finger holds the middle of the picture: the bottom edge is half its height below.
                     var half = _frameItems.FirstOrDefault(i => i.Kind == _fe.Value.Kind && i.Index == _fe.Value.Index).Rect.Height / 2f;
-                    p.Y = Math.Clamp((px.Y / _scale + half - frame.Top) / frame.Height, 0.1f, 1.2f);
+                    p.Y = Math.Clamp((px.Y + half - frame.Top) / frame.Height, 0.1f, 1.2f);
                     _canvas.InvalidateSurface();
                 }
-                else if (SKPoint.Distance(px, _feStart) > 20f)
+                else if (SKPoint.Distance(px, _feStart) > 10f)
                 {
                     _feMoved = true;
                     _feTimer?.Stop();
@@ -784,7 +832,9 @@ public sealed class RotomTeamsPage : ContentPage
             case "rename": await RenameAsync(); break;
             case "tab_main": _stats = false; break;
             case "tab_stats": _stats = true; break;
-            case "frame": await ChooseFrameAsync(); break;
+            case "frame": _frameMode = true; await ChooseFrameAsync(); break;
+            case "fm_region": await ChooseFrameAsync(); break;
+            case "fm_done": _frameMode = false; break;
             case "pick": await PickAsync(hit.A); break;
             case "card" when _edit: break;
             case "nick": await EditTextAsync(hit.A, "Surnom", ""); break;
@@ -816,6 +866,7 @@ public sealed class RotomTeamsPage : ContentPage
     private async Task BackAsync()
     {
         if (_menuOpen) { _menuOpen = false; _canvas.InvalidateSurface(); return; }
+        if (_frameMode) { _frameMode = false; _canvas.InvalidateSurface(); return; }
         if (_work is null) { await Navigation.PopAsync(); return; }
         if (Changed)
         {
@@ -882,6 +933,9 @@ public sealed class RotomTeamsPage : ContentPage
                 _edit = !_edit;
                 break;
             case 2:
+                _frameMode = true;
+                break;
+            case 3:
                 var way = await DisplayActionSheetAsync("Showdown", "Annuler", null, "Exporter (copier le texte)", "Importer (coller le texte)", "Ajouter depuis les boîtes");
                 if (way is not null && way.StartsWith("Exporter", StringComparison.Ordinal))
                 {
@@ -904,7 +958,7 @@ public sealed class RotomTeamsPage : ContentPage
                     if (free >= 0) await PickAsync(free);
                 }
                 break;
-            case 3:
+            case 4:
                 await SaveAsync();
                 break;
         }

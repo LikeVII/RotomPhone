@@ -30,11 +30,7 @@ public sealed class TeamDexPickPage : ContentPage
 
         _dex = new PokedexView(bank)
         {
-            PickCard = card =>
-            {
-                _picked(card, null);
-                _ = Navigation.PopAsync();
-            },
+            PickCard = card => _ = ChosenAsync(card),
         };
         _dex.Query.ShowForms = true;
         _dex.Rebuild();
@@ -54,6 +50,22 @@ public sealed class TeamDexPickPage : ContentPage
         return button;
     }
 
+    private async Task ChosenAsync(DexCard card)
+    {
+        var choice = await DisplayActionSheetAsync(card.Name, "Annuler", null, "Ajouter à l'équipe", "Voir la page Pokédex");
+        if (choice == "Voir la page Pokédex")
+        {
+            var list = DexCatalog.All;
+            var index = Math.Clamp(card.Line.Number - 1, 0, list.Count - 1);
+            await Navigation.PushAsync(new PokedexEntryPage(list, index, card.Slug));
+        }
+        else if (choice == "Ajouter à l'équipe")
+        {
+            _picked(card, null);
+            await Navigation.PopAsync();
+        }
+    }
+
     private void OpenSearch()
     {
         if (_search is null)
@@ -70,7 +82,7 @@ public sealed class TeamDexPickPage : ContentPage
         {
             _picked(null, entry);
             _closeOnAppear = true;
-        });
+        }, true);
         await Navigation.PushAsync(page);
     }
 
