@@ -19,7 +19,7 @@ public sealed class TeamDexPickPage : ContentPage
     private PokedexPanel? _search;
     private bool _closeOnAppear;
 
-    public TeamDexPickPage(IBankService bank, ISpriteService sprites, Action<DexCard?, BankEntry?> picked)
+    public TeamDexPickPage(IBankService bank, ISpriteService sprites, Action<DexCard?, BankEntry?> picked, DexQuery? query = null)
     {
         _bank = bank;
         _sprites = sprites;
@@ -28,7 +28,7 @@ public sealed class TeamDexPickPage : ContentPage
         SafeAreaEdges = SafeAreaEdges.None;
         NavigationPage.SetHasNavigationBar(this, false);
 
-        _dex = new PokedexView(bank)
+        _dex = new PokedexView(bank, query)
         {
             PickCard = card => _ = ChosenAsync(card),
         };

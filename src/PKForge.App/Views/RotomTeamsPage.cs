@@ -31,6 +31,8 @@ public sealed class RotomTeamsPage : ContentPage
     private readonly GameStrings _en = GameInfo.GetStrings("en");
     private readonly Dictionary<SKBitmap, SKImage> _images = [];
 
+    private DexQuery _dexQuery = new();
+    private MovesFilter _movesFilter = new();
     private List<TeamData> _teams = [];
     private TeamData? _work;       // the team open on its own screen (a working copy)
     private string _origin = "";   // what it looked like when last saved
@@ -332,16 +334,14 @@ public sealed class RotomTeamsPage : ContentPage
             var cx = rect.Left + (place.X >= 0f ? place.X : defX) * rect.Width;
             var bottom = rect.Top + (place.Y >= 0f ? place.Y : defY) * rect.Height;
             var dest = new SKRect(cx - dw / 2f, bottom - dh, cx + dw / 2f, bottom);
-            var lifted = rect == EditRect && _frameMode && _fe is { } grabbed && grabbed.Kind == item.Kind && grabbed.Index == item.Index && _feMode == 1;
-            if (lifted)
-            {
-                // Picked up: a shadow on the ground, and the picture a little bigger and higher.
-                using (var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(90), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 12f) })
-                    c.DrawOval(new SKRect(dest.Left + dw * 0.1f, dest.Bottom - 14f, dest.Right - dw * 0.1f, dest.Bottom + 14f), shadow);
-                var grow = 1.07f;
-                dest = new SKRect(dest.MidX - dw * grow / 2f, dest.Bottom - 18f - dh * grow, dest.MidX + dw * grow / 2f, dest.Bottom - 18f);
-            }
+            var held = rect == EditRect && _frameMode && _fe is { } grabbed && grabbed.Kind == item.Kind && grabbed.Index == item.Index && _feMode == 1;
             c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), dest, Smooth, null);
+            if (held)
+            {
+                // Held: a thin white outline shows which picture the finger is moving.
+                using var outline = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4f, PathEffect = SKPathEffect.CreateDash([14f, 10f], 0f) };
+                c.DrawRoundRect(new SKRect(dest.Left - 6f, dest.Top - 6f, dest.Right + 6f, dest.Bottom + 6f), 14f, 14f, outline);
+            }
             if (rect == EditRect) _frameItems.Add((dest, item.Kind, item.Index));
         }
         c.Restore();
@@ -473,7 +473,7 @@ public sealed class RotomTeamsPage : ContentPage
         var team = _work!;
         // Header: the name, and the options button (three lines).
         var nameRect = new SKRect(60f, 110f, 940f, 190f);
-        Text(c, team.Name, 367f, 150f, 44f, SKColors.White, SKTextAlign.Left, 580f);
+        Text(c, team.Name, DesignW / 2f, 150f, 44f, SKColors.White, SKTextAlign.Center, 760f);
         var opt = new SKRect(950f, 112f, 1050f, 188f);
         using (var bar = new SKPaint { Color = SKColors.White, IsAntialias = true, StrokeWidth = 8f, StrokeCap = SKStrokeCap.Round })
             for (var i = 0; i < 3; i++) c.DrawLine(972f, 128f + i * 22f, 1028f, 128f + i * 22f, bar);
@@ -513,7 +513,18 @@ public sealed class RotomTeamsPage : ContentPage
         }
         Hit(card, "card", i);
         if (_edit) Hit(new SKRect(card.Left, card.Top - 10f, card.Left + 78f, card.Top + 70f), "pick", i);
-        if (IconImage(m.Look) is { } icon)
+        if (m.ArtId > 0)
+        {
+            // A form picked in the Pokédex (Mega, regional...): its own picture, since the box icon would show the base form.
+            if (Art(m) is { } formArt)
+            {
+                var fit = Math.Min(70f / formArt.Width, 70f / formArt.Height);
+                var fw = formArt.Width * fit;
+                var fh = formArt.Height * fit;
+                c.DrawImage(formArt, new SKRect(0, 0, formArt.Width, formArt.Height), new SKRect(card.Left + 41f - fw / 2f, card.Top + 25f - fh / 2f, card.Left + 41f + fw / 2f, card.Top + 25f + fh / 2f), Smooth, null);
+            }
+        }
+        else if (IconImage(m.Look) is { } icon)
             c.DrawImage(icon, new SKRect(0, 0, icon.Width, icon.Height), new SKRect(card.Left + 6f, card.Top - 10f, card.Left + 76f, card.Top + 60f), new SKSamplingOptions(SKFilterMode.Nearest), null);
         var name = m.Nickname.Length > 0 ? m.Nickname : Name(_fr.specieslist, m.Species);
         Text(c, name, card.Left + 80f, card.Top + 28f, 28f, white, SKTextAlign.Left, 190f);
@@ -693,7 +704,7 @@ public sealed class RotomTeamsPage : ContentPage
                 _press = args.Location;
                 _pressScroll = _scroll;
                 _target = HitAt(args.Location);
-                if (!_menuOpen && (_target.Kind is "team" or "card")) StartHold();
+                if (!_menuOpen && (_target.Kind is "team" || CardOf(_target) >= 0)) StartHold();
                 break;
             case SKTouchAction.Moved:
                 if (!_touching) break;
@@ -862,6 +873,10 @@ public sealed class RotomTeamsPage : ContentPage
         _canvas.InvalidateSurface();
     }
 
+    /// <summary>The card a touch landed on (a card, or one of its edit-mode fields), or -1.</summary>
+    private int CardOf((string Kind, int A, int B) hit) =>
+        hit.Kind is "card" or "nick" or "nature" or "ability" or "item" or "move" or "ev" or "iv" or "gender" ? hit.A : -1;
+
     private void StartHold()
     {
         _holdTimer ??= Dispatcher.CreateTimer();
@@ -879,7 +894,12 @@ public sealed class RotomTeamsPage : ContentPage
         _holdFired = true;
         _pendingTap = null;
         if (_target.Kind == "team") { _dragFrom = _target.A; _dragY = _press.Y / _scale + _scroll; }
-        else if (_target.Kind == "card" && _work is not null) { _dragFrom = _target.A; _dragY = _press.Y / _scale; }
+        else if (CardOf(_target) >= 0 && _work is not null)
+        {
+            _dragFrom = CardOf(_target);
+            _dragY = _press.Y / _scale;
+            try { HapticFeedback.Default.Perform(HapticFeedbackType.LongPress); } catch (Exception) { /* no vibrator */ }
+        }
         _canvas.InvalidateSurface();
     }
 
@@ -1004,6 +1024,8 @@ public sealed class RotomTeamsPage : ContentPage
     private void Open(TeamData team, bool isNew)
     {
         _work = team;
+        _dexQuery = new DexQuery();
+        _movesFilter = new MovesFilter();
         _origin = isNew ? "" : team.Snapshot();
         _isNew = isNew;
         _edit = isNew;
@@ -1146,7 +1168,7 @@ public sealed class RotomTeamsPage : ContentPage
         {
             if (card is not null) FillFromCard(slot, card);
             else if (entry is not null) _ = FillAsync(slot, entry);
-        });
+        }, _dexQuery);
         await Navigation.PushAsync(picker);
     }
 
@@ -1184,8 +1206,20 @@ public sealed class RotomTeamsPage : ContentPage
         Repaint();
     }
 
+    /// <summary>The names of a list in alphabetical order (accents ignored), without the empty entries.</summary>
     private static IReadOnlyList<(int Id, string Name)> Named(string[] list) =>
-        list.Select((name, id) => (id, name)).Where(x => x.id > 0 && x.name.Length > 0).ToList();
+        list.Select((name, id) => (id, name)).Where(x => x.id > 0 && x.name.Length > 0 && x.name != "???" && x.name != "-----")
+            .OrderBy(x => x.name, StringComparer.Create(new System.Globalization.CultureInfo("fr-FR"), true)).ToList();
+
+    /// <summary>A nature with the stat it raises and the one it lowers.</summary>
+    private string NatureLabel(int nature)
+    {
+        string[] shortNames = ["PV", "Atq", "Déf", "Atq. Spé", "Déf. Spé", "Vit"];
+        var up = NatureFacts.Raised(nature);
+        var down = NatureFacts.Lowered(nature);
+        var name = Name(_fr.natures, nature);
+        return up is { } u && down is { } d ? $"{name}  (+{shortNames[u]}  −{shortNames[d]})" : $"{name}  (neutre)";
+    }
 
     /// <summary>Edit mode: a search page where the closest names show as you type.</summary>
     private async Task EditTextAsync(int slot, string what, string _, int move = 0)
@@ -1207,14 +1241,14 @@ public sealed class RotomTeamsPage : ContentPage
                 var entry = new TeamMove { Id = id, Type = TeamModelsHelp.MoveType(id) };
                 if (move < m.Moves.Count) m.Moves[move] = entry; else m.Moves.Add(entry);
                 Repaint();
-            }));
+            }, _movesFilter));
             return;
         }
         IReadOnlyList<(int Id, string Name)> items;
         IReadOnlyList<(int Id, string Name)> suggested = [];
         switch (what)
         {
-            case "Nature": items = _fr.natures.Select((n, i) => (i, n)).ToList(); break;
+            case "Nature": items = _fr.natures.Select((n, i) => (Id: i, Name: NatureLabel(i))).OrderBy(x => x.Name, StringComparer.Create(new System.Globalization.CultureInfo("fr-FR"), true)).ToList(); break;
             case "Talent":
                 var line = m.Species >= 1 && m.Species <= DexCatalog.All.Count ? DexCatalog.All[m.Species - 1] : null;
                 var abilities = line is null ? Array.Empty<int>() : line.Abilities.Append(line.Hidden).ToArray();

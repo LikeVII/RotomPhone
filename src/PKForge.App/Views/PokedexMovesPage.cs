@@ -3,8 +3,22 @@ using PKForge.App.Services;
 namespace PKForge.App.Views;
 
 /// <summary>"Capacités apprises": what a Pokémon learns, by way of learning and generation, with a search and a sheet for each move.</summary>
+/// <summary>The choices made on the moves page (way of learning, generation, search...), kept by the team builder while a team is open.</summary>
+public sealed class MovesFilter
+{
+    public string Method { get; set; } = "level-up";
+    public int Generation { get; set; }
+    public string Search { get; set; } = "";
+    public int Type { get; set; } = -1;
+    public int Category { get; set; }
+    public bool? Registered { get; set; }
+    public bool Used { get; set; }
+}
+
 public sealed class PokedexMovesPage : ContentPage
 {
+    private readonly MovesFilter? _remember;
+    private bool _restore;
     private static readonly Color Red = Color.FromArgb("#EA4A67");
     private static readonly Color Pink = Color.FromArgb("#E9B5B5");
     private static readonly Color Ink = Color.FromArgb("#2B3A42");
@@ -51,9 +65,19 @@ public sealed class PokedexMovesPage : ContentPage
     private readonly Action<int>? _pick;
 
     /// <param name="pick">When set the page is a chooser (team builder): a tap on a move hands its id back and closes; the background is the team one.</param>
-    public PokedexMovesPage(int pokemonId, string name, int species, Func<int, HashSet<int>>? known = null, Action<int>? pick = null)
+    public PokedexMovesPage(int pokemonId, string name, int species, Func<int, HashSet<int>>? known = null, Action<int>? pick = null, MovesFilter? remember = null)
     {
         _pick = pick;
+        _remember = remember;
+        if (remember is { Used: true })
+        {
+            _method = remember.Method;
+            _search = remember.Search;
+            _type = remember.Type;
+            _category = remember.Category;
+            _registered = remember.Registered;
+            _restore = true;
+        }
         _pokemonId = pokemonId;
         _species = species;
         _known = known;
@@ -145,10 +169,12 @@ public sealed class PokedexMovesPage : ContentPage
 
     private void SetMethod(string method)
     {
+        var wanted = _restore && _remember is { Generation: > 0 } ? _remember.Generation : 0;
+        _restore = false;
         _method = method;
         _methodPill.Text = Methods.First(m => m.Key == method).Label;
         var generations = _learnset.Where(l => l.Method == method).Select(l => l.Generation).Distinct().OrderBy(g => g).ToList();
-        _generation = generations.Count > 0 ? generations[^1] : 0;
+        _generation = generations.Count > 0 ? (generations.Contains(wanted) ? wanted : generations[^1]) : 0;
         Refresh();
     }
 
@@ -241,6 +267,16 @@ public sealed class PokedexMovesPage : ContentPage
 
     private void Refresh()
     {
+        if (_remember is not null)
+        {
+            _remember.Used = true;
+            _remember.Method = _method;
+            _remember.Generation = _generation;
+            _remember.Search = _search;
+            _remember.Type = _type;
+            _remember.Category = _category;
+            _remember.Registered = _registered;
+        }
         _rows.Children.Clear();
         _generationPill.Text = _generation > 0 ? "Génération " + Roman[_generation] : "Génération";
         var items = _learnset.Where(l => l.Method == _method && l.Generation == _generation)

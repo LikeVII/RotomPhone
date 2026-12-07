@@ -155,7 +155,7 @@ public sealed class PokedexView : SKCanvasView
 
     private readonly IBankService _bank;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
-    private readonly DexQuery _query = new();
+    private readonly DexQuery _query;
     private List<DexLine> _list = [];
     private List<DexCard> _cards = [];
     private HashSet<int> _registered = [];
@@ -175,9 +175,10 @@ public sealed class PokedexView : SKCanvasView
     private int _pressIndex = -1;
     private readonly List<(long T, float Y)> _samples = [];
 
-    public PokedexView(IBankService bank)
+    public PokedexView(IBankService bank, DexQuery? query = null)
     {
         _bank = bank;
+        _query = query ?? new DexQuery();
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
         Touch += OnTouch;
