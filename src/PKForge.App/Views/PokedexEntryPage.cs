@@ -13,8 +13,21 @@ public sealed class PokedexEntryPage : ContentPage
         NavigationPage.SetHasNavigationBar(this, false);
         BackgroundColor = Color.FromArgb("#E5435F");
         var view = new PokedexEntryView(list, index, formSlug, startVersion) { OpenComparison = species => _ = Navigation.PushAsync(new ComparisonPage(species)), OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
-        Content = view;
+        var sheet = new Grid { IsVisible = false };
+        view.OpenAbility = name =>
+        {
+            var plain = name.Replace(" (Talent caché)", "");
+            var id = Array.IndexOf(PKHeX.Core.GameInfo.GetStrings("fr").abilitylist, plain);
+            if (id <= 0) return;
+            DexSheet.Show(sheet, plain, () => DexAbilities.DescriptionAsync(id),
+            [
+                ("Chercher dans le Pokédex", () => BoxFinder.AbilityInDex?.Invoke(id)),
+                ("Chercher dans mes boîtes", () => BoxFinder.InBoxes?.Invoke(pk => pk.Ability == id, plain)),
+            ]);
+        };
+        Content = new Grid { Children = { view, sheet } };
     }
+
 }
 
 /// <summary>Skia drawing of the Pokémon page, in the design units of the 1080-wide Figma frame.</summary>
@@ -118,6 +131,10 @@ public sealed class PokedexEntryView : SKCanvasView
     public Action<int, string, int>? OpenMoves { get; set; }
 
     public Action<int>? OpenComparison { get; set; }
+
+    public Action<string>? OpenAbility { get; set; }
+
+    private string? _activeVersion;
 
     private DexLine Entry => _list[_index];
 
@@ -450,6 +467,7 @@ public sealed class PokedexEntryView : SKCanvasView
         var available = Games.Where(g => HasText(g.Version)).ToList();
         var current = live && _version is not null ? Games.FirstOrDefault(g => g.Version == _version) : default;
         if (current.Version is null && available.Count > 0) current = available[^1];
+        _activeVersion = current.Version;
         string body;
         if (detail is null) body = failed ? "Texte indisponible hors connexion. Il sera enregistré dès que le téléphone sera en ligne." : "Chargement…";
         else if (current.Version is null) body = "Pas de texte pour ce Pokémon.";
@@ -538,6 +556,8 @@ public sealed class PokedexEntryView : SKCanvasView
         {
             canvas.DrawRoundRect(new SKRect(180f, y, 900f, y + 80f), 40f, 40f, pale);
             Text(name, 540f, y + 54f, 38f, ink);
+            var abilityName = name;
+            Hit(new SKRect(180f, y, 900f, y + 80f), () => OpenAbility?.Invoke(abilityName));
             y += 124f;
         }
 
@@ -671,12 +691,12 @@ public sealed class PokedexEntryView : SKCanvasView
         var view = new EvoView(node.Species, regionalHere?.PokemonId ?? node.Species, regionalHere?.Slug ?? "", condition, []);
         foreach (var child in node.Next)
         {
-            view.Next.Add(Tree(child, region, child.Condition));
+            view.Next.Add(Tree(child, region, EvoRules.For(child.Species, _activeVersion, child.Condition)));
             if (region is not null) continue;
             foreach (var r in Regions)
             {
                 if (RegionalForm(child.Species, r) is null || RegionalForm(node.Species, r) is not null) continue;
-                view.Next.Add(Tree(child, r, $"{child.Condition} ({RegionName(r)})"));
+                view.Next.Add(Tree(child, r, $"{EvoRules.For(child.Species, _activeVersion, child.Condition)} ({RegionName(r)})"));
             }
         }
         return view;
