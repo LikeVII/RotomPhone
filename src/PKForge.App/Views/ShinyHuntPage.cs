@@ -28,6 +28,7 @@ public sealed class ShinyHuntPage : ContentPage
         Data = data;
         BackgroundColor = ShinyUi.Background;
         NavigationPage.SetHasNavigationBar(this, false);
+        SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
 
         _counters = new ShinyCountersView(this);
         _collection = new ShinyCollectionView(this);

@@ -11,6 +11,7 @@ public sealed class ComparisonPage : ContentPage
     public ComparisonPage(int species)
     {
         NavigationPage.SetHasNavigationBar(this, false);
+        SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
         BackgroundColor = Color.FromArgb("#E5435F");
         Content = new ComparisonView(species) { Close = () => _ = Navigation.PopAsync() };
     }
