@@ -516,7 +516,9 @@ internal sealed class ShinyCreateDialog : ContentView
     {
         if (Game is not { } game || Method is not { } method) return;
         var odds = ShinyOdds.Compute(game, method, _charm, _choices);
-        _preview.Text = $"Taux actuel : {odds.Current}";
+        _preview.Text = ShinyOdds.Grows(method)
+            ? $"Taux au départ : {odds.Current}  ·  au maximum : {ShinyOdds.Compute(game, method, _charm, _choices, 100000).Current}"
+            : $"Taux actuel : {odds.Current}";
     }
 
     // ── Create ───────────────────────────────────────────────────────────────
