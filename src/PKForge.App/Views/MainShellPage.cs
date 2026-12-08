@@ -259,7 +259,7 @@ public sealed class MainShellPage : ContentPage
         for (var i = 0; i < 3; i++)
         {
             _tabLabels[i].FontSize = 34 * k;
-            AbsoluteLayout.SetLayoutBounds(_tabLabels[i], new Rect(TabCentres[i] * k - 110 * k, 0, 220 * k, 70 * k));
+            AbsoluteLayout.SetLayoutBounds(_tabLabels[i], new Rect(TabCentres[i] * k - 110 * k, 30 * k, 220 * k, 70 * k));
         }
         _underline.HeightRequest = Math.Max(2, 4 * k);
         _underline.WidthRequest = 192 * k;
@@ -284,7 +284,7 @@ public sealed class MainShellPage : ContentPage
         var low = Math.Clamp((int)Math.Floor(position), 0, 1);
         var t = position - low;
         var centre = TabCentres[low] + (TabCentres[low + 1] - TabCentres[low]) * t;
-        AbsoluteLayout.SetLayoutBounds(_underline, new Rect((centre - 96) * k, 68 * k, 192 * k, Math.Max(2, 4 * k)));
+        AbsoluteLayout.SetLayoutBounds(_underline, new Rect((centre - 96) * k, 94 * k, 192 * k, Math.Max(2, 4 * k)));
         var near = (int)Math.Round(Math.Clamp(position, 0, 2));
         for (var i = 0; i < 3; i++) _tabLabels[i].TextColor = i == near ? TabRed : Colors.White;
     }
