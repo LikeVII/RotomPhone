@@ -322,19 +322,21 @@ internal sealed class HuntCard : ContentView
             _panel.Add(ShinyUi.Txt("Le jeu ou la méthode de cette chasse n'existe plus.", 17, ShinyUi.Muted));
             return;
         }
-        var odds = ShinyOdds.Compute(game, method, _hunt.Charm, _hunt.Choices);
+        var odds = ShinyOdds.Compute(game, method, _hunt.Charm, _hunt.Choices, _hunt.Encounters);
         _panel.Add(Row("Taux de base", odds.Base));
         _panel.Add(Row("Relances du Charme Chroma", odds.Fixed ? "—" : $"+{odds.CharmRolls}"));
         _panel.Add(Row("Relances de la méthode", odds.Fixed ? "—" : $"+{odds.MethodRolls}"));
         _panel.Add(new BoxView { HeightRequest = 2, Color = Color.FromArgb("#3a3b40") });
-        _panel.Add(Row("Taux actuel", odds.Current, bold: true));
+        _panel.Add(Row(ShinyOdds.Grows(method) ? "Taux actuel (selon la chaîne)" : "Taux actuel", odds.Current, bold: true));
+        if (ShinyOdds.Grows(method))
+            _panel.Add(Row("Taux au maximum de la chaîne", ShinyOdds.Compute(game, method, _hunt.Charm, _hunt.Choices, 100000).Current));
         if (_hunt.Encounters > 0)
-            _panel.Add(Row("Chance de l'avoir déjà trouvé", $"{ShinyOdds.ChanceAfter(odds.Probability, _hunt.Encounters):0.#} %"));
+            _panel.Add(Row("Chance de l'avoir déjà trouvé", $"{ShinyOdds.ChanceAfter(game, method, _hunt.Charm, _hunt.Choices, _hunt.Encounters):0.#} %"));
         _panel.Add(new BoxView { HeightRequest = 2, Color = Color.FromArgb("#3a3b40") });
         // Where the hunt stands against the usual milestones.
         foreach (var percent in new[] { 50, 90, 99 })
         {
-            var needed = ShinyOdds.EncountersFor(odds.Probability, percent);
+            var needed = ShinyOdds.EncountersFor(game, method, _hunt.Charm, _hunt.Choices, percent);
             var left = needed - _hunt.Encounters;
             _panel.Add(Row($"{percent} % de chance", left > 0 ? $"{needed} rencontres (encore {left})" : $"{needed} rencontres (atteint)"));
         }
