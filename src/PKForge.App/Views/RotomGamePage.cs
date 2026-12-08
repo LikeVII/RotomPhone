@@ -127,7 +127,8 @@ public sealed class RotomGamePage : ContentPage
             Spacing = 4,
             Children =
             {
-                Text(save.Trainer, 24, Colors.White, bold: true),
+                Text(save.DisplayName, 24, Colors.White, bold: true),
+                Text(save.DisplayName == save.Trainer ? "" : $"Dresseur : {save.Trainer}", 14, Beige),
                 Text($"ID : {save.TID:00000}", 16, Pill),
                 Text($"Temps de jeu : {save.PlayTime}", 16, Pill),
                 Text($"{_region.Title} : {regionCaught}/{ProfileCatalog.Total(_game.Region)}", 16, Pill),
@@ -173,10 +174,20 @@ public sealed class RotomGamePage : ContentPage
         var open = "Ouvrir les boîtes";
         var prime = "Définir comme sauvegarde principale";
         var delete = "Supprimer cette sauvegarde";
+        var rename = "Renommer dans l'app";
         var choice = save.IsPrime
-            ? await DisplayActionSheetAsync(save.Trainer, "Annuler", delete, open)
-            : await DisplayActionSheetAsync(save.Trainer, "Annuler", delete, open, prime);
-        if (choice == open)
+            ? await DisplayActionSheetAsync(save.DisplayName, "Annuler", delete, open, rename)
+            : await DisplayActionSheetAsync(save.DisplayName, "Annuler", delete, open, rename, prime);
+        if (choice == rename)
+        {
+            var name = await DisplayPromptAsync("Renommer la sauvegarde",
+                "Ce nom n'est visible que dans Rotom Phone. Le fichier de la sauvegarde ne change pas. Laisse vide pour reprendre le nom du dresseur.",
+                "OK", "Annuler", save.Trainer, 30, null, save.CustomName ?? "");
+            if (name is null) return;
+            _library.Rename(save.Id, name);
+            Rebuild();
+        }
+        else if (choice == open)
         {
             await OpenBoxesAsync(save);
         }
@@ -188,7 +199,7 @@ public sealed class RotomGamePage : ContentPage
         else if (choice == delete)
         {
             var confirmed = await DisplayAlertAsync("Supprimer ?",
-                $"La copie de la sauvegarde de {save.Trainer} sera supprimée de Rotom Phone. Le fichier d'origine n'est pas touché.", "Supprimer", "Annuler");
+                $"La copie de la sauvegarde « {save.DisplayName} » sera supprimée de Rotom Phone. Le fichier d'origine n'est pas touché.", "Supprimer", "Annuler");
             if (!confirmed) return;
             _library.Delete(save.Id);
             Rebuild();
