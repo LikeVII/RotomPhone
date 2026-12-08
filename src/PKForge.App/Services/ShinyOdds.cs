@@ -47,6 +47,10 @@ public static class ShinyOdds
         Group("combo", "Combo de captures", ("0 à 10", 0), ("11 à 20", 3), ("21 à 30", 7), ("31 et plus", 11)),
         Group("lure", "Leurre", ("Sans", 0), ("Avec", 1)),
         // Legends Arceus: Dex research level 10 gives +1 roll, perfect research +2 more.
+        // Legends Z-A (Mega Dimension): the donut's Sparkling Power only helps Pokémon of the donut's type.
+        Group("sparklingza", "Puissance Scintillante du donut (même type)", ("Désactivée", 0), ("Niv. 1", 1), ("Niv. 2", 2), ("Niv. 3", 3)),
+        // Sword / Shield, Pokémon Combattus: every species has its own count of Pokémon beaten or caught; roaming Pokémon only.
+        Group("battled", "Pokémon Combattus (cette espèce)", ("Moins de 1", 0), ("1 à 49", 1), ("50 à 99", 2), ("100 à 199", 3), ("200 à 299", 4), ("300 à 499", 5), ("500 et plus", 6)),
         Group("research", "Recherches du Pokédex", ("Aucune", 0), ("Niveau 10", 1), ("Niveau 10 et parfait", 3)),
     ];
 
@@ -76,6 +80,11 @@ public static class ShinyOdds
     private static readonly HuntMethod PlaMassive = new("massive", "Apparition massive spatio-temporelle", "AS", Rolls: 12, Options: ["research"]);
     private static readonly HuntMethod SvRandom = new("random", "Rencontre aléatoire", "RE", Options: ["sparkling"]);
     private static readonly HuntMethod SvOutbreak = new("outbreak", "Apparition massive", "AM", Options: ["outbreak", "sparkling"]);
+    private static readonly HuntMethod ZaRandom = new("random", "Rencontre aléatoire", "RE", Options: ["sparklingza"]);
+    private static readonly HuntMethod BattleDex = new("battledex", "Pokémon Combattus (errants)", "PC", Options: ["battled"]);
+    private static readonly HuntMethod Underground = new("underground", "Grand Souterrain (40 Taupiqueur)", "GS", FixedOdds: 2048, CharmApplies: false);
+    // Chain fishing: 40 extra rolls at a chain of 20 or more (about 1 in 100).
+    private static readonly HuntMethod ChainFishing = new("chainfish", "Pêche à la chaîne (chaîne de 20+)", "PC", Rolls: 40);
     private static readonly HuntMethod TeraRaid = new("tera", "Téra-Raid", "Tr", FixedOdds: 4103.05, CharmApplies: false);
 
     // ── Games, newest first ──────────────────────────────────────────────────
@@ -85,23 +94,24 @@ public static class ShinyOdds
 
     public static readonly IReadOnlyList<HuntGame> Games =
     [
+        G("za", "Légendes Pokémon : Z-A", GameVersion.ZA, 4096, 3, ZaRandom, Soft),
         G("scarlet", "Pokémon Écarlate", GameVersion.SL, 4096, 2, SvRandom, SvOutbreak, Masuda5, Breeding, TeraRaid),
         G("violet", "Pokémon Violet", GameVersion.VL, 4096, 2, SvRandom, SvOutbreak, Masuda5, Breeding, TeraRaid),
         G("pla", "Légendes Pokémon : Arceus", GameVersion.PLA, 4096, 3, PlaRandom, PlaOutbreak, PlaMassive),
-        G("bd", "Pokémon Diamant Étincelant", GameVersion.BD, 4096, 2, Wild, Soft, Masuda5, Breeding, RadarBdsp),
-        G("sp", "Pokémon Perle Scintillante", GameVersion.SP, 4096, 2, Wild, Soft, Masuda5, Breeding, RadarBdsp),
-        G("sword", "Pokémon Épée", GameVersion.SW, 4096, 2, Wild, Soft, Masuda5, Breeding, DynamaxAdventure),
-        G("shield", "Pokémon Bouclier", GameVersion.SH, 4096, 2, Wild, Soft, Masuda5, Breeding, DynamaxAdventure),
+        G("bd", "Pokémon Diamant Étincelant", GameVersion.BD, 4096, 2, Wild, Soft, Masuda5, Breeding, RadarBdsp, Underground),
+        G("sp", "Pokémon Perle Scintillante", GameVersion.SP, 4096, 2, Wild, Soft, Masuda5, Breeding, RadarBdsp, Underground),
+        G("sword", "Pokémon Épée", GameVersion.SW, 4096, 2, Wild, Soft, Masuda5, Breeding, DynamaxAdventure, BattleDex),
+        G("shield", "Pokémon Bouclier", GameVersion.SH, 4096, 2, Wild, Soft, Masuda5, Breeding, DynamaxAdventure, BattleDex),
         G("lgp", "Pokémon Let's Go, Pikachu !", GameVersion.GP, 4096, 2, Wild, Combo, Soft),
         G("lge", "Pokémon Let's Go, Évoli !", GameVersion.GE, 4096, 2, Wild, Combo, Soft),
         G("ultrasun", "Pokémon Ultra-Soleil", GameVersion.US, 4096, 2, Wild, Soft, Gift, Masuda5, Sos),
         G("ultramoon", "Pokémon Ultra-Lune", GameVersion.UM, 4096, 2, Wild, Soft, Gift, Masuda5, Sos),
         G("sun", "Pokémon Soleil", GameVersion.SN, 4096, 2, Wild, Soft, Gift, Masuda5, Sos),
         G("moon", "Pokémon Lune", GameVersion.MN, 4096, 2, Wild, Soft, Gift, Masuda5, Sos),
-        G("oras-r", "Pokémon Rubis Oméga", GameVersion.OR, 4096, 2, Wild, Soft, Gift, Masuda5, Horde),
-        G("oras-s", "Pokémon Saphir Alpha", GameVersion.AS, 4096, 2, Wild, Soft, Gift, Masuda5, Horde),
-        G("x", "Pokémon X", GameVersion.X, 4096, 2, Wild, Soft, Gift, Masuda5, Horde, FriendSafari),
-        G("y", "Pokémon Y", GameVersion.Y, 4096, 2, Wild, Soft, Gift, Masuda5, Horde, FriendSafari),
+        G("oras-r", "Pokémon Rubis Oméga", GameVersion.OR, 4096, 2, Wild, Soft, Gift, Masuda5, Horde, ChainFishing),
+        G("oras-s", "Pokémon Saphir Alpha", GameVersion.AS, 4096, 2, Wild, Soft, Gift, Masuda5, Horde, ChainFishing),
+        G("x", "Pokémon X", GameVersion.X, 4096, 2, Wild, Soft, Gift, Masuda5, Horde, FriendSafari, ChainFishing),
+        G("y", "Pokémon Y", GameVersion.Y, 4096, 2, Wild, Soft, Gift, Masuda5, Horde, FriendSafari, ChainFishing),
         G("black2", "Pokémon Noire 2", GameVersion.B2, 8192, 2, Wild, Soft, Masuda5),
         G("white2", "Pokémon Blanche 2", GameVersion.W2, 8192, 2, Wild, Soft, Masuda5),
         G("black", "Pokémon Noire", GameVersion.B, 8192, 0, Wild, Soft, Masuda5),
@@ -160,4 +170,11 @@ public static class ShinyOdds
     /// <summary>Chance of having found the shiny after this many encounters, in percent.</summary>
     public static double ChanceAfter(double probability, int encounters) =>
         encounters <= 0 ? 0 : (1 - Math.Pow(1 - probability, encounters)) * 100;
+
+    /// <summary>Encounters needed to reach a given chance (in percent) of having found the shiny.</summary>
+    public static int EncountersFor(double probability, double percent)
+    {
+        if (probability <= 0 || probability >= 1) return 1;
+        return (int)Math.Ceiling(Math.Log(1 - percent / 100.0) / Math.Log(1 - probability));
+    }
 }

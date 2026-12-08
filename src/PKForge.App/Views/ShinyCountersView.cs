@@ -330,6 +330,14 @@ internal sealed class HuntCard : ContentView
         _panel.Add(Row("Taux actuel", odds.Current, bold: true));
         if (_hunt.Encounters > 0)
             _panel.Add(Row("Chance de l'avoir déjà trouvé", $"{ShinyOdds.ChanceAfter(odds.Probability, _hunt.Encounters):0.#} %"));
+        _panel.Add(new BoxView { HeightRequest = 2, Color = Color.FromArgb("#3a3b40") });
+        // Where the hunt stands against the usual milestones.
+        foreach (var percent in new[] { 50, 90, 99 })
+        {
+            var needed = ShinyOdds.EncountersFor(odds.Probability, percent);
+            var left = needed - _hunt.Encounters;
+            _panel.Add(Row($"{percent} % de chance", left > 0 ? $"{needed} rencontres (encore {left})" : $"{needed} rencontres (atteint)"));
+        }
     }
 
     private void ShowCaught()
