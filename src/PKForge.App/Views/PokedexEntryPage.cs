@@ -17,7 +17,7 @@ public sealed class PokedexEntryPage : ContentPage
         view.OpenAbility = name =>
         {
             var plain = name.Replace(" (Talent caché)", "");
-            var id = Array.IndexOf(French.abilitylist, plain);
+            var id = Array.IndexOf(PKHeX.Core.GameInfo.GetStrings("fr").abilitylist, plain);
             if (id <= 0) return;
             DexSheet.Show(sheet, plain, () => DexAbilities.DescriptionAsync(id),
             [
