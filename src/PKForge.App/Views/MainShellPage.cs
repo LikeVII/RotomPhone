@@ -89,6 +89,8 @@ public sealed class MainShellPage : ContentPage
             new("menu_home_carte", "Cartes", 149f, 1531f, false, () => SoonAsync("Cartes")),
         ];
 
+        BoxFinder.InBoxes = FindInBoxes;
+        BoxFinder.AbilityInDex = FindAbilityInDex;
         _boxes = new PokemonBoxesView(bank, sprites)
         {
             OpenSummary = entry => _ = OpenSummaryAsync(entry),
@@ -726,6 +728,41 @@ public sealed class MainShellPage : ContentPage
         }
         _search.Open();
         return Task.CompletedTask;
+    }
+
+    /// <summary>Shows in the boxes the Pokémon of the collection that pass the test (asked from the Pokédex pages).</summary>
+    private async void FindInBoxes(Func<PKHeX.Core.PKM, bool> test, string label)
+    {
+        var found = await Task.Run(() =>
+        {
+            var set = new HashSet<Guid>();
+            foreach (var entry in _bank.GetAll())
+            {
+                try
+                {
+                    var pk = PKForge.Engine.EntityBytes.Parse(entry, _bank.GetData(entry.Id));
+                    if (pk is not null && test(pk)) set.Add(entry.Id);
+                }
+                catch (Exception error)
+                {
+                    AppLog.Warn("dex", $"Could not read a Pokémon of the collection: {error.Message}");
+                }
+            }
+            return set;
+        });
+        await Navigation.PopToRootAsync();
+        GoTo(Pokemon);
+        _boxes.SetMatches(found);
+        if (found.Count == 0) await DisplayAlertAsync("Aucun résultat", $"Aucun Pokémon de tes boîtes n'a « {label} ».", "OK");
+    }
+
+    /// <summary>Shows in the Pokédex the Pokémon that can have this ability.</summary>
+    private async void FindAbilityInDex(int ability)
+    {
+        _dex.Query.Ability = ability;
+        _dex.Rebuild();
+        await Navigation.PopToRootAsync();
+        GoTo(Pokedex);
     }
 
     private HashSet<int> KnownMoves(int species) => DexQueries.KnownMoves(_bank, species);

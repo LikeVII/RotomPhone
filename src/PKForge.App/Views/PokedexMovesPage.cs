@@ -343,8 +343,13 @@ public sealed class PokedexMovesPage : ContentPage
         stats.Add(Box(move.Accuracy > 0 ? $"Précision: {move.Accuracy}%" : "Précision: —"), 1);
         stats.Add(Box($"PP: {move.Pp}"), 2);
 
-        var search = new Button { Text = "Chercher un Pokémon", FontFamily = ShinyUi.FontName, FontSize = 18, TextColor = Red, BackgroundColor = Colors.White, BorderColor = Red, BorderWidth = 3, CornerRadius = 26, HeightRequest = 54, Margin = new Thickness(0, 14, 0, 0) };
-        search.Clicked += async (_, _) => await DisplayAlertAsync("Bientôt", "La recherche des Pokémon qui apprennent une capacité n'existe pas encore.", "OK");
+        var search = new Button { Text = "Chercher dans mes boîtes", FontFamily = ShinyUi.FontName, FontSize = 18, TextColor = Red, BackgroundColor = Colors.White, BorderColor = Red, BorderWidth = 3, CornerRadius = 26, HeightRequest = 54, Margin = new Thickness(0, 14, 0, 0) };
+        search.Clicked += (_, _) =>
+        {
+            _sheet.IsVisible = false;
+            var id = move.Id;
+            BoxFinder.InBoxes?.Invoke(pk => pk.Move1 == id || pk.Move2 == id || pk.Move3 == id || pk.Move4 == id, move.NameFr);
+        };
 
         var close = new Image { Source = Asset("icon_close_red.png"), WidthRequest = 36, HeightRequest = 36, HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.Center, Margin = new Thickness(0, 0, 14, 0) };
         TapOn(close, () => _sheet.IsVisible = false);
