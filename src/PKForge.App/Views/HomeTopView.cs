@@ -191,9 +191,9 @@ public sealed class HomeTopView : SKCanvasView
 
         DrawAvatar(canvas);
         using var ink = new SKPaint { Color = Ink, IsAntialias = true };
-        DrawFitted(canvas, _userName, 407f, 321.5f, 190f, 44f, 26f, ink);
+        DrawFitted(canvas, _userName, 407f, 321.5f, 160f, 34f, 18f, ink);
         DrawFitted(canvas, _title, 450f, 370.5f, 220f, 26f, 18f, ink);
-        DrawFitted(canvas, _stats[Math.Min(_statIndex, _stats.Length - 1)], 564f, 325.5f, 224f, 26f, 16f, ink);
+        DrawFitted(canvas, _stats[Math.Min(_statIndex, _stats.Length - 1)], 596f, 325.5f, 196f, 26f, 15f, ink);
     }
 
     /// <summary>Left-aligned text centred on a line; it shrinks down to a minimum size to fit the width.</summary>
