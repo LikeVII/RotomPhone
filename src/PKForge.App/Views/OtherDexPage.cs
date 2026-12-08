@@ -55,6 +55,7 @@ public sealed class OtherDexPage : ContentPage
     {
         _known = known;
         NavigationPage.SetHasNavigationBar(this, false);
+        SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
         BackgroundColor = Color.FromArgb("#E5435F");
 
         _kindPill = PillLabel("Capacités");

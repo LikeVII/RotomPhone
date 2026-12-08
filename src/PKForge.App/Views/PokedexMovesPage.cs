@@ -83,6 +83,7 @@ public sealed class PokedexMovesPage : ContentPage
         _known = known;
         _name = name;
         NavigationPage.SetHasNavigationBar(this, false);
+        SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
         BackgroundColor = Color.FromArgb(pick is null ? "#E5435F" : "#27D3E0");
 
         _methodPill = PillLabel(Methods[0].Label);

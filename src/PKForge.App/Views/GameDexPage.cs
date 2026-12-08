@@ -12,6 +12,7 @@ public sealed class GameDexMenuPage : ContentPage
     public GameDexMenuPage(IBankService bank, Func<int, HashSet<int>>? knownMoves, Func<Dictionary<string, HashSet<int>>>? ownedByGame = null)
     {
         NavigationPage.SetHasNavigationBar(this, false);
+        SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
         BackgroundColor = Color.FromArgb("#E5435F");
         var rows = new VerticalStackLayout { Spacing = 12, Padding = new Thickness(20, 0, 20, 170) };
         var status = new Label { Text = "Chargement…", FontFamily = ShinyUi.FontName, FontSize = 18, TextColor = Colors.White, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24) };
@@ -80,6 +81,7 @@ public sealed class GameDexPage : ContentPage
     public GameDexPage(IBankService bank, GameGroup group, Func<int, HashSet<int>>? knownMoves, Func<Dictionary<string, HashSet<int>>>? ownedByGame = null)
     {
         NavigationPage.SetHasNavigationBar(this, false);
+        SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
         BackgroundColor = Color.FromArgb("#E5435F");
         var view = new GameDexView(group, ownedByGame)
         {

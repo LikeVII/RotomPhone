@@ -33,6 +33,9 @@ public static class EvoRules
             case 700: return gen >= 8 ? "Bonheur + capacité Fée" : gen >= 6 ? "Affection + capacité Fée" : usual;
             case 350: return gen <= 4 ? "Beauté élevée" : "Échange avec Bel'Écaille";
             case 706: return gen >= 8 ? "N. 50 sous la pluie" : "N. 50 sous la pluie ou le brouillard";
+            case 904: return version == "legends-arceus" ? "Utiliser Barrage Barbelé 20 fois (style fort)" : "Niveau en connaissant Barrage Barbelé";
+            case 979: return gen >= 9 ? "Utiliser Rage Poing 20 fois" : usual;
+            case 899: return version == "legends-arceus" ? "Utiliser Bélier Psy 20 fois (style noble)" : usual;
             default: return usual;
         }
     }

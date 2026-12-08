@@ -11,6 +11,7 @@ public sealed class PokedexEntryPage : ContentPage
     public PokedexEntryPage(IReadOnlyList<DexLine> list, int index, string? formSlug = null, Func<int, HashSet<int>>? knownMoves = null, string? startVersion = null)
     {
         NavigationPage.SetHasNavigationBar(this, false);
+        SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
         BackgroundColor = Color.FromArgb("#E5435F");
         var view = new PokedexEntryView(list, index, formSlug, startVersion) { OpenComparison = species => _ = Navigation.PushAsync(new ComparisonPage(species)), OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
         var sheet = new Grid { IsVisible = false };
