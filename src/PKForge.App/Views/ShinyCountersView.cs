@@ -243,7 +243,11 @@ internal sealed class HuntCard : ContentView
             ? "en cours · touche le Pokémon pour compter"
             : _hunt.TotalMs > 0 ? "en pause" : "appuie sur lecture pour commencer";
         Tick();
+        // The odds panel follows the count while it is open (a chain grows with every encounter).
+        if (_oddsOpen && _panel.IsVisible) ShowOdds();
     }
+
+    private bool _oddsOpen;
 
     public void Tick()
     {
@@ -284,6 +288,7 @@ internal sealed class HuntCard : ContentView
 
     private void OpenPanel(string title)
     {
+        _oddsOpen = false;
         _panel.Children.Clear();
         var header = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
         header.Add(ShinyUi.Txt(title, 19, bold: true));
@@ -297,7 +302,7 @@ internal sealed class HuntCard : ContentView
             HeightRequest = 36,
             Padding = 0,
         };
-        close.Clicked += (_, _) => _panel.IsVisible = false;
+        close.Clicked += (_, _) => { _panel.IsVisible = false; _oddsOpen = false; };
         Grid.SetColumn(close, 1);
         header.Add(close);
         _panel.Add(header);
@@ -317,6 +322,7 @@ internal sealed class HuntCard : ContentView
     private void ShowOdds()
     {
         OpenPanel("CHANCES CHROMATIQUES");
+        _oddsOpen = true;
         if (Game is not { } game || Method is not { } method)
         {
             _panel.Add(ShinyUi.Txt("Le jeu ou la méthode de cette chasse n'existe plus.", 17, ShinyUi.Muted));

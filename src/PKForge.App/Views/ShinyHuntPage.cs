@@ -18,6 +18,8 @@ public sealed class ShinyHuntPage : ContentPage
     private readonly BoxView[] _tabLines = new BoxView[3];
     private IDispatcherTimer? _timer;
     private int _tab;
+    private readonly Grid _bar = new() { BackgroundColor = ShinyUi.Bar, Padding = new Thickness(0, 0, 0, 6) };
+    private readonly Label _title = ShinyUi.Txt("Compteurs", 22, bold: true, align: TextAlignment.Center);
 
     public ShinyHuntPage(ShinyStore store, ISpriteService sprites, IGameDataService data)
     {
@@ -49,11 +51,10 @@ public sealed class ShinyHuntPage : ContentPage
             ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(new GridLength(56)) },
         };
         header.Add(back);
-        var title = ShinyUi.Txt("Chasse aux chromatiques", 22, bold: true, align: TextAlignment.Center);
-        Grid.SetColumn(title, 1);
-        header.Add(title);
+        Grid.SetColumn(_title, 1);
+        header.Add(_title);
 
-        var bar = new Grid { BackgroundColor = ShinyUi.Bar, Padding = new Thickness(0, 0, 0, 6) };
+        var bar = _bar;
         string[] names = ["Compteurs", "Collection", "ShinyDex"];
         for (var i = 0; i < names.Length; i++)
         {
@@ -101,7 +102,17 @@ public sealed class ShinyHuntPage : ContentPage
     public IGameDataService Data { get; }
 
     /// <summary>Opens on one of the three tabs (0 counters, 1 collection, 2 ShinyDex), before the page is shown.</summary>
-    public void ShowTab(int index) => SelectTab(Math.Clamp(index, 0, 2));
+    public void ShowTab(int index)
+    {
+        // The counters and the collection are two separate screens of the app: the page shows only the tabs of the one that was opened.
+        var counters = index == 0;
+        _title.Text = counters ? "Compteurs" : "Chromatiques";
+        _bar.IsVisible = !counters;
+        _bar.ColumnDefinitions[0].Width = new GridLength(0);
+        _tabs[0].IsVisible = false;
+        _tabLines[0].IsVisible = false;
+        SelectTab(counters ? 0 : Math.Clamp(index, 1, 2));
+    }
 
     private void SelectTab(int index)
     {
