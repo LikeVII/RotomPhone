@@ -88,7 +88,7 @@ public sealed class RotomProfilePage : ContentPage
     private void Refresh()
     {
         _all = _bank.GetAll();
-        var name = _profiles.Profiles.FirstOrDefault()?.DisplayName is { Length: > 0 } n ? n : "Dresseur";
+        var name = TrainerIdentity.Name(_profiles);
         _data = ProfileStats.Quick(_all, name);
         Repaint();
 
@@ -880,6 +880,39 @@ public sealed class RotomProfilePage : ContentPage
         return null;
     }
 
+    /// <summary>The name and title lines of the trainer card: a tap on one edits it (0 = name, 1 = title).</summary>
+    private int? IdentityAt(SKPoint p)
+    {
+        var point = new SKPoint(p.X / _scale, (p.Y + _scrollY) / _scale);
+        if (new SKRect(440f, 1020f, 1040f, 1084f).Contains(point)) return 0;
+        if (new SKRect(440f, 1085f, 1040f, 1145f).Contains(point)) return 1;
+        return null;
+    }
+
+    private async Task EditIdentityAsync(int field)
+    {
+        if (field == 0)
+        {
+            var name = await DisplayPromptAsync("Nom du dresseur", "Le nom affiché dans l'app (accueil et profil).", "OK", "Annuler", "Dresseur", 16, null, _data.Name);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            TrainerIdentity.SetName(name);
+        }
+        else
+        {
+            var own = "Écrire mon propre titre…";
+            var choice = await DisplayActionSheetAsync("Titre du dresseur", "Annuler", null, [.. TrainerIdentity.Presets, own]);
+            if (choice is null || choice == "Annuler") return;
+            var title = choice;
+            if (choice == own)
+            {
+                title = await DisplayPromptAsync("Titre du dresseur", "Écris le titre que tu veux afficher.", "OK", "Annuler", "Titre", 28, null, _data.Title) ?? "";
+                if (string.IsNullOrWhiteSpace(title)) return;
+            }
+            TrainerIdentity.SetTitle(title);
+        }
+        Refresh();
+    }
+
     private async Task OpenGameAsync(string region, string game)
     {
         var services = IPlatformApplication.Current?.Services ?? throw new InvalidOperationException("MAUI services are unavailable.");
@@ -941,6 +974,7 @@ public sealed class RotomProfilePage : ContentPage
                     StartFling();
                 }
                 else if (!_holdFired && ExitAt(args.Location)) _ = Navigation.PopAsync();
+                else if (!_holdFired && !_dragging && _menu is null && _badge is null && IdentityAt(args.Location) is { } field) _ = EditIdentityAsync(field);
                 else if (!_holdFired && StatAt(args.Location) is { } stat && _badge is null) _ = OpenDexMenuAsync(stat);
                 else if (!_holdFired && _pressSlot >= 0) _ = PickForSlotAsync(_pressSlot);
                 else if (!_holdFired && BadgeAt(args.Location) is { } badge) OpenBadge(badge);

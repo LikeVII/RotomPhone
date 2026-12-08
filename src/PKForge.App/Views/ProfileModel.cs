@@ -190,7 +190,7 @@ public static class ProfileStats
     public static ProfileData Quick(IReadOnlyList<BankEntry> all, string name)
     {
         var regions = ProfileCatalog.Regions.ToDictionary(r => r.Id, _ => 0);
-        return new ProfileData(name, "Dresseur", all.Count, all.Select(e => e.Info.Species).Where(s => s > 0).Distinct().Count(),
+        return new ProfileData(name, Services.TrainerIdentity.Title, all.Count, all.Select(e => e.Info.Species).Where(s => s > 0).Distinct().Count(),
             regions, 0, [], []);
     }
 

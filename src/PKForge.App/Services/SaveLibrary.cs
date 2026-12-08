@@ -6,8 +6,12 @@ namespace PKForge.App.Services;
 /// <summary>One imported save: who the trainer is, how far the game went, and where the copy of the file lives.</summary>
 public sealed record SaveEntry(
     Guid Id, string Region, string Game, string GameLabel, string Trainer, int TID, int SID, string PlayTime, int Generation,
-    int[] Caught, int[] Seen, bool IsPrime, DateTimeOffset ImportedUtc, DateTimeOffset UpdatedUtc, string SourceName, string[]? Badges = null, string? EngineHint = null)
+    int[] Caught, int[] Seen, bool IsPrime, DateTimeOffset ImportedUtc, DateTimeOffset UpdatedUtc, string SourceName, string[]? Badges = null, string? EngineHint = null, string? CustomName = null)
 {
+    /// <summary>The name shown in the app: the one the player gave, else the trainer of the save. The file itself is never renamed.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string DisplayName => string.IsNullOrWhiteSpace(CustomName) ? Trainer : CustomName;
+
     /// <summary>The copy of the save file kept by the library.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string FileName => $"{Id:N}.sav";
@@ -168,7 +172,7 @@ public sealed class SaveLibrary(ISaveEngine engine)
             var entry = new SaveEntry(id, region, game, gameLabel, facts.Trainer, facts.TID, facts.SID, facts.PlayTime, facts.Generation,
                 [.. facts.Caught], [.. facts.Seen],
                 known?.IsPrime ?? !entries.Any(e => e.Region == region && e.Game == game),
-                known?.ImportedUtc ?? now, now, sourceName, [.. facts.Badges ?? []], hint ?? known?.EngineHint);
+                known?.ImportedUtc ?? now, now, sourceName, [.. facts.Badges ?? []], hint ?? known?.EngineHint, known?.CustomName);
             Directory.CreateDirectory(Folder);
             File.WriteAllBytes(Path.Combine(Folder, entry.FileName), bytes.ToArray());
             if (known is null) entries.Add(entry);
@@ -209,6 +213,19 @@ public sealed class SaveLibrary(ISaveEngine engine)
             {
                 AppLog.Warn("saves", $"Could not read a stored save again: {error.Message}");
             }
+        }
+    }
+
+    /// <summary>Changes the name shown in the app for a save (empty goes back to the trainer name). Only the index changes, not the file.</summary>
+    public void Rename(Guid id, string? name)
+    {
+        lock (_gate)
+        {
+            var entries = Load();
+            var index = entries.FindIndex(e => e.Id == id);
+            if (index < 0) return;
+            entries[index] = entries[index] with { CustomName = string.IsNullOrWhiteSpace(name) ? null : name.Trim() };
+            Persist();
         }
     }
 

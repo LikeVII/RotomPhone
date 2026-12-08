@@ -33,6 +33,7 @@ public sealed class HomeTopView : SKCanvasView
     private readonly Random _random = new();
 
     private string _userName = "Dresseur";
+    private string _title = "Dresseur";
     private string[] _stats = ["Banque vide"];
     private int _statIndex;
     private long _nextStat;
@@ -67,7 +68,8 @@ public sealed class HomeTopView : SKCanvasView
     {
         try
         {
-            _userName = _profiles.Profiles.FirstOrDefault()?.DisplayName is { Length: > 0 } n ? n : "Dresseur";
+            _userName = TrainerIdentity.Name(_profiles);
+            _title = TrainerIdentity.Title;
             var all = _bank.GetAll();
             _stats = all.Count == 0
                 ? ["Banque vide"]
@@ -190,7 +192,7 @@ public sealed class HomeTopView : SKCanvasView
         DrawAvatar(canvas);
         using var ink = new SKPaint { Color = Ink, IsAntialias = true };
         DrawFitted(canvas, _userName, 407f, 321.5f, 190f, 44f, 26f, ink);
-        DrawFitted(canvas, "Dresseur", 450f, 370.5f, 220f, 26f, 18f, ink);
+        DrawFitted(canvas, _title, 450f, 370.5f, 220f, 26f, 18f, ink);
         DrawFitted(canvas, _stats[Math.Min(_statIndex, _stats.Length - 1)], 564f, 325.5f, 224f, 26f, 16f, ink);
     }
 
