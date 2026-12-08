@@ -51,6 +51,10 @@ public static class ShinyOdds
         Group("sparklingza", "Puissance Scintillante du donut (même type)", ("Désactivée", 0), ("Niv. 1", 1), ("Niv. 2", 2), ("Niv. 3", 3)),
         // Sword / Shield, Pokémon Combattus: every species has its own count of Pokémon beaten or caught; roaming Pokémon only.
         Group("battled", "Pokémon Combattus (cette espèce)", ("Moins de 1", 0), ("1 à 49", 1), ("50 à 99", 2), ("100 à 199", 3), ("200 à 299", 4), ("300 à 499", 5), ("500 et plus", 6)),
+        // Sun / Moon: the chained species gets +4 rolls at chain 11, +8 at 21, +12 at 31 and more.
+        Group("soschain", "Chaîne d'appels à l'aide", ("0 à 10", 0), ("11 à 20", 4), ("21 à 30", 8), ("31 et plus", 12)),
+        // X/Y, ORAS: each fish caught in a row adds 2 rolls, up to a streak of 20.
+        Group("fishchain", "Chaîne de pêche (Pokémon à la suite)", ("0", 0), ("5", 10), ("10", 20), ("15", 30), ("20 et plus", 40)),
         Group("research", "Recherches du Pokédex", ("Aucune", 0), ("Niveau 10", 1), ("Niveau 10 et parfait", 3)),
     ];
 
@@ -72,7 +76,7 @@ public static class ShinyOdds
     private static readonly HuntMethod RadarBdsp = new("radar", "Poké Radar (chaîne de 40)", "PR", FixedOdds: 99.9, CharmApplies: false);
     private static readonly HuntMethod Horde = new("horde", "Horde", "Ho", Multiplier: 5);
     private static readonly HuntMethod FriendSafari = new("safari", "Safari des Amis", "SA", Rolls: 4);
-    private static readonly HuntMethod Sos = new("sos", "Appel à l'aide (chaîne de 30+)", "SO", Rolls: 12);
+    private static readonly HuntMethod Sos = new("sos", "Appel à l'aide (chaîne)", "SO", Options: ["soschain"]);
     private static readonly HuntMethod Combo = new("combo", "Combo de captures", "CC", Options: ["combo", "lure"]);
     private static readonly HuntMethod DynamaxAdventure = new("dynadv", "Aventure Dynamax", "AD", FixedOdds: 300, FixedOddsCharm: 100);
     private static readonly HuntMethod PlaRandom = new("random", "Rencontre aléatoire", "RE", Options: ["research"]);
@@ -83,8 +87,8 @@ public static class ShinyOdds
     private static readonly HuntMethod ZaRandom = new("random", "Rencontre aléatoire", "RE", Options: ["sparklingza"]);
     private static readonly HuntMethod BattleDex = new("battledex", "Pokémon Combattus (errants)", "PC", Options: ["battled"]);
     private static readonly HuntMethod Underground = new("underground", "Grand Souterrain (40 Taupiqueur)", "GS", FixedOdds: 2048, CharmApplies: false);
-    // Chain fishing: 40 extra rolls at a chain of 20 or more (about 1 in 100).
-    private static readonly HuntMethod ChainFishing = new("chainfish", "Pêche à la chaîne (chaîne de 20+)", "PC", Rolls: 40);
+    // Chain fishing: 2 extra rolls per fish in a row, up to 40 (about 1 in 100).
+    private static readonly HuntMethod ChainFishing = new("chainfish", "Pêche à la chaîne", "PC", Options: ["fishchain"]);
     private static readonly HuntMethod TeraRaid = new("tera", "Téra-Raid", "Tr", FixedOdds: 4103.05, CharmApplies: false);
 
     // ── Games, newest first ──────────────────────────────────────────────────
@@ -161,7 +165,8 @@ public static class ShinyOdds
         }
 
         var rolls = (1 + charmRolls + methodRolls) * method.Multiplier;
-        var probability = Math.Min(1.0, rolls / (double)game.Denominator);
+        // Every roll is its own 1-in-N chance: the chance that at least one succeeds (PokeTools does the same).
+        var probability = 1.0 - Math.Pow(1.0 - 1.0 / game.Denominator, rolls);
         // With a multiplier (hordes) the extra rolls are shown as the method's own.
         var shownMethodRolls = rolls - 1 - charmRolls;
         return new OddsResult($"1/{game.Denominator}", charmRolls, shownMethodRolls, $"1/{Math.Round(1 / probability)}", false, probability);
