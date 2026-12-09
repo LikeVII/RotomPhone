@@ -14,7 +14,7 @@ public sealed class PokedexEntryPage : ContentPage
         SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
         BackgroundColor = Color.FromArgb("#E5435F");
         var view = new PokedexEntryView(list, index, formSlug, startVersion) { OpenComparison = species => _ = Navigation.PushAsync(new ComparisonPage(species)), OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
-        var sheet = new Grid { IsVisible = false };
+        var sheet = new Grid { IsVisible = false, SafeAreaEdges = SafeAreaEdges.None };
         view.OpenAbility = name =>
         {
             var plain = name.Replace(" (Talent caché)", "");
@@ -26,7 +26,7 @@ public sealed class PokedexEntryPage : ContentPage
                 ("Chercher dans mes boîtes", () => BoxFinder.InBoxes?.Invoke(pk => pk.Ability == id, plain)),
             ]);
         };
-        Content = new Grid { Children = { view, sheet } };
+        Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { view, sheet } };
     }
 
 }

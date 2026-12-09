@@ -17,8 +17,8 @@ public sealed class GameDexMenuPage : ContentPage
         var rows = new VerticalStackLayout { Spacing = 12, Padding = new Thickness(20, 0, 20, 170) };
         var status = new Label { Text = "Chargement…", FontFamily = ShinyUi.FontName, FontSize = 18, TextColor = Colors.White, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 24) };
         var title = new Label { Text = "Pokédex par jeu", FontFamily = ShinyUi.FontName, FontSize = 26, TextColor = Colors.White, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 46, 0, 18) };
-        var scroll = new ScrollView { Content = new VerticalStackLayout { Children = { title, status, rows } } };
-        var root = new Grid();
+        var scroll = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = new VerticalStackLayout { SafeAreaEdges = SafeAreaEdges.None, Children = { title, status, rows } } };
+        var root = new Grid { SafeAreaEdges = SafeAreaEdges.None };
         root.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/pokedex/pokedex_pattern_background.webp").GetAwaiter().GetResult()), Aspect = Aspect.AspectFill });
         root.Add(scroll);
         var exit = new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/shell/menu_close_button.png").GetAwaiter().GetResult()), HeightRequest = 78, VerticalOptions = LayoutOptions.End, HorizontalOptions = LayoutOptions.Center, Margin = new Thickness(0, 0, 0, 18) };
