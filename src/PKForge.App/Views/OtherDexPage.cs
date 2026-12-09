@@ -91,7 +91,7 @@ public sealed class OtherDexPage : ContentPage
         var body = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
         body.Add(content, 0, 0);
         body.Add(_list, 0, 1);
-        var root = new Grid();
+        var root = new Grid { SafeAreaEdges = SafeAreaEdges.None };
         root.Add(new Image { Source = Asset("pokedex_pattern_background.webp"), Aspect = Aspect.AspectFill });
         root.Add(body);
         var exit = new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/shell/menu_close_button.png").GetAwaiter().GetResult()), HeightRequest = 78, VerticalOptions = LayoutOptions.End, HorizontalOptions = LayoutOptions.Center, Margin = new Thickness(0, 0, 0, 18) };

@@ -120,8 +120,8 @@ public sealed class PokedexMovesPage : ContentPage
         _searchBox.BindingContext = searchCard;
 
         var content = new VerticalStackLayout { Children = { title, pills, searchHeader, searchCard, _status, _rows } };
-        var scroll = new ScrollView { Content = content };
-        var root = new Grid();
+        var scroll = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = content };
+        var root = new Grid { SafeAreaEdges = SafeAreaEdges.None };
         root.Add(new Image { Source = pick is null ? Asset("pokedex_pattern_background.webp") : ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("rotomphone/team/team_grid_background.jpg").GetAwaiter().GetResult()), Aspect = Aspect.AspectFill });
         root.Add(scroll);
 

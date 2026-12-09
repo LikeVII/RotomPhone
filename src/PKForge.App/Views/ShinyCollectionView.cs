@@ -55,7 +55,7 @@ public sealed class ShinyCollectionView : ContentView
         tools.Add(box);
         _listRoot = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
         _listRoot.Add(tools);
-        var scroll = new ScrollView { Content = _list };
+        var scroll = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = _list };
         Grid.SetRow(scroll, 1);
         _listRoot.Add(scroll);
     }
@@ -264,9 +264,9 @@ public sealed class ShinyCollectionView : ContentView
             Margin = new Thickness(0, 12, 0, 0),
             Content = details,
         });
-        var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
+        var root = new Grid { SafeAreaEdges = SafeAreaEdges.None, RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
         root.Add(tools);
-        var scroll = new ScrollView { Content = stack };
+        var scroll = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = stack };
         Grid.SetRow(scroll, 1);
         root.Add(scroll);
         return root;
@@ -364,11 +364,12 @@ public sealed class ShinyDexView : ContentView
             ItemTemplate = new DataTemplate(() => new DexCell(_page, id => _owned.Contains(id))),
             Margin = new Thickness(12, 0),
         };
-        var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
+        var root = new Grid { SafeAreaEdges = SafeAreaEdges.None, RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
         _summary.Margin = new Thickness(0, 16, 0, 12);
         root.Add(_summary);
         Grid.SetRow(_grid, 1);
         root.Add(_grid);
+        SafeAreaEdges = SafeAreaEdges.None;
         Content = root;
     }
 

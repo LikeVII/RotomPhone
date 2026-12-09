@@ -12,8 +12,8 @@ public sealed class ShinyHuntPage : ContentPage
     private readonly ShinyCountersView _counters;
     private readonly ShinyCollectionView _collection;
     private readonly ShinyDexView _dex;
-    private readonly ContentView _body = new();
-    private readonly Grid _overlay = new() { IsVisible = false, BackgroundColor = Color.FromArgb("#C0000000") };
+    private readonly ContentView _body = new() { SafeAreaEdges = SafeAreaEdges.None };
+    private readonly Grid _overlay = new() { SafeAreaEdges = SafeAreaEdges.None, IsVisible = false, BackgroundColor = Color.FromArgb("#C0000000") };
     private readonly Button[] _tabs = new Button[3];
     private readonly BoxView[] _tabLines = new BoxView[3];
     private IDispatcherTimer? _timer;
@@ -47,6 +47,7 @@ public sealed class ShinyHuntPage : ContentPage
         back.Clicked += async (_, _) => await Navigation.PopAsync();
         var header = new Grid
         {
+            SafeAreaEdges = SafeAreaEdges.None,
             BackgroundColor = ShinyUi.Bar,
             Padding = new Thickness(8, 34, 8, 8),
             ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(new GridLength(56)) },
@@ -83,6 +84,7 @@ public sealed class ShinyHuntPage : ContentPage
 
         var root = new Grid
         {
+            SafeAreaEdges = SafeAreaEdges.None,
             RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) },
         };
         root.Add(header);
