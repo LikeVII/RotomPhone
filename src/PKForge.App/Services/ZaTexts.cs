@@ -129,5 +129,13 @@ public static class ZaTexts
         [998] = "Son souffle glacial peut solidifier la lave en un instant. Il s’en sert pour geler ses ennemis, puis les fait voler en éclats d’un coup de queue.", // Glaivodo
         [999] = "Ce Pokémon vit caché dans un coffre robuste qui lui octroie une solide défense, mais dont le poids gêne ses déplacements.", // Mordudor
         [1000] = "Ce Pokémon aime les lieux animés. Il arrive de croiser des Gromago sauvages vivant au beau milieu de la ville.", // Gromago
+        [978] = "Ce Pokémon très intelligent sait évaluer les situations en combat. S'il en conclut qu'il n'a pas l'avantage, il s'enfuit à toute allure.", // Nigirigon
+        [396] = "Ces Pokémon agissent à l'unisson, en grandes volées. Malgré leur petit gabarit, ils battent des ailes très vigoureusement.", // Étourmi
+        [397] = "Ce Pokémon peuple les prés et les forêts. Lorsque deux volées d'Étourvol se croisent, elles se disputent le territoire.", // Étourvol
+        [932] = "Ce Pokémon laisse des grains de sel dans son sillage. Cette trace est depuis longtemps surnommée « route du sel ».", // Selutin
+        [933] = "Ce Pokémon a une mauvaise mémoire. Il oublie non seulement les proies qu'il a recouvertes de sel, mais parfois même les ordres qu'il reçoit.", // Amassel
+        [316] = "Son corps est principalement composé d'un estomac dont les sucs digestifs dissolvent instantanément tout ce qu'il avale.", // Gloupti
+        [317] = "Il avale tout en une bouchée. Ses pores sécrètent un fluide extrêmement toxique dont il asperge ses ennemis.", // Avaltout
+        [849] = "Lorsqu'il gratte l'excroissance sur son torse pour produire de l'électricité, on peut entendre un son similaire à celui d'une guitare.", // Salarsen
     };
 }
