@@ -6,7 +6,9 @@ public static class ZaTexts
     public static readonly Dictionary<int, string> French = new()
     {
         [39] = "Quand on le regarde droit dans ses grands yeux ronds, il entonne un chant apaisant qui provoque un sommeil irrésistible.", // Rondoudou
+        [40] = "Leur fourrure est si douce que quand deux Grodoudou se blottissent l’un contre l’autre, ils ne veulent plus se séparer.", // Grodoudou
         [41] = "Il dort dans des grottes pendant la journée. Comme il n’a pas d’yeux, il vole en se repérant grâce à ses ultrasons.", // Nosferapti
+        [42] = "Ce Pokémon mord ses victimes pour se gorger de leur sang. Ses crocs sont capables de percer les peaux les plus coriaces.", // Nosferalto
         [52] = "Il adore tout ce qui brille, particulièrement les pièces de monnaie qu’il ramasse et conserve dans une cachette secrète.", // Miaouss
         [53] = "Souvent perçu comme l’incarnation de l’élégance, ce Pokémon est très admiré. Toutefois, il n’hésite pas à griffer à la moindre contrariété.", // Persian
         [56] = "Ces Pokémon sont toujours en colère. Quand ils repèrent une proie adéquate, ils forment un groupe pour l’attaquer.", // Férosinge
@@ -17,6 +19,7 @@ public static class ZaTexts
         [122] = "Grâce à un mystérieux pouvoir qui émane de ses doigts, il peut créer un mur invisible en solidifiant l’air autour de lui.", // M. Mime
         [137] = "Ce Pokémon artificiel a été créé grâce à la recherche scientifique. Son programme ne lui permet d'exécuter que des opérations basiques.", // Porygon
         [169] = "Ses crocs sont si acérés que ses proies ne sentent rien quand il les mord. Il peut leur sucer le sang dans l’obscurité sans qu’elles s’en aperçoivent.", // Nostenfer
+        [174] = "Il s’entraîne dur pour maîtriser le chant. Même quand il dort, il continue de faire des gammes dans ses rêves.", // Toudoudou
         [211] = "Pour projeter ses épines empoisonnées, il gonfle son corps brusquement en avalant 10 litres d'eau d'une traite.", // Qwilfish
         [233] = "Cette mise à jour de Porygon a été conçue grâce aux dernières technologies de l’époque, dans le cadre d’un projet de développement de la planète.", // Porygon2
         [252] = "Il grimpe sur les murs avec une grande agilité. Ses queues lui permettent de mesurer l'humidité et de prédire ainsi le temps qu'il fera le lendemain.", // Arcko
@@ -81,6 +84,8 @@ public static class ZaTexts
         [807] = "Il envoie des décharges électriques avec les coussinets de ses pattes. Quand il court, des éclairs jaillissent et le tonnerre gronde.", // Zeraora
         [808] = "Ce Pokémon fait fondre le fer et les autres métaux contenus dans le sol pour les intégrer à son corps composé d'acier fondu.", // Meltan
         [809] = "Autrefois vénéré pour son aptitude à produire du fer, ce Pokémon a mystérieusement ressuscité après 3 000 ans.", // Melmetal
+        [821] = "Ce Pokémon brave affronte même les adversaires les plus redoutables. Il devient plus fort à mesure qu’il subit des défaites.", // Minisange
+        [822] = "Il est assez intelligent pour se servir d’outils. Avec ses serres, il peut par exemple lancer des pierres ou enrouler une corde autour d’un ennemi.", // Bleuseille
         [823] = "Ses ailes, désormais en acier, sont devenues si résistantes qu’il ne craint plus les attaques quand il vole vigoureusement.", // Corvaillus
         [827] = "Il dérobe la nourriture des Pokémon et des êtres humains, puis s’enfuit et efface ses traces de pas avec sa queue pour semer ses poursuivants.", // Goupilou
         [828] = "En marquant ses proies avec son odeur, il peut les suivre à la trace et déterminer où se trouve leur tanière.", // Roublenard
@@ -95,10 +100,13 @@ public static class ZaTexts
         [877] = "Il a toujours un petit creux. Il grignote les graines qu’il a mises dans ses sortes de poches pour produire de l’électricité.", // Morpeko
         [900] = "Ses haches de pierre s’ébrèchent à mesure qu’il mène des combats violents, mais cela contribue à les rendre de plus en plus tranchantes.", // Hachécateur
         [904] = "Les épines empoisonnées de ce Pokémon se sont allongées et épaissies. Elles attaquent tout ce qui bouge, indépendamment de sa volonté.", // Qwilpik
+        [926] = "Ce Pokémon cultive de la levure dans son corps. Depuis très longtemps, il cohabite avec les êtres humains et les aide à cuisiner.", // Pâtachiot
+        [927] = "Le parfum délicieux de son corps provoque chez ses adversaires une faim irrésistible qui diminue leur volonté et leur endurance.", // Briochien
         [931] = "Ces Pokémon se regroupent selon leur couleur. Le plumage vert est le plus fréquent, car il est déterminé par un gène dominant.", // Tapatoès
         [934] = "Le sel que l’on peut extraire du corps des Gigansel possède des propriétés curatives et s’avère utile pour rester en bonne santé.", // Gigansel
         [935] = "Depuis très longtemps, les êtres humains apprécient ce Pokémon pour sa faculté à manipuler le feu.", // Charbambin
         [936] = "Bien qu’il ait juré fidélité à son Dresseur ou à sa Dresseuse, il s’entraîne seul et sans relâche pour apprendre à maîtriser son énergie Psy.", // Carmadura
+        [937] = "Il a juré fidélité à son Dresseur ou à sa Dresseuse, et n’hésitera pas à lacérer quiconque représente une menace.", // Malvalame
         [942] = "Ces Pokémon forment des meutes solidaires. Ils affichent un regard méchant pour intimider leurs adversaires.", // Grondogue
         [943] = "Malgré son apparence, il est d’un naturel gentil. Cependant, si sa famille est en danger, il est sans pitié et pourchasse la menace pour l’éliminer.", // Dogrino
         [944] = "Il se défend contre ses adversaires en utilisant sa salive toxique et ses incisives complètement disproportionnées par rapport à son petit corps.", // Gribouraigne
