@@ -23,6 +23,14 @@ public static class DexInfo
 
     public static async Task<DexDetail?> GetAsync(int species)
     {
+        var detail = await GetCoreAsync(species).ConfigureAwait(false);
+        if (detail is not null && ZaTexts.French.TryGetValue(species, out var text) && detail.Texts.TryGetValue("fr", out var fr) && !fr.ContainsKey("legends-za"))
+            fr["legends-za"] = text;
+        return detail;
+    }
+
+    private static async Task<DexDetail?> GetCoreAsync(int species)
+    {
         var cache = Path.Combine(Folder, $"{species}_v3.json");
         try
         {
