@@ -16,6 +16,7 @@ public sealed class ShinyHuntPage : ContentPage
     private readonly Grid _overlay = new() { SafeAreaEdges = SafeAreaEdges.None, IsVisible = false, BackgroundColor = Color.FromArgb("#C0000000") };
     private readonly Button[] _tabs = new Button[3];
     private readonly BoxView[] _tabLines = new BoxView[3];
+    private readonly Grid _header = new();
     private IDispatcherTimer? _timer;
     private int _tab;
     private readonly Grid _bar = new() { BackgroundColor = ShinyUi.Bar, Padding = new Thickness(0, 0, 0, 6) };
@@ -45,13 +46,13 @@ public sealed class ShinyHuntPage : ContentPage
             Padding = 0,
         };
         back.Clicked += async (_, _) => await Navigation.PopAsync();
-        var header = new Grid
-        {
-            SafeAreaEdges = SafeAreaEdges.None,
-            BackgroundColor = ShinyUi.Bar,
-            Padding = new Thickness(8, 34, 8, 8),
-            ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star), new ColumnDefinition(new GridLength(56)) },
-        };
+        var header = _header;
+        header.SafeAreaEdges = SafeAreaEdges.None;
+        header.BackgroundColor = ShinyUi.Bar;
+        header.Padding = new Thickness(8, 34, 8, 8);
+        header.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        header.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        header.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(56)));
         header.Add(back);
         Grid.SetColumn(_title, 1);
         header.Add(_title);
@@ -120,6 +121,7 @@ public sealed class ShinyHuntPage : ContentPage
     private void SelectTab(int index)
     {
         _tab = index;
+        _header.IsVisible = index != 0; // the counters draw their own title and bottom bar
         for (var i = 0; i < _tabs.Length; i++)
         {
             _tabs[i].TextColor = i == index ? ShinyUi.AccentText : ShinyUi.Muted;
