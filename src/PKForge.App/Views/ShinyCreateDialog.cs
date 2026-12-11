@@ -55,10 +55,13 @@ internal sealed class SpeciesCell : Border
     private readonly Label _number = ShinyUi.Txt("", 16, ShinyUi.AccentText);
     private readonly SpriteImage _image = new() { HeightRequest = 66, WidthRequest = 70, HorizontalOptions = LayoutOptions.End };
 
-    public SpeciesCell(ShinyHuntPage page, Action<int> picked, Func<int> selected)
+    private readonly Func<int, bool?> _available;
+
+    public SpeciesCell(ShinyHuntPage page, Action<int> picked, Func<int> selected, Func<int, bool?> available)
     {
         _page = page;
         _selected = selected;
+        _available = available;
         StrokeThickness = 0;
         StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 };
         Padding = new Thickness(18, 6, 12, 6);
@@ -81,6 +84,13 @@ internal sealed class SpeciesCell : Border
         base.OnBindingContextChanged();
         if (BindingContext is not SpeciesRow row) return;
         _name.Text = row.Name.ToUpperInvariant();
+        // Green: the Pokémon exists in the chosen game; red: it cannot be met there.
+        _name.TextColor = _available(row.Id) switch
+        {
+            true => Color.FromArgb("#7ee08f"),
+            false => Color.FromArgb("#ff7b7b"),
+            _ => ShinyUi.AccentText,
+        };
         _number.Text = $"#{row.Id:000}";
         BackgroundColor = row.Id == _selected() ? Color.FromArgb("#3b3f66") : ShinyUi.Card;
         _image.ShowShiny(_page.Sprites, row.Id);
@@ -147,8 +157,9 @@ internal sealed class ShinyCreateDialog : ContentView
     private Dictionary<string, int> _choices = new();
     private bool _byName;
 
-    private static readonly string[] Titles = ["CHOISIR UN POKÉMON", "CHOISIR UN JEU", "CHOISIR UNE MÉTHODE", "RÉGLAGES"];
-    private static readonly string[] Glyphs = ["◉", "▣", "◈", "⚙"];
+    // The order of the description: the game first, then the Pokémon (green or red for that game), the method, the settings.
+    private static readonly string[] Titles = ["CHOISIR UN JEU", "CHOISIR UN POKÉMON", "CHOISIR UNE MÉTHODE", "RÉGLAGES"];
+    private static readonly string[] Glyphs = ["▣", "◉", "◈", "⚙"];
 
     public ShinyCreateDialog(ShinyHuntPage page, Hunt? editing, Action done)
     {
@@ -252,6 +263,14 @@ internal sealed class ShinyCreateDialog : ContentView
         ShowTab(editing is null ? 0 : 3);
     }
 
+    /// <summary>Whether the Pokémon exists in the chosen game; null while no game is chosen.</summary>
+    private bool? AvailableInGame(int species)
+    {
+        if (Game is not { } game) return null;
+        try { return GameData.GetPersonal(game.Icon).IsPresentInGame((ushort)species, 0); }
+        catch (Exception) { return null; }
+    }
+
     private HuntGame? Game => _gameId is null ? null : ShinyOdds.Game(_gameId);
 
     private HuntMethod? Method => Game is { } game && _methodId is not null ? ShinyOdds.Method(game, _methodId) : null;
@@ -264,8 +283,8 @@ internal sealed class ShinyCreateDialog : ContentView
         _title.Text = Titles[index];
         _content.Content = index switch
         {
-            0 => BuildSpecies(),
-            1 => BuildGames(),
+            0 => BuildGames(),
+            1 => BuildSpecies(),
             2 => BuildMethods(),
             _ => BuildSettings(),
         };
@@ -288,7 +307,7 @@ internal sealed class ShinyCreateDialog : ContentView
         var list = new CollectionView
         {
             SelectionMode = SelectionMode.None,
-            ItemTemplate = new DataTemplate(() => new SpeciesCell(_page, PickSpecies, () => _speciesId)),
+            ItemTemplate = new DataTemplate(() => new SpeciesCell(_page, PickSpecies, () => _speciesId, AvailableInGame)),
             ItemsSource = SpeciesList(""),
             Margin = new Thickness(18, 0),
         };
@@ -338,7 +357,7 @@ internal sealed class ShinyCreateDialog : ContentView
     private void PickSpecies(int id)
     {
         _speciesId = id;
-        ShowTab(_gameId is null ? 1 : 0);
+        ShowTab(_gameId is null ? 0 : _methodId is null ? 2 : 1);
     }
 
     // ── Game ─────────────────────────────────────────────────────────────────
@@ -395,7 +414,7 @@ internal sealed class ShinyCreateDialog : ContentView
             _choices = new();
         }
         if (game is not null && !game.HasCharm) _charm = false;
-        ShowTab(_methodId is null ? 2 : 1);
+        ShowTab(_speciesId == 0 ? 1 : _methodId is null ? 2 : 0);
     }
 
     // ── Method ───────────────────────────────────────────────────────────────

@@ -428,9 +428,21 @@ internal sealed class HuntCard : DesignCanvas
 
     private async Task EditDraftAsync()
     {
-        var choice = await _page.ChooseAsync("Détails du chromatique", "Surnom", "Poké Ball", "Description");
+        var choice = await _page.ChooseAsync("Modifier les informations", "Jeu et méthode", "Temps total", "Rencontres", "Surnom", "Poké Ball", "Description");
         switch (choice)
         {
+            case "Jeu et méthode":
+                HideAll();
+                _page.ShowCreate(_hunt);
+                break;
+            case "Temps total":
+                await AdjustTimerAsync();
+                ShowCaught();
+                break;
+            case "Rencontres":
+                await AdjustEncountersAsync();
+                ShowCaught();
+                break;
             case "Surnom":
                 var name = await _page.AskAsync("Surnom", "Comment s'appelle ce chromatique ?", _draftName, false);
                 if (!string.IsNullOrWhiteSpace(name)) _draftName = name.Trim();
