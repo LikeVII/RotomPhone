@@ -71,8 +71,7 @@ internal class DesignCanvas : AbsoluteLayout
 
     private void Apply(View view, Rect box, double font)
     {
-        SetLayoutBounds(view, new Rect(box.X * _scale, box.Y * _scale, box.Width * _scale, box.Height * _scale));
-        SetLayoutFlags(view, AbsoluteLayoutFlags.None);
+        SetLayoutBounds((BindableObject)view, new Rect(box.X * _scale, box.Y * _scale, box.Width * _scale, box.Height * _scale));
         if (font > 0 && view is Label label) label.FontSize = font * _scale;
     }
 }
