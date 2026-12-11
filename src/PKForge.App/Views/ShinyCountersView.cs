@@ -12,6 +12,8 @@ public sealed class ShinyCountersView : ContentView
     private readonly BoxView _spacer = new() { Color = Colors.Transparent };
     private readonly List<HuntCard> _cards = [];
     private int _sort;
+    private readonly Label _sortHint;
+    private int _sortHintToken;
 
     private static readonly string[] SortNames = ["Plus récentes d'abord", "Par nom", "Par rencontres"];
 
@@ -32,13 +34,11 @@ public sealed class ShinyCountersView : ContentView
         bar.Place(ShinyArt.Of("shiny_icon_camera.png"), 667, 45, 74, 67);
         bar.Place(ShinyArt.Of("shiny_icon_guide.png"), 888, 45, 67, 67);
         bar.Tap(95, 25, 120, 120, () => _page.ShowCreate(null));
-        bar.Tap(305, 25, 125, 120, async () =>
+        bar.Tap(305, 25, 125, 120, () =>
         {
-            var choice = await _page.ChooseAsync("Trier les chasses", SortNames);
-            var index = choice is null ? -1 : Array.IndexOf(SortNames, choice);
-            if (index < 0) return;
-            _sort = index;
+            _sort = (_sort + 1) % SortNames.Length;
             Rebuild();
+            ShowSortName();
         });
         bar.Tap(640, 25, 125, 120, async () => await _page.NoticeAsync("Compteur automatique", "Le comptage automatique par caméra arrive bientôt."));
         bar.Tap(860, 25, 125, 120, async () => await _page.NoticeAsync("Guide Shiny Hunting", "Le guide arrive bientôt."));
@@ -47,12 +47,24 @@ public sealed class ShinyCountersView : ContentView
         var root = new Grid
         {
             SafeAreaEdges = SafeAreaEdges.None,
-            Background = new LinearGradientBrush(
-                new GradientStopCollection { new GradientStop(Color.FromArgb("#2f86ad"), 0f), new GradientStop(Color.FromArgb("#2a5f99"), 1f) },
-                new Point(0, 0), new Point(0, 1)),
         };
+        _sortHint = new Label
+        {
+            FontFamily = ShinyUi.FontName,
+            FontSize = 17,
+            TextColor = Colors.White,
+            BackgroundColor = Color.FromArgb("#B0101830"),
+            Padding = new Thickness(16, 7),
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.End,
+            Margin = new Thickness(0, 0, 0, 120),
+            IsVisible = false,
+            InputTransparent = true,
+        };
+        root.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("shiny/shiny_counter_background.webp").GetAwaiter().GetResult()), Aspect = Aspect.AspectFill, InputTransparent = true });
         root.Add(scroll);
         root.Add(bar);
+        root.Add(_sortHint);
         root.SizeChanged += (_, _) =>
         {
             if (root.Width <= 0) return;
@@ -62,6 +74,15 @@ public sealed class ShinyCountersView : ContentView
         };
         SafeAreaEdges = SafeAreaEdges.None;
         Content = root;
+    }
+
+    /// <summary>Tells which sort is now used, for a moment.</summary>
+    private void ShowSortName()
+    {
+        _sortHint.Text = "Tri : " + SortNames[_sort];
+        _sortHint.IsVisible = true;
+        var token = ++_sortHintToken;
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(1600), () => { if (token == _sortHintToken) _sortHint.IsVisible = false; });
     }
 
     public void Rebuild()
@@ -133,19 +154,22 @@ internal sealed class HuntCard : DesignCanvas
         _total = Text("", 0, 86, 899, 58, 40);
         _session = Text("", 0, 143, 899, 58, 40);
 
-        Place(_mon, 251, 236, 392, 364);
+        Place(_mon, 200, 190, 500, 450);
         var count = new TapGestureRecognizer();
         count.Tapped += (_, _) => CountOne();
         _mon.GestureRecognizers.Add(count);
 
-        _count = Text("0", 253, 655, 392, 92, 72, bold: true);
+        _count = Text("0", 253, 653, 392, 88, 62, bold: true);
+        _count.LineBreakMode = LineBreakMode.NoWrap;
 
         // The six figures of the card: base rate, charm rolls, method rolls / current rate, chain maximum, chance so far.
         double[] left = [733, 839, 957];
         for (var i = 0; i < 3; i++)
         {
-            _stats[i] = Text("", 12, left[i], 250, 100, 30);
-            _stats[i + 3] = Text("", 649, left[i], 240, 100, 30);
+            _stats[i] = Text("", 6, left[i], 266, 100, 24);
+            _stats[i + 3] = Text("", 630, left[i], 266, 100, 24);
+            _stats[i].LineBreakMode = LineBreakMode.WordWrap;
+            _stats[i + 3].LineBreakMode = LineBreakMode.WordWrap;
         }
         Tap(0, 727, 275, 328, ShowOdds);
         Tap(624, 727, 275, 328, ShowOdds);
@@ -425,7 +449,6 @@ internal sealed class HuntCard : DesignCanvas
     private async Task CatchAsync()
     {
         _page.Store.Catch(_hunt, string.IsNullOrWhiteSpace(_draftName) ? _hunt.Name : _draftName, _draftBall, _draftDescription);
-        await _page.NoticeAsync("Félicitations !", $"{_draftName} est dans ta collection de chromatiques.");
         _changed();
     }
 

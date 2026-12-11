@@ -151,7 +151,7 @@ public sealed class ShinyHuntPage : ContentPage
         base.OnAppearing();
         RefreshAll();
         _timer = Dispatcher.CreateTimer();
-        _timer.Interval = TimeSpan.FromSeconds(1);
+        _timer.Interval = TimeSpan.FromMilliseconds(250);
         _timer.Tick += OnTick;
         _timer.Start();
     }
