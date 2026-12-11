@@ -1,84 +1,95 @@
+using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Services;
 
 namespace PKForge.App.Views;
 
-/// <summary>The list of hunts in progress, with search, sort and the button that starts a new one.</summary>
+/// <summary>The list of hunts in progress, drawn as in the design: a sparkle background, big cards and a floating bar at the bottom.</summary>
 public sealed class ShinyCountersView : ContentView
 {
     private readonly ShinyHuntPage _page;
-    private readonly VerticalStackLayout _list = new() { Spacing = 18, Padding = new Thickness(16, 6, 16, 28) };
-    private readonly Entry _search;
+    private readonly VerticalStackLayout _list = new() { Spacing = 44 };
+    private readonly Grid _host = new();
+    private readonly BoxView _spacer = new() { Color = Colors.Transparent };
     private readonly List<HuntCard> _cards = [];
     private int _sort;
+    private readonly Label _sortHint;
+    private int _sortHintToken;
 
     private static readonly string[] SortNames = ["Plus récentes d'abord", "Par nom", "Par rencontres"];
 
     public ShinyCountersView(ShinyHuntPage page)
     {
         _page = page;
-        _search = new Entry
+        var title = new DesignCanvas(1080, 219);
+        title.Text("Compteur", 0, 78, 1080, 110, 62, bold: true);
+
+        _host.Add(_list);
+        var column = new VerticalStackLayout { SafeAreaEdges = SafeAreaEdges.None, Children = { title, _host, _spacer } };
+        var scroll = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = column };
+
+        var bar = new DesignCanvas(1080, 213) { VerticalOptions = LayoutOptions.End, InputTransparent = true, CascadeInputTransparent = false };
+        bar.Place(ShinyArt.Of("shiny_counter_bar.webp"), 61, 0, 958, 157);
+        bar.Place(ShinyArt.Of("shiny_icon_plus.png"), 128, 57, 53, 53);
+        bar.Place(ShinyArt.Of("shiny_icon_sort.png"), 341, 57, 55, 53);
+        bar.Place(ShinyArt.Of("shiny_icon_camera.png"), 667, 45, 74, 67);
+        bar.Place(ShinyArt.Of("shiny_icon_guide.png"), 888, 45, 67, 67);
+        bar.Tap(95, 25, 120, 120, () => _page.ShowCreate(null));
+        bar.Tap(305, 25, 125, 120, () =>
         {
-            Placeholder = "Rechercher…",
-            FontFamily = ShinyUi.FontName,
-            TextColor = Colors.White,
-            PlaceholderColor = ShinyUi.Muted,
-            BackgroundColor = Colors.Transparent,
-            VerticalOptions = LayoutOptions.Center,
-        };
-        _search.TextChanged += (_, _) => Rebuild();
-        var searchBox = new Border
-        {
-            Stroke = ShinyUi.Accent,
-            StrokeThickness = 2,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 23 },
-            Padding = new Thickness(14, 0),
-            HeightRequest = 46,
-            Content = _search,
-        };
-        var sort = ShinyUi.Round("⇅");
-        sort.Clicked += async (_, _) =>
-        {
-            var choice = await _page.ChooseAsync("Trier les chasses", SortNames);
-            var index = choice is null ? -1 : Array.IndexOf(SortNames, choice);
-            if (index < 0) return;
-            _sort = index;
+            _sort = (_sort + 1) % SortNames.Length;
             Rebuild();
-        };
-        var add = ShinyUi.Round("+");
-        add.Clicked += (_, _) => _page.ShowCreate(null);
+            ShowSortName();
+        });
+        bar.Tap(640, 25, 125, 120, async () => await _page.NoticeAsync("Compteur automatique", "Le comptage automatique par caméra arrive bientôt."));
+        bar.Tap(860, 25, 125, 120, async () => await _page.NoticeAsync("Guide Shiny Hunting", "Le guide arrive bientôt."));
+        bar.Tap(470, 0, 140, 157, async () => await _page.Navigation.PopAsync());
 
-        var tools = new Grid
+        var root = new Grid
         {
-            Padding = new Thickness(16, 12, 16, 10),
-            ColumnSpacing = 10,
-            ColumnDefinitions =
-            {
-                new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star),
-            },
+            SafeAreaEdges = SafeAreaEdges.None,
         };
-        tools.Add(sort);
-        Grid.SetColumn(add, 1);
-        tools.Add(add);
-        Grid.SetColumn(searchBox, 2);
-        tools.Add(searchBox);
-
-        var root = new Grid { SafeAreaEdges = SafeAreaEdges.None, RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
-        root.Add(tools);
-        var scroll = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = _list };
-        Grid.SetRow(scroll, 1);
+        _sortHint = new Label
+        {
+            FontFamily = ShinyUi.FontName,
+            FontSize = 17,
+            TextColor = Colors.White,
+            BackgroundColor = Color.FromArgb("#B0101830"),
+            Padding = new Thickness(16, 7),
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.End,
+            Margin = new Thickness(0, 0, 0, 120),
+            IsVisible = false,
+            InputTransparent = true,
+        };
+        root.Add(new Image { Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("shiny/shiny_counter_background.webp").GetAwaiter().GetResult()), Aspect = Aspect.AspectFill, InputTransparent = true });
         root.Add(scroll);
+        root.Add(bar);
+        root.Add(_sortHint);
+        root.SizeChanged += (_, _) =>
+        {
+            if (root.Width <= 0) return;
+            var k = root.Width / 1080;
+            _host.Padding = new Thickness(91 * k, 0);
+            _spacer.HeightRequest = 260 * k;
+        };
         SafeAreaEdges = SafeAreaEdges.None;
         Content = root;
+    }
+
+    /// <summary>Tells which sort is now used, for a moment.</summary>
+    private void ShowSortName()
+    {
+        _sortHint.Text = "Tri : " + SortNames[_sort];
+        _sortHint.IsVisible = true;
+        var token = ++_sortHintToken;
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(1600), () => { if (token == _sortHintToken) _sortHint.IsVisible = false; });
     }
 
     public void Rebuild()
     {
         _list.Children.Clear();
         _cards.Clear();
-        var query = _search.Text?.Trim() ?? "";
         IEnumerable<Hunt> hunts = _page.Store.Hunts;
-        if (query.Length > 0)
-            hunts = hunts.Where(h => h.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase));
         hunts = _sort switch
         {
             1 => hunts.OrderBy(h => h.Name, StringComparer.CurrentCultureIgnoreCase),
@@ -92,9 +103,7 @@ public sealed class ShinyCountersView : ContentView
             _list.Add(card);
         }
         if (_cards.Count == 0)
-            _list.Add(ShinyUi.Txt(_page.Store.Hunts.Count == 0
-                ? "Aucune chasse pour le moment. Touche + pour en commencer une."
-                : "Aucune chasse ne correspond à la recherche.", 17, ShinyUi.Muted, align: TextAlignment.Center));
+            _list.Add(ShinyUi.Txt("Aucune chasse pour le moment. Touche + pour en commencer une.", 19, Colors.White, align: TextAlignment.Center));
     }
 
     /// <summary>Once a second: the running timers.</summary>
@@ -104,130 +113,99 @@ public sealed class ShinyCountersView : ContentView
     }
 }
 
-/// <summary>One counter: the Pokémon, its count, timers, play/pause and the panels (odds, caught, settings).</summary>
-internal sealed class HuntCard : ContentView
+/// <summary>One counter, laid out in the units of the 899 x 1055 card of the design.</summary>
+internal sealed class HuntCard : DesignCanvas
 {
     private readonly ShinyHuntPage _page;
     private readonly Hunt _hunt;
     private readonly Action _changed;
-    private readonly Label _title = ShinyUi.Txt("", 34, bold: true);
-    private readonly Label _total = ShinyUi.Txt("", 19);
-    private readonly Label _session = ShinyUi.Txt("", 19);
-    private readonly Label _count = ShinyUi.Txt("0", 64, bold: true, align: TextAlignment.Center);
-    private readonly Label _status = ShinyUi.Txt("", 15, ShinyUi.Muted, align: TextAlignment.Center);
-    private readonly SpriteImage _mon = new() { HeightRequest = 200, HorizontalOptions = LayoutOptions.Center };
-    private readonly Button _play;
-    private readonly VerticalStackLayout _panel = new() { Spacing = 10, Padding = new Thickness(20, 16), BackgroundColor = ShinyUi.Panel, IsVisible = false };
+    private readonly Label _title;
+    private readonly Label _total;
+    private readonly Label _session;
+    private readonly Label _count;
+    private readonly Label[] _stats = new Label[6];
+    private readonly SpriteImage _mon = new();
+    private readonly Image _play = ShinyArt.Of("shiny_counter_play.png");
+    private readonly Image _pause = ShinyArt.Of("shiny_counter_pause.png");
+    private readonly VerticalStackLayout _panel = new() { Spacing = 10, Padding = new Thickness(26, 22) };
+    private readonly Border _oddsBox;
+    private readonly List<View> _settingsViews = [];
+    private readonly List<View> _foundViews = [];
+    private Label _gameValue = null!;
+    private Label _methodValue = null!;
+    private Label _foundName = null!;
+    private Label _foundCount = null!;
+    private Label _foundTime = null!;
+    private bool _oddsOpen;
 
     // What the player may change before the shiny is saved to the collection.
     private string _draftName = "";
     private int _draftBall = 4;
     private string _draftDescription = "";
 
-    public HuntCard(ShinyHuntPage page, Hunt hunt, Action changed)
+    public HuntCard(ShinyHuntPage page, Hunt hunt, Action changed) : base(899, 1055)
     {
         _page = page;
         _hunt = hunt;
         _changed = changed;
 
-        var menu = new Button
-        {
-            Text = "⋮",
-            FontSize = 26,
-            TextColor = Colors.White,
-            BackgroundColor = Colors.Transparent,
-            WidthRequest = 48,
-            HeightRequest = 48,
-            Padding = 0,
-            VerticalOptions = LayoutOptions.Start,
-        };
-        menu.Clicked += (_, _) => ShowSettings();
-        var names = new VerticalStackLayout { Spacing = 2, Children = { _title, _total, _session } };
-        var header = new Grid
-        {
-            Padding = new Thickness(18, 8, 6, 0),
-            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
-        };
-        header.Add(names);
-        Grid.SetColumn(menu, 1);
-        header.Add(menu);
+        Place(ShinyArt.Of("shiny_counter_card.webp"), 0, 0, 899, 1055);
+        _title = Text("", 0, 12, 899, 86, 62, bold: true);
+        _total = Text("", 0, 86, 899, 58, 40);
+        _session = Text("", 0, 143, 899, 58, 40);
 
-        var plaque = new Border
-        {
-            BackgroundColor = Colors.Black,
-            Stroke = ShinyUi.Gold,
-            StrokeThickness = 3,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
-            Padding = new Thickness(40, 0),
-            HorizontalOptions = LayoutOptions.Center,
-            Content = _count,
-        };
-        var reset = ShinyUi.Round("↺", 34, color: Colors.White);
-        reset.BorderWidth = 0;
-        reset.Clicked += async (_, _) => await ResetAsync();
-        var plaqueRow = new Grid
-        {
-            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) },
-        };
-        Grid.SetColumn(plaque, 1);
-        plaqueRow.Add(plaque);
-        Grid.SetColumn(reset, 2);
-        reset.HorizontalOptions = LayoutOptions.Start;
-        reset.VerticalOptions = LayoutOptions.End;
-        plaqueRow.Add(reset);
+        Place(_mon, 200, 190, 500, 450);
+        var count = new TapGestureRecognizer();
+        count.Tapped += (_, _) => CountOne();
+        _mon.GestureRecognizers.Add(count);
 
-        var tapArea = new VerticalStackLayout { Spacing = 4, Children = { _mon } };
-        var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => CountOne();
-        tapArea.GestureRecognizers.Add(tap);
+        _count = Text("0", 253, 653, 392, 88, 62, bold: true);
+        _count.LineBreakMode = LineBreakMode.NoWrap;
 
-        var odds = ShinyUi.Round("∿", 44, color: Colors.White);
-        odds.BorderWidth = 0;
-        odds.Clicked += (_, _) => ShowOdds();
-        _play = new Button
+        // The six figures of the card: base rate, charm rolls, method rolls / current rate, chain maximum, chance so far.
+        double[] left = [733, 839, 957];
+        for (var i = 0; i < 3; i++)
         {
-            Text = "▶",
-            FontSize = 24,
-            TextColor = Colors.Black,
-            BackgroundColor = Colors.White,
-            CornerRadius = 28,
-            WidthRequest = 56,
-            HeightRequest = 56,
-            Padding = 0,
-            HorizontalOptions = LayoutOptions.Center,
-        };
-        _play.Clicked += (_, _) => TogglePlay();
-        var caught = ShinyUi.Round("◎", 44, color: Colors.White);
-        caught.BorderWidth = 0;
-        caught.Clicked += (_, _) => ShowCaught();
-        var actions = new Grid
-        {
-            Padding = new Thickness(18, 6, 18, 14),
-            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) },
-        };
-        odds.HorizontalOptions = LayoutOptions.Start;
-        caught.HorizontalOptions = LayoutOptions.End;
-        actions.Add(odds);
-        Grid.SetColumn(_play, 1);
-        actions.Add(_play);
-        Grid.SetColumn(caught, 2);
-        actions.Add(caught);
+            _stats[i] = Text("", 6, left[i], 266, 100, 24);
+            _stats[i + 3] = Text("", 630, left[i], 266, 100, 24);
+            _stats[i].LineBreakMode = LineBreakMode.WordWrap;
+            _stats[i + 3].LineBreakMode = LineBreakMode.WordWrap;
+        }
+        Tap(0, 727, 275, 328, ShowOdds);
+        Tap(624, 727, 275, 328, ShowOdds);
 
-        var column = new VerticalStackLayout
+        Place(_play, 384.5, 791, 130, 130);
+        Place(_pause, 384.5, 791, 130, 130);
+        var toggle = new TapGestureRecognizer();
+        toggle.Tapped += (_, _) => TogglePlay();
+        _play.GestureRecognizers.Add(toggle);
+        var toggle2 = new TapGestureRecognizer();
+        toggle2.Tapped += (_, _) => TogglePlay();
+        _pause.GestureRecognizers.Add(toggle2);
+
+        var sparkle = Place(ShinyArt.Of("shiny_counter_sparkle.png"), 400, 957, 91, 91);
+        var found = new TapGestureRecognizer();
+        found.Tapped += (_, _) => ShowCaught();
+        sparkle.GestureRecognizers.Add(found);
+
+        Tap(800, 30, 90, 110, ShowSettings);
+
+        BuildSettings();
+        BuildFound();
+
+        _oddsBox = new Border
         {
-            Spacing = 4,
-            Children = { header, tapArea, plaqueRow, _status, _panel, actions },
-        };
-        Content = new Border
-        {
-            BackgroundColor = ShinyUi.Card,
+            IsVisible = false,
             StrokeThickness = 0,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 24 },
-            Content = column,
+            StrokeShape = new RoundRectangle { CornerRadius = 36 },
+            Background = new LinearGradientBrush(
+                new GradientStopCollection { new GradientStop(Color.FromArgb("#3a2d63"), 0f), new GradientStop(Color.FromArgb("#27526f"), 1f) },
+                new Point(0, 0), new Point(1, 1)),
+            Content = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = _panel },
         };
+        Place(_oddsBox, 0, 0, 899, 1055);
 
-        var look = _hunt.Species;
-        _mon.ShowShiny(_page.Sprites, look);
+        _mon.ShowShiny(_page.Sprites, _hunt.Species);
         Refresh();
     }
 
@@ -239,16 +217,27 @@ internal sealed class HuntCard : ContentView
     {
         _title.Text = _hunt.Name;
         _count.Text = _hunt.Encounters.ToString();
-        _play.Text = _hunt.Running ? "⏸" : "▶";
-        _status.Text = _hunt.Running
-            ? "en cours · touche le Pokémon pour compter"
-            : _hunt.TotalMs > 0 ? "en pause" : "appuie sur lecture pour commencer";
+        _play.IsVisible = !_hunt.Running;
+        _pause.IsVisible = _hunt.Running;
+        UpdateStats();
         Tick();
         // The odds panel follows the count while it is open (a chain grows with every encounter).
-        if (_oddsOpen && _panel.IsVisible) ShowOdds();
+        if (_oddsOpen && _oddsBox.IsVisible) ShowOdds();
     }
 
-    private bool _oddsOpen;
+    private void UpdateStats()
+    {
+        foreach (var label in _stats) label.Text = "";
+        if (Game is not { } game || Method is not { } method) return;
+        var odds = ShinyOdds.Compute(game, method, _hunt.Charm, _hunt.Choices, _hunt.Encounters);
+        _stats[0].Text = $"Taux de base\n{odds.Base}";
+        _stats[1].Text = $"Relance du charme\nchroma {(odds.Fixed ? "—" : "+" + odds.CharmRolls)}";
+        _stats[2].Text = $"Relance de la méthode\n{(odds.Fixed ? "—" : "+" + odds.MethodRolls)}";
+        _stats[3].Text = $"Taux actuel\n{odds.Current}";
+        if (ShinyOdds.Grows(method))
+            _stats[4].Text = $"Taux maximum de la\nchaîne {ShinyOdds.Compute(game, method, _hunt.Charm, _hunt.Choices, 100000).Current}";
+        _stats[5].Text = $"Chances à ce jour\n{ShinyOdds.ChanceAfter(game, method, _hunt.Charm, _hunt.Choices, _hunt.Encounters):0.#} %";
+    }
 
     public void Tick()
     {
@@ -287,9 +276,74 @@ internal sealed class HuntCard : ContentView
 
     // ── Panels ───────────────────────────────────────────────────────────────
 
-    private void OpenPanel(string title)
+    private void HideAll()
     {
         _oddsOpen = false;
+        _oddsBox.IsVisible = false;
+        foreach (var view in _settingsViews) view.IsVisible = false;
+        foreach (var view in _foundViews) view.IsVisible = false;
+    }
+
+    private void BuildSettings()
+    {
+        void Add(View view) { view.IsVisible = false; _settingsViews.Add(view); }
+        Add(Place(ShinyArt.Of("shiny_counter_settings_panel.webp"), 0, 0, 899, 588));
+        Add(Text("Paramètres de la chasse", 0, 10, 899, 64, 36));
+        Add(Text("Jeu", 39, 45, 270, 60, 30));
+        Add(Text("Méthode", 39, 95, 270, 60, 30));
+        _gameValue = Text("", 590, 45, 270, 60, 30);
+        _methodValue = Text("", 590, 95, 270, 60, 30);
+        Add(_gameValue);
+        Add(_methodValue);
+        Add(Text("Ajuster l'incrément", 174, 180, 561, 76, 34));
+        Add(Text("Ajuster le minuteur", 174, 269, 561, 76, 34));
+        Add(Text("Ajuster les rencontres", 174, 361, 561, 76, 34));
+        // Invisible buttons over the drawing: the pink bars, the icons and the cross.
+        Tap(174, 180, 561, 76, async () => await AdjustIncrementAsync(), Add);
+        Tap(174, 269, 561, 76, async () => await AdjustTimerAsync(), Add);
+        Tap(174, 361, 561, 76, async () => await AdjustEncountersAsync(), Add);
+        Tap(75, 495, 70, 70, async () => { await ResetAsync(); }, Add);
+        Tap(140, 495, 85, 70, async () => await _page.Navigation.PushAsync(new PokedexEntryPage(DexCatalog.All, Math.Max(0, _hunt.Species - 1))), Add);
+        Tap(775, 495, 85, 70, async () => await DeleteAsync(), Add);
+        Tap(810, 25, 75, 75, HideAll, Add);
+        Tap(39, 45, 820, 110, () => _page.ShowCreate(_hunt), Add);
+    }
+
+    private void BuildFound()
+    {
+        void Add(View view) { view.IsVisible = false; _foundViews.Add(view); }
+        Add(Place(ShinyArt.Of("shiny_counter_found_panel.webp"), 0, 724, 899, 331));
+        Add(Text("Félicitations !", 0, 748, 899, 60, 40, bold: true));
+        Add(Text("Pokémon", 39, 811, 270, 50, 32));
+        Add(Text("Rencontres", 39, 869, 270, 50, 32));
+        Add(Text("Temps total", 39, 926, 270, 50, 32));
+        _foundName = Text("", 590, 811, 270, 50, 32);
+        _foundCount = Text("", 590, 869, 270, 50, 32);
+        _foundTime = Text("", 590, 926, 270, 50, 32);
+        Add(_foundName);
+        Add(_foundCount);
+        Add(_foundTime);
+        Tap(815, 730, 70, 60, HideAll, Add);
+        Tap(45, 960, 90, 90, async () => await EditDraftAsync(), Add);
+        Tap(745, 955, 110, 95, async () => await CatchAsync(), Add);
+    }
+
+    private void Tap(double x, double y, double w, double h, Func<Task> action, Action<View> register)
+    {
+        var area = new BoxView { Color = Colors.Transparent, IsVisible = false };
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += async (_, _) => await action();
+        area.GestureRecognizers.Add(tap);
+        Place(area, x, y, w, h);
+        register(area);
+    }
+
+    private void Tap(double x, double y, double w, double h, Action action, Action<View> register) =>
+        Tap(x, y, w, h, () => { action(); return Task.CompletedTask; }, register);
+
+    private void OpenOdds(string title)
+    {
+        HideAll();
         _panel.Children.Clear();
         var header = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
         header.Add(ShinyUi.Txt(title, 19, bold: true));
@@ -297,17 +351,17 @@ internal sealed class HuntCard : ContentView
         {
             Text = "✕",
             FontSize = 18,
-            TextColor = ShinyUi.AccentText,
+            TextColor = Colors.White,
             BackgroundColor = Colors.Transparent,
             WidthRequest = 44,
             HeightRequest = 36,
             Padding = 0,
         };
-        close.Clicked += (_, _) => { _panel.IsVisible = false; _oddsOpen = false; };
+        close.Clicked += (_, _) => HideAll();
         Grid.SetColumn(close, 1);
         header.Add(close);
         _panel.Add(header);
-        _panel.IsVisible = true;
+        _oddsBox.IsVisible = true;
     }
 
     private static View Row(string left, string right, bool bold = false)
@@ -322,7 +376,7 @@ internal sealed class HuntCard : ContentView
 
     private void ShowOdds()
     {
-        OpenPanel("CHANCES CHROMATIQUES");
+        OpenOdds("CHANCES CHROMATIQUES");
         _oddsOpen = true;
         if (Game is not { } game || Method is not { } method)
         {
@@ -330,50 +384,65 @@ internal sealed class HuntCard : ContentView
             return;
         }
         var odds = ShinyOdds.Compute(game, method, _hunt.Charm, _hunt.Choices, _hunt.Encounters);
+        // The settings of the hunt that the card does not show (charm, sandwich, Pokédex level...).
+        if (game is { HasCharm: true }) _panel.Add(Row("Charme Chroma", _hunt.Charm ? "Oui" : "Non"));
+        foreach (var line in ShinyHuntText.OptionLines(method, _hunt.Choices))
+            _panel.Add(Row(line.Label, line.Value));
+        _panel.Add(new BoxView { HeightRequest = 2, Color = Colors.White, Opacity = 0.4 });
         _panel.Add(Row("Taux de base", odds.Base));
         _panel.Add(Row("Relances du Charme Chroma", odds.Fixed ? "—" : $"+{odds.CharmRolls}"));
         _panel.Add(Row("Relances de la méthode", odds.Fixed ? "—" : $"+{odds.MethodRolls}"));
-        _panel.Add(new BoxView { HeightRequest = 2, Color = Color.FromArgb("#3a3b40") });
+        _panel.Add(new BoxView { HeightRequest = 2, Color = Colors.White, Opacity = 0.4 });
         _panel.Add(Row(ShinyOdds.Grows(method) ? "Taux actuel (selon la chaîne)" : "Taux actuel", odds.Current, bold: true));
         if (ShinyOdds.Grows(method))
             _panel.Add(Row("Taux au maximum de la chaîne", ShinyOdds.Compute(game, method, _hunt.Charm, _hunt.Choices, 100000).Current));
         if (_hunt.Encounters > 0)
             _panel.Add(Row("Chance de l'avoir déjà trouvé", $"{ShinyOdds.ChanceAfter(game, method, _hunt.Charm, _hunt.Choices, _hunt.Encounters):0.#} %"));
-        _panel.Add(new BoxView { HeightRequest = 2, Color = Color.FromArgb("#3a3b40") });
+        _panel.Add(new BoxView { HeightRequest = 2, Color = Colors.White, Opacity = 0.4 });
         // Where the hunt stands against the usual milestones.
         foreach (var percent in new[] { 50, 90, 99 })
         {
             var needed = ShinyOdds.EncountersFor(game, method, _hunt.Charm, _hunt.Choices, percent);
-            var left = needed - _hunt.Encounters;
-            _panel.Add(Row($"{percent} % de chance", left > 0 ? $"{needed} rencontres (encore {left})" : $"{needed} rencontres (atteint)"));
+            var leftToDo = needed - _hunt.Encounters;
+            _panel.Add(Row($"{percent} % de chance", leftToDo > 0 ? $"{needed} rencontres (encore {leftToDo})" : $"{needed} rencontres (atteint)"));
         }
     }
 
     private void ShowCaught()
     {
         if (_draftName.Length == 0) _draftName = _hunt.Name;
-        OpenPanel("FÉLICITATIONS !");
-        _panel.Add(Row("Pokémon", _hunt.Name));
-        _panel.Add(Row("Rencontres", _hunt.Encounters.ToString()));
-        _panel.Add(Row("Temps total", ShinyUi.Duration(_hunt.TotalNowMs)));
-        _panel.Add(new BoxView { HeightRequest = 2, Color = Color.FromArgb("#3a3b40") });
-        var edit = new Button { Text = "✎", FontSize = 22, TextColor = ShinyUi.AccentText, BackgroundColor = Colors.Transparent, WidthRequest = 48, HeightRequest = 44, Padding = 0, HorizontalOptions = LayoutOptions.Start };
-        edit.Clicked += async (_, _) => await EditDraftAsync();
-        var confirm = ShinyUi.Round("✓", 40, filled: true);
-        confirm.HorizontalOptions = LayoutOptions.End;
-        confirm.Clicked += async (_, _) => await CatchAsync();
-        var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-        row.Add(edit);
-        Grid.SetColumn(confirm, 1);
-        row.Add(confirm);
-        _panel.Add(row);
+        HideAll();
+        _foundName.Text = _hunt.Name;
+        _foundCount.Text = _hunt.Encounters.ToString();
+        _foundTime.Text = ShinyUi.Duration(_hunt.TotalNowMs);
+        foreach (var view in _foundViews) view.IsVisible = true;
+    }
+
+    private void ShowSettings()
+    {
+        HideAll();
+        _gameValue.Text = Game?.Name ?? "?";
+        _methodValue.Text = Method?.Name ?? "?";
+        foreach (var view in _settingsViews) view.IsVisible = true;
     }
 
     private async Task EditDraftAsync()
     {
-        var choice = await _page.ChooseAsync("Détails du chromatique", "Surnom", "Poké Ball", "Description");
+        var choice = await _page.ChooseAsync("Modifier les informations", "Jeu et méthode", "Temps total", "Rencontres", "Surnom", "Poké Ball", "Description");
         switch (choice)
         {
+            case "Jeu et méthode":
+                HideAll();
+                _page.ShowCreate(_hunt);
+                break;
+            case "Temps total":
+                await AdjustTimerAsync();
+                ShowCaught();
+                break;
+            case "Rencontres":
+                await AdjustEncountersAsync();
+                ShowCaught();
+                break;
             case "Surnom":
                 var name = await _page.AskAsync("Surnom", "Comment s'appelle ce chromatique ?", _draftName, false);
                 if (!string.IsNullOrWhiteSpace(name)) _draftName = name.Trim();
@@ -392,52 +461,7 @@ internal sealed class HuntCard : ContentView
     private async Task CatchAsync()
     {
         _page.Store.Catch(_hunt, string.IsNullOrWhiteSpace(_draftName) ? _hunt.Name : _draftName, _draftBall, _draftDescription);
-        await _page.NoticeAsync("Félicitations !", $"{_draftName} est dans ta collection de chromatiques.");
         _changed();
-    }
-
-    private void ShowSettings()
-    {
-        OpenPanel("RÉGLAGES DE LA CHASSE");
-        var game = Game;
-        var method = Method;
-        _panel.Add(Row("Jeu", game?.Name ?? "?"));
-        _panel.Add(Row("Méthode", method?.Name ?? "?"));
-        if (game is { HasCharm: true }) _panel.Add(Row("Charme Chroma", _hunt.Charm ? "Oui" : "Non"));
-        foreach (var line in ShinyHuntText.OptionLines(method, _hunt.Choices))
-            _panel.Add(Row(line.Label, line.Value));
-
-        var increment = ShinyUi.Wide("Ajuster l'incrément");
-        increment.Clicked += async (_, _) => await AdjustIncrementAsync();
-        var timer = ShinyUi.Wide("Ajuster le minuteur");
-        timer.Clicked += async (_, _) => await AdjustTimerAsync();
-        var encounters = ShinyUi.Wide("Ajuster les rencontres");
-        encounters.Clicked += async (_, _) => await AdjustEncountersAsync();
-        _panel.Add(increment);
-        _panel.Add(timer);
-        _panel.Add(encounters);
-        _panel.Add(new BoxView { HeightRequest = 2, Color = Color.FromArgb("#3a3b40"), Margin = new Thickness(0, 6) });
-
-        var change = ShinyUi.Round("⟳", 40, filled: true);
-        change.Clicked += (_, _) => _page.ShowCreate(_hunt);
-        var delete = new Button
-        {
-            Text = "🗑",
-            FontSize = 22,
-            TextColor = ShinyUi.AccentText,
-            BackgroundColor = Colors.Transparent,
-            WidthRequest = 48,
-            HeightRequest = 44,
-            Padding = 0,
-            HorizontalOptions = LayoutOptions.End,
-        };
-        delete.Clicked += async (_, _) => await DeleteAsync();
-        var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-        change.HorizontalOptions = LayoutOptions.Start;
-        row.Add(change);
-        Grid.SetColumn(delete, 1);
-        row.Add(delete);
-        _panel.Add(row);
     }
 
     private async Task AdjustIncrementAsync()
