@@ -36,7 +36,7 @@ public sealed class DexQuery
         IEnumerable<DexLine> found = all;
         var name = Name.Trim();
         if (name.Length > 0)
-            found = found.Where(e => e.NameFr.Contains(name, StringComparison.OrdinalIgnoreCase) || e.NameEn.Contains(name, StringComparison.OrdinalIgnoreCase));
+            found = found.Where(e => TextFold.Has(e.NameFr, name) || TextFold.Has(e.NameEn, name));
         if (Registered is { } wanted) found = found.Where(e => registered.Contains(e.Number) == wanted);
         if (Ability is { } ability) found = found.Where(e => e.Abilities.Contains(ability));
         if (table is not null)
@@ -248,7 +248,9 @@ public sealed class PokedexView : SKCanvasView
     /// <summary>Applies the query again (after a change of search, filter or sort).</summary>
     public void Rebuild()
     {
-        var cards = _query.Apply(DexCatalog.All, _registered);
+        var registered = _registered;
+        if (_ownedOverride is { } ownedOf) registered = [.. DexCatalog.All.Where(e => ownedOf(e.Number)).Select(e => e.Number)];
+        var cards = _query.Apply(DexCatalog.All, registered);
         var lines = new List<DexLine>();
         foreach (var card in cards)
             if (card.LineIndex == lines.Count) lines.Add(card.Line);
@@ -323,10 +325,10 @@ public sealed class PokedexView : SKCanvasView
         return null;
     }
 
-    /// <summary>The HOME model of a species, fitted in a square; null while it is still being fetched.</summary>
+    /// <summary>The HOME model of a species, fitted in a square; null while it is fetched and prepared off the UI thread.</summary>
     private SKImage? HomeModel(int species)
     {
-        if (_home is null) return null;
+        if (_home is not { } sprites) return null;
         if (_art.TryGetValue(species, out var known))
         {
             _artOrder.Remove(species);
@@ -335,31 +337,43 @@ public sealed class PokedexView : SKCanvasView
         }
         if (!_artLoading.Add(species)) return null;
         var look = new SpriteLook(species, 0, true);
-        var bitmap = _home.GetHome(look);
-        if (bitmap is null && _home.HomeUnavailable(look)) bitmap = _home.GetSprite(look);
-        if (bitmap is not null)
-        {
-            _artLoading.Remove(species);
-            var fitted = Fit(bitmap);
-            if (fitted is null) return null;
-            _art[species] = fitted;
-            _artOrder.AddFirst(species);
-            while (_artOrder.Count > ArtLimit && _artOrder.Last is { } last)
-            {
-                _artOrder.RemoveLast();
-                if (_art.Remove(last.Value, out var old)) old.Dispose();
-            }
-            return fitted;
-        }
         var attempts = _homeAttempts.GetValueOrDefault(species) + 1;
         _homeAttempts[species] = attempts;
-        void Again() => MainThread.BeginInvokeOnMainThread(() =>
+
+        void Prepare()
         {
-            _artLoading.Remove(species);
-            if (attempts < 4) InvalidateSurface();
-        });
-        if (_home.HomeUnavailable(look)) _home.Warm(look, Again);
-        else _home.WarmHome(look, Again);
+            SKImage? fitted = null;
+            try
+            {
+                var bitmap = sprites.GetHome(look);
+                if (bitmap is null && sprites.HomeUnavailable(look)) bitmap = sprites.GetSprite(look);
+                if (bitmap is not null) fitted = Fit(bitmap);
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("dex", $"Model {species} failed: {error.Message}");
+            }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _artLoading.Remove(species);
+                if (fitted is not null)
+                {
+                    _art[species] = fitted;
+                    _artOrder.AddFirst(species);
+                    while (_artOrder.Count > ArtLimit && _artOrder.Last is { } last)
+                    {
+                        _artOrder.RemoveLast();
+                        if (_art.Remove(last.Value, out var old)) old.Dispose();
+                    }
+                    InvalidateSurface();
+                }
+                else if (attempts < 4) InvalidateSurface();
+            });
+        }
+
+        if (sprites.GetHome(look) is not null || sprites.HomeUnavailable(look) && sprites.GetSprite(look) is not null) _ = Task.Run(Prepare);
+        else if (sprites.HomeUnavailable(look)) sprites.Warm(look, () => _ = Task.Run(Prepare));
+        else sprites.WarmHome(look, () => _ = Task.Run(Prepare));
         return null;
     }
 
@@ -449,7 +463,7 @@ public sealed class PokedexView : SKCanvasView
             var cardInfo = _cards[index];
             var entry = cardInfo.Line;
             var r = CardRect(index);
-            if (card is not null) canvas.DrawImage(card, new SKRect(r.Left - 4f, r.Top - 4f, r.Left - 4f + card.Width, r.Top - 4f + card.Height), Smooth);
+            if (card is not null) canvas.DrawImage(card, new SKRect(r.Left - 4f, r.Top - 4f, r.Left - 4f + 253f, r.Top - 4f + 335f), Smooth);
 
             var owned = _ownedOverride?.Invoke(entry.Number) ?? _registered.Contains(entry.Number);
             var picture = _home is null ? Artwork(cardInfo.PokemonId) : HomeModel(entry.Number);

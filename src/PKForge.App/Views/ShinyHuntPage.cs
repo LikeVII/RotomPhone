@@ -227,6 +227,19 @@ public sealed class ShinyHuntPage : ContentPage
         }));
     }
 
+    /// <summary>The same menu as a new hunt, to fill in a shiny added by hand (or to change its game or method).</summary>
+    public void ShowCreateCatch(ShinyCatch caught, bool isNew, int tab)
+    {
+        ShowOverlay(new ShinyCreateDialog(this, null, () =>
+        {
+            HideOverlay();
+            if (isNew) Store.Add(caught);
+            else Store.Save();
+            _collection.ShowDetail(caught);
+            SelectTab(1);
+        }, caught, tab));
+    }
+
     public Task<string?> AskAsync(string title, string message, string initial, bool numeric) =>
         DisplayPromptAsync(title, message, "OK", "Annuler", null, -1, numeric ? Keyboard.Numeric : Keyboard.Text, initial);
 

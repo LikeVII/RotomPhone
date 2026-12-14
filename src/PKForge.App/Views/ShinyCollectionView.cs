@@ -26,6 +26,7 @@ public sealed class ShinyCollectionView : ContentView
     private int _sort;
     private int _hintToken;
     private bool _small;
+    private bool _animating;
     private double _k = 0.33;
 
     private static readonly string[] SortNames = ["Plus récents d'abord", "Favoris d'abord", "Temps de chasse", "Nombre de rencontres", "N° du Pokédex"];
@@ -138,8 +139,16 @@ public sealed class ShinyCollectionView : ContentView
             if (_stack is not null) _stack.Spacing = 17 * _k;
             foreach (var row in _rows) row.ColumnSpacing = 14 * _k;
         };
-        Loaded += (_, _) => PinchBus.Ended += OnPinch;
-        Unloaded += (_, _) => PinchBus.Ended -= OnPinch;
+        Loaded += (_, _) =>
+        {
+            PinchBus.Changed += OnPinchChanged;
+            PinchBus.Ended += OnPinch;
+        };
+        Unloaded += (_, _) =>
+        {
+            PinchBus.Changed -= OnPinchChanged;
+            PinchBus.Ended -= OnPinch;
+        };
         Content = root;
     }
 
@@ -150,12 +159,43 @@ public sealed class ShinyCollectionView : ContentView
         return bar;
     }
 
-    /// <summary>Pinching in shows small squares, spreading shows the big cards again.</summary>
-    private void OnPinch(float total)
+    /// <summary>The list follows the fingers while they pinch.</summary>
+    private void OnPinchChanged(float total)
     {
-        if (Parent is null || _detail is not null) return;
-        if (total < 0.85f && !_small) { _small = true; Rebuild(); }
-        else if (total > 1.15f && _small) { _small = false; Rebuild(); }
+        if (Parent is null || _detail is not null || _animating) return;
+        var scale = Math.Clamp(total, 0.8f, 1.2f);
+        _host.Scale = scale;
+        _host.Opacity = 1 - Math.Min(0.4, Math.Abs(1 - scale) * 1.6);
+    }
+
+    /// <summary>Pinching in shows small squares, spreading shows the big cards again, with a smooth zoom between the two.</summary>
+    private async void OnPinch(float total)
+    {
+        if (Parent is null || _detail is not null || _animating) return;
+        var change = (total < 0.85f && !_small) || (total > 1.15f && _small);
+        _animating = true;
+        try
+        {
+            if (change)
+            {
+                var pinchIn = total < 1f;
+                await Task.WhenAll(_host.ScaleToAsync(pinchIn ? 0.8 : 1.2, 120, Easing.CubicIn), _host.FadeToAsync(0, 120, Easing.CubicIn));
+                _small = !_small;
+                Rebuild();
+                _host.Scale = pinchIn ? 1.18 : 0.82;
+                await Task.WhenAll(_host.ScaleToAsync(1, 260, Easing.CubicOut), _host.FadeToAsync(1, 260, Easing.CubicOut));
+            }
+            else
+            {
+                await Task.WhenAll(_host.ScaleToAsync(1, 180, Easing.CubicOut), _host.FadeToAsync(1, 180, Easing.CubicOut));
+            }
+        }
+        finally
+        {
+            _host.Scale = 1;
+            _host.Opacity = 1;
+            _animating = false;
+        }
     }
 
     private void ShowHint(string text)
@@ -177,14 +217,8 @@ public sealed class ShinyCollectionView : ContentView
         }
     }
 
-    /// <summary>A new sheet to fill in by hand, without a counter.</summary>
-    private void AddByHand()
-    {
-        var caught = new ShinyCatch { Species = 0, Name = "", Ball = 4, CaughtUtc = DateTime.UtcNow };
-        _page.Store.Add(caught);
-        _detail = caught;
-        Rebuild();
-    }
+    /// <summary>A new sheet to fill in by hand, without a counter: the same menu as a new hunt (game, Pokémon, method).</summary>
+    private void AddByHand() => _page.ShowCreateCatch(new ShinyCatch { Species = 0, Ball = 4, CaughtUtc = DateTime.UtcNow }, true, 0);
 
     private void LeaveDetail()
     {
@@ -223,8 +257,7 @@ public sealed class ShinyCollectionView : ContentView
         var query = _search.Text?.Trim() ?? "";
         IEnumerable<ShinyCatch> items = _page.Store.Catches.Where(c => c.Species > 0);
         if (query.Length > 0)
-            items = items.Where(c => c.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-                                     || ShinyUi.SpeciesName(_page.Data, c.Species).Contains(query, StringComparison.CurrentCultureIgnoreCase));
+            items = items.Where(c => TextFold.Has(c.Name, query) || TextFold.Has(ShinyUi.SpeciesName(_page.Data, c.Species), query));
         items = _sort switch
         {
             1 => items.OrderByDescending(c => c.Favorite).ThenByDescending(c => c.CaughtUtc),
@@ -274,14 +307,18 @@ public sealed class ShinyCollectionView : ContentView
 
     // ── Cards ────────────────────────────────────────────────────────────────
 
+    private static ImageSource StarSource(bool on) => ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync(on ? "rotomphone/summary/summary_star_on.png" : "rotomphone/summary/summary_star_off.png").GetAwaiter().GetResult());
+
+    /// <summary>The favourite star: only the star changes when it is touched, the rest of the screen stays still.</summary>
     private void AddStar(DesignCanvas card, ShinyCatch item, double x, double y, double w, double h)
     {
-        card.Place(ShinyArt.Raw(item.Favorite ? "rotomphone/summary/summary_star_on.png" : "rotomphone/summary/summary_star_off.png"), x, y, w, h);
+        var image = ShinyArt.Raw(item.Favorite ? "rotomphone/summary/summary_star_on.png" : "rotomphone/summary/summary_star_off.png");
+        card.Place(image, x, y, w, h);
         card.Tap(x - 8, y - 8, w + 16, h + 16, () =>
         {
             item.Favorite = !item.Favorite;
+            image.Source = StarSource(item.Favorite);
             _page.Store.Save();
-            Rebuild();
         });
     }
 
@@ -321,9 +358,9 @@ public sealed class ShinyCollectionView : ContentView
         Field(card, encounters, false, 770, 577, 219, 66, 60, TextAlignment.End, memo ? () => _ = EditEncountersAsync(item) : null);
 
         var species = item.Species > 0 ? ShinyUi.SpeciesName(_page.Data, item.Species) : "Choisir…";
-        Field(card, species, item.Species == 0, 575, 653, 414, 66, 40, TextAlignment.End, memo ? () => _ = PickSpeciesAsync(item) : null);
-        Field(card, game?.Name ?? "Choisir…", game is null, 575, 713, 414, 66, 40, TextAlignment.End, memo ? () => _ = PickGameAsync(item) : null);
-        Field(card, method?.Name ?? "Choisir…", method is null, 575, 773, 414, 66, 40, TextAlignment.End, memo ? () => _ = PickMethodAsync(item) : null);
+        Field(card, species, item.Species == 0, 575, 653, 414, 66, 40, TextAlignment.End, null);
+        Field(card, game?.Name ?? "Choisir…", game is null, 575, 713, 414, 66, 40, TextAlignment.End, memo ? () => _page.ShowCreateCatch(item, false, 0) : null);
+        Field(card, method?.Name ?? "Choisir…", method is null, 575, 773, 414, 66, 40, TextAlignment.End, memo ? () => _page.ShowCreateCatch(item, false, 2) : null);
         Field(card, LongDate(item.CaughtUtc), false, 575, 833, 414, 66, 40, TextAlignment.End, memo ? () => _ = EditDateAsync(item) : null);
 
         if (memo)
@@ -342,6 +379,19 @@ public sealed class ShinyCollectionView : ContentView
             var note = _note;
             note.TextChanged += (_, e) => item.Description = e.NewTextValue ?? "";
             note.Unfocused += (_, _) => _page.Store.Save();
+#if ANDROID
+            // The note scrolls inside its box instead of the page taking the finger.
+            note.HandlerChanged += (_, _) =>
+            {
+                if (note.Handler?.PlatformView is Android.Widget.EditText edit)
+                    edit.Touch += (_, e) =>
+                    {
+                        if (e.Event?.Action is Android.Views.MotionEventActions.Down or Android.Views.MotionEventActions.Move)
+                            edit.Parent?.RequestDisallowInterceptTouchEvent(true);
+                        e.Handled = false;
+                    };
+            };
+#endif
             card.Place(note, 55, 955, 944, 440, 38);
         }
         else
@@ -422,55 +472,6 @@ public sealed class ShinyCollectionView : ContentView
         Done();
     }
 
-    private async Task PickSpeciesAsync(ShinyCatch item)
-    {
-        var current = item.Species > 0 ? ShinyUi.SpeciesName(_page.Data, item.Species) : "";
-        var text = (await _page.AskAsync("Pokémon", "Nom du Pokémon.", current, false))?.Trim();
-        if (string.IsNullOrEmpty(text)) return;
-        var all = Enumerable.Range(1, CryCatalog.LastSpecies).Select(id => (Id: id, Name: ShinyUi.SpeciesName(_page.Data, id))).ToList();
-        var found = all.Where(x => string.Equals(x.Name, text, StringComparison.CurrentCultureIgnoreCase)).ToList();
-        if (found.Count == 0) found = all.Where(x => x.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)).Take(15).ToList();
-        if (found.Count == 0)
-        {
-            await _page.NoticeAsync("Pokémon", "Aucun Pokémon ne porte ce nom.");
-            return;
-        }
-        var pick = found[0];
-        if (found.Count > 1)
-        {
-            var choice = await _page.ChooseAsync("Quel Pokémon ?", [.. found.Select(x => x.Name)]);
-            if (choice is null) return;
-            pick = found.First(x => x.Name == choice);
-        }
-        if (item.Name.Length == 0 || item.Name == current) item.Name = pick.Name;
-        item.Species = pick.Id;
-        Done();
-    }
-
-    private async Task PickGameAsync(ShinyCatch item)
-    {
-        var names = ShinyOdds.Games.Select(g => g.Name).Distinct().ToArray();
-        var choice = await _page.ChooseAsync("Jeu", names);
-        if (choice is null) return;
-        var game = ShinyOdds.Games.First(g => g.Name == choice);
-        item.GameId = game.Id;
-        if (ShinyOdds.Method(game, item.MethodId) is null) item.MethodId = "";
-        Done();
-    }
-
-    private async Task PickMethodAsync(ShinyCatch item)
-    {
-        if (ShinyOdds.Game(item.GameId) is not { } game)
-        {
-            await _page.NoticeAsync("Méthode", "Choisis d'abord le jeu.");
-            return;
-        }
-        var choice = await _page.ChooseAsync("Méthode de chasse", [.. game.Methods.Select(m => m.Name)]);
-        if (choice is null) return;
-        item.MethodId = game.Methods.First(m => m.Name == choice).Id;
-        Done();
-    }
-
     private void Done()
     {
         _page.Store.Save();
@@ -487,6 +488,8 @@ public sealed class ShinyDexView : ContentView
     private readonly Border _searchBox;
     private readonly Entry _search;
     private readonly Label _hint;
+    private Image _filterIcon = new();
+    private bool _onlyOwned;
     private HashSet<int> _owned = [];
     private int _hintToken;
 
@@ -506,16 +509,26 @@ public sealed class ShinyDexView : ContentView
 
         var bar = new DesignCanvas(1080, 213) { VerticalOptions = LayoutOptions.End, InputTransparent = true, CascadeInputTransparent = false };
         bar.Place(ShinyArt.Of("shiny_counter_bar.webp"), 61, 0, 958, 157);
-        bar.Place(ShinyArt.Of("shiny_icon_sort.png"), 240, 57, 55, 53);
-        bar.Place(ShinyArt.Of("shiny_icon_search.png"), 748, 45, 67, 65);
-        bar.Tap(205, 25, 125, 120, () =>
+        bar.Place(ShinyArt.Of("shiny_icon_sort.png"), 128, 57, 55, 53);
+        bar.Place(ShinyArt.Of("shiny_icon_search.png"), 341, 45, 67, 65);
+        _filterIcon = bar.Place(ShinyArt.Of("shiny_counter_sparkle.png"), 672, 48, 67, 67);
+        _filterIcon.Opacity = 0.55;
+        bar.Tap(640, 25, 125, 120, () =>
+        {
+            _onlyOwned = !_onlyOwned;
+            _filterIcon.Opacity = _onlyOwned ? 1 : 0.55;
+            _dex.Query.Registered = _onlyOwned ? true : null;
+            _dex.Rebuild();
+            ShowHint(_onlyOwned ? "Seulement mes chromatiques" : "Tous les Pokémon");
+        });
+        bar.Tap(95, 25, 120, 120, () =>
         {
             var byName = _dex.Query.Sort != DexSort.Name;
             _dex.Query.Sort = byName ? DexSort.Name : DexSort.Number;
             _dex.Rebuild();
             ShowHint(byName ? "Tri : par nom" : "Tri : par numéro");
         });
-        bar.Tap(715, 25, 135, 120, ToggleSearch);
+        bar.Tap(305, 25, 125, 120, ToggleSearch);
         bar.Tap(470, 0, 140, 157, () => _page.BackFromDex());
 
         _search = new Entry

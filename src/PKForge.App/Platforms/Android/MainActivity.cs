@@ -160,6 +160,7 @@ public sealed class MainActivity : MauiAppCompatActivity
         public override bool OnScale(ScaleGestureDetector? detector)
         {
             owner._pinchTotal *= detector?.ScaleFactor ?? 1f;
+            Services.PinchBus.RaiseChanged(owner._pinchTotal);
             return true;
         }
 
