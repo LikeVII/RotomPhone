@@ -138,6 +138,34 @@ public sealed class MainActivity : MauiAppCompatActivity
         controller.Hide(AndroidX.Core.View.WindowInsetsCompat.Type.SystemBars());
     }
 
+    private ScaleGestureDetector? _pinch;
+    private float _pinchTotal = 1f;
+
+    /// <summary>Watches every touch for a pinch (never consuming it), so a pinch works over scrolling lists too.</summary>
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        _pinch ??= new ScaleGestureDetector(this, new PinchListener(this));
+        if (e is not null) _pinch.OnTouchEvent(e);
+        return base.DispatchTouchEvent(e);
+    }
+
+    private sealed class PinchListener(MainActivity owner) : ScaleGestureDetector.SimpleOnScaleGestureListener
+    {
+        public override bool OnScaleBegin(ScaleGestureDetector? detector)
+        {
+            owner._pinchTotal = 1f;
+            return true;
+        }
+
+        public override bool OnScale(ScaleGestureDetector? detector)
+        {
+            owner._pinchTotal *= detector?.ScaleFactor ?? 1f;
+            return true;
+        }
+
+        public override void OnScaleEnd(ScaleGestureDetector? detector) => Services.PinchBus.Raise(owner._pinchTotal);
+    }
+
     public override bool DispatchKeyEvent(KeyEvent? e)
     {
         if (e?.Action == KeyEventActions.Down && ResolveButton(e.KeyCode) is { } button)

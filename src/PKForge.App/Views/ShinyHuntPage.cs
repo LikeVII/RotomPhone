@@ -23,7 +23,7 @@ public sealed class ShinyHuntPage : ContentPage
     private readonly Grid _bar = new() { BackgroundColor = ShinyUi.Bar, Padding = new Thickness(0, 0, 0, 6) };
     private readonly Label _title = ShinyUi.Txt("Compteurs", 22, bold: true, align: TextAlignment.Center);
 
-    public ShinyHuntPage(ShinyStore store, ISpriteService sprites, IGameDataService data)
+    public ShinyHuntPage(ShinyStore store, ISpriteService sprites, IGameDataService data, IBankService bank)
     {
         Store = store;
         Sprites = sprites;
@@ -34,7 +34,7 @@ public sealed class ShinyHuntPage : ContentPage
 
         _counters = new ShinyCountersView(this);
         _collection = new ShinyCollectionView(this);
-        _dex = new ShinyDexView(this);
+        _dex = new ShinyDexView(this, bank);
 
         var back = new Button
         {

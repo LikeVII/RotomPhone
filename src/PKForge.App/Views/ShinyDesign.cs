@@ -3,6 +3,24 @@ namespace PKForge.App.Views;
 /// <summary>Images of the shiny counter design (Resources/Shiny).</summary>
 internal static class ShinyArt
 {
+    /// <summary>A picture of the rest of the app (balls, summary icons), by its bundled name.</summary>
+    public static Image Raw(string logicalName) => new()
+    {
+        Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync(logicalName).GetAwaiter().GetResult()),
+        Aspect = Aspect.AspectFit,
+        InputTransparent = true,
+    };
+
+    // PKHeX ball number → picture name, as on the summary screen.
+    private static readonly string[] BallNames =
+    [
+        "poke", "master", "ultra", "great", "poke", "safari", "net", "dive", "nest", "repeat", "timer", "luxury", "premier",
+        "dusk", "heal", "quick", "cherish", "fast", "level", "lure", "heavy", "love", "friend", "moon", "sport", "dream",
+        "beast", "strange", "la_poke", "la_great", "la_ultra", "la_feather", "la_wing", "la_jet", "la_heavy", "la_leaden", "la_gigaton", "la_origin",
+    ];
+
+    public static Image Ball(int ball) => Raw($"rotomphone/balls/ball_{BallNames[Math.Clamp(ball, 0, BallNames.Length - 1)]}.png");
+
     public static Image Of(string file) => new()
     {
         Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("shiny/" + file).GetAwaiter().GetResult()),
@@ -73,5 +91,6 @@ internal class DesignCanvas : AbsoluteLayout
     {
         SetLayoutBounds((BindableObject)view, new Rect(box.X * _scale, box.Y * _scale, box.Width * _scale, box.Height * _scale));
         if (font > 0 && view is Label label) label.FontSize = font * _scale;
+        else if (font > 0 && view is Editor editor) editor.FontSize = font * _scale;
     }
 }

@@ -168,6 +168,13 @@ public sealed class ShinyStore
         return caught;
     }
 
+    /// <summary>A shiny added by hand, without a counter.</summary>
+    public void Add(ShinyCatch caught)
+    {
+        _data.Catches.Insert(0, caught);
+        Save();
+    }
+
     public void Remove(ShinyCatch caught)
     {
         _data.Catches.Remove(caught);
