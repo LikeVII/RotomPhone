@@ -19,7 +19,19 @@ public sealed class ShinyCollectionView : ContentView
     private readonly Border _searchBox;
     private readonly Entry _search;
     private readonly Label _hint;
-    private readonly List<Grid> _rows = [];
+    private readonly AbsoluteLayout _morph = new() { SafeAreaEdges = SafeAreaEdges.None };
+    private List<MorphItem> _items = [];
+    private int _prebuildToken;
+    private double _t;
+    private bool _pinching;
+
+    /// <summary>One caught shiny of the list, drawn as a big card and as a small square; the two morph into each other.</summary>
+    private sealed class MorphItem(ShinyCatch item)
+    {
+        public ShinyCatch Item { get; } = item;
+        public DesignCanvas? Big { get; set; }
+        public DesignCanvas? Small { get; set; }
+    }
     private VerticalStackLayout? _stack;
     private Editor? _note;
     private ShinyCatch? _detail;
@@ -28,6 +40,7 @@ public sealed class ShinyCollectionView : ContentView
     private bool _small;
     private bool _animating;
     private double _k = 0.33;
+    private double _builtFor;
 
     private static readonly string[] SortNames = ["Plus récents d'abord", "Favoris d'abord", "Temps de chasse", "Nombre de rencontres", "N° du Pokédex"];
 
@@ -137,7 +150,7 @@ public sealed class ShinyCollectionView : ContentView
             _host.Padding = new Thickness(13 * _k, 0);
             _spacer.HeightRequest = 260 * _k;
             if (_stack is not null) _stack.Spacing = 17 * _k;
-            foreach (var row in _rows) row.ColumnSpacing = 14 * _k;
+            if (Math.Abs(_k - _builtFor) > 0.01 && _detail is null && !_animating && !_pinching) Rebuild();
         };
         Loaded += (_, _) =>
         {
@@ -159,43 +172,145 @@ public sealed class ShinyCollectionView : ContentView
         return bar;
     }
 
-    /// <summary>The list follows the fingers while they pinch.</summary>
-    private void OnPinchChanged(float total)
+    // ── Big cards ⇄ small squares ────────────────────────────────────────────
+
+    private double BigW => 1054 * _k;
+    private double BigH => 914 * _k;
+    private double Gap => 17 * _k;
+    private double ColGap => 14 * _k;
+    private double CellW => (BigW - 2 * ColGap) / 3;
+    private double CellH => CellW * 430 / 322;
+
+    private static double Lerp(double a, double b, double t) => a + (b - a) * t;
+
+    private DesignCanvas EnsureBig(MorphItem it)
     {
-        if (Parent is null || _detail is not null || _animating) return;
-        var scale = Math.Clamp(total, 0.8f, 1.2f);
-        _host.Scale = scale;
-        _host.Opacity = 1 - Math.Min(0.4, Math.Abs(1 - scale) * 1.6);
+        if (it.Big is not null) return it.Big;
+        var view = BigCard(it.Item, false);
+        AbsoluteLayout.SetLayoutBounds((BindableObject)view, new Rect(0, 0, BigW, BigH));
+        _morph.Add(view);
+        it.Big = view;
+        return view;
     }
 
-    /// <summary>Pinching in shows small squares, spreading shows the big cards again, with a smooth zoom between the two.</summary>
-    private async void OnPinch(float total)
+    private DesignCanvas EnsureSmall(MorphItem it)
     {
-        if (Parent is null || _detail is not null || _animating) return;
-        var change = (total < 0.85f && !_small) || (total > 1.15f && _small);
+        if (it.Small is not null) return it.Small;
+        var view = SmallCard(it.Item);
+        AbsoluteLayout.SetLayoutBounds((BindableObject)view, new Rect(0, 0, CellW, CellH));
+        _morph.Add(view);
+        it.Small = view;
+        return view;
+    }
+
+    /// <summary>Lays every card out for a point of the transition (0 = big cards, 1 = small squares).</summary>
+    private void ApplyMorph(double t)
+    {
+        _t = t;
+        var count = _items.Count;
+        var bigStep = BigH + Gap;
+        var smallStep = CellH + Gap;
+        var rows = (count + 2) / 3;
+        _morph.HeightRequest = Math.Max(1, Lerp(count * bigStep, rows * smallStep, t) - Gap);
+        _morph.WidthRequest = BigW;
+        for (var i = 0; i < count; i++)
+        {
+            var bigCenterX = BigW / 2;
+            var bigCenterY = i * bigStep + BigH / 2;
+            var smallCenterX = i % 3 * (CellW + ColGap) + CellW / 2;
+            var smallCenterY = i / 3 * smallStep + CellH / 2;
+            var x = Lerp(bigCenterX, smallCenterX, t);
+            var y = Lerp(bigCenterY, smallCenterY, t);
+            if (_items[i].Big is { } big)
+            {
+                big.Scale = Lerp(1, CellW / BigW, t);
+                big.TranslationX = x - BigW / 2;
+                big.TranslationY = y - BigH / 2;
+                big.Opacity = Math.Clamp(1 - t * 2.2, 0, 1);
+            }
+            if (_items[i].Small is { } small)
+            {
+                small.Scale = Lerp(2.4, 1, t);
+                small.TranslationX = x - CellW / 2;
+                small.TranslationY = y - CellH / 2;
+                small.Opacity = Math.Clamp((t - 0.35) * 2.2, 0, 1);
+            }
+        }
+    }
+
+    /// <summary>At rest only the cards of the current layout are shown and touchable.</summary>
+    private void SetRest(bool small)
+    {
+        foreach (var it in _items)
+        {
+            if (it.Big is { } big)
+            {
+                big.IsVisible = !small;
+                big.InputTransparent = small;
+            }
+            if (it.Small is { } square)
+            {
+                square.IsVisible = small;
+                square.InputTransparent = !small;
+            }
+        }
+        ApplyMorph(small ? 1 : 0);
+    }
+
+    /// <summary>Builds the other layout a little at a time, so the first pinch finds it ready.</summary>
+    private void PrebuildOther()
+    {
+        var token = ++_prebuildToken;
+        var index = 0;
+        void Step()
+        {
+            if (token != _prebuildToken) return;
+            for (var n = 0; n < 6 && index < _items.Count; n++, index++)
+            {
+                var it = _items[index];
+                if (_small) { if (it.Big is null) EnsureBig(it).IsVisible = false; }
+                else if (it.Small is null) EnsureSmall(it).IsVisible = false;
+            }
+            if (index < _items.Count) Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(30), Step);
+            else ApplyMorph(_t);
+        }
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(500), Step);
+    }
+
+    /// <summary>The cards follow the fingers: the big ones shrink into squares, or the squares grow into big cards.</summary>
+    private void OnPinchChanged(float total)
+    {
+        if (Parent is null || _detail is not null || _animating || _items.Count == 0) return;
+        if (!_pinching)
+        {
+            _pinching = true;
+            _prebuildToken++;
+            foreach (var it in _items)
+            {
+                EnsureBig(it).IsVisible = true;
+                EnsureSmall(it).IsVisible = true;
+                it.Big!.InputTransparent = true;
+                it.Small!.InputTransparent = true;
+            }
+        }
+        var t = _small ? 1 - Math.Clamp((total - 1) / 0.45, 0, 1) : Math.Clamp((1 - total) / 0.45, 0, 1);
+        ApplyMorph(t);
+    }
+
+    private void OnPinch(float total)
+    {
+        if (!_pinching) return;
+        _pinching = false;
         _animating = true;
-        try
+        var target = _small ? (_t < 0.65 ? 0.0 : 1.0) : (_t > 0.35 ? 1.0 : 0.0);
+        var animation = new Animation(ApplyMorph, _t, target, Easing.CubicOut);
+        animation.Commit(this, "morph", 16, 260, Easing.CubicOut, (_, _) =>
         {
-            if (change)
-            {
-                var pinchIn = total < 1f;
-                await Task.WhenAll(_host.ScaleToAsync(pinchIn ? 0.8 : 1.2, 120, Easing.CubicIn), _host.FadeToAsync(0, 120, Easing.CubicIn));
-                _small = !_small;
-                Rebuild();
-                _host.Scale = pinchIn ? 1.18 : 0.82;
-                await Task.WhenAll(_host.ScaleToAsync(1, 260, Easing.CubicOut), _host.FadeToAsync(1, 260, Easing.CubicOut));
-            }
-            else
-            {
-                await Task.WhenAll(_host.ScaleToAsync(1, 180, Easing.CubicOut), _host.FadeToAsync(1, 180, Easing.CubicOut));
-            }
-        }
-        finally
-        {
-            _host.Scale = 1;
-            _host.Opacity = 1;
+            _small = target >= 1;
             _animating = false;
-        }
+            SetRest(_small);
+            PrebuildOther();
+        });
     }
 
     private void ShowHint(string text)
@@ -243,7 +358,9 @@ public sealed class ShinyCollectionView : ContentView
         _barDetail.IsVisible = _detail is not null;
         if (_detail is not null) _searchBox.IsVisible = false;
         _host.Children.Clear();
-        _rows.Clear();
+        _items = [];
+        _prebuildToken++;
+        _pinching = false;
         _note = null;
         _stack = new VerticalStackLayout { Spacing = 17 * _k };
         _host.Add(_stack);
@@ -282,27 +399,18 @@ public sealed class ShinyCollectionView : ContentView
             });
             return;
         }
-        if (!_small)
+        _host.Children.Clear();
+        _builtFor = _k;
+        _morph.Children.Clear();
+        _items = [.. list.Select(c => new MorphItem(c))];
+        foreach (var it in _items)
         {
-            foreach (var item in list) _stack.Add(BigCard(item, false));
-            return;
+            if (_small) EnsureSmall(it);
+            else EnsureBig(it);
         }
-        for (var i = 0; i < list.Count; i += 3)
-        {
-            var row = new Grid
-            {
-                ColumnSpacing = 14 * _k,
-                ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Star) },
-            };
-            for (var c = 0; c < 3 && i + c < list.Count; c++)
-            {
-                var cell = SmallCard(list[i + c]);
-                Grid.SetColumn(cell, c);
-                row.Add(cell);
-            }
-            _rows.Add(row);
-            _stack.Add(row);
-        }
+        _host.Add(_morph);
+        SetRest(_small);
+        PrebuildOther();
     }
 
     // ── Cards ────────────────────────────────────────────────────────────────
@@ -352,10 +460,10 @@ public sealed class ShinyCollectionView : ContentView
 
         var time = ShinyUi.Duration(item.TotalMs);
         var encounters = item.Encounters.ToString();
-        card.Text("Temps de chasse", 65, 533, 269, 66, Fit("Temps de chasse", 269, 28), align: TextAlignment.Start);
-        card.Text("Nombre de rencontre", 770, 533, 219, 66, Fit("Nombre de rencontre", 219, 28), align: TextAlignment.End);
-        Field(card, time, false, 65, 577, 269, 66, 54, TextAlignment.Start, memo ? () => _ = EditTimeAsync(item) : null);
-        Field(card, encounters, false, 770, 577, 219, 66, 60, TextAlignment.End, memo ? () => _ = EditEncountersAsync(item) : null);
+        card.Text("Temps de chasse", 65, 527, 269, 66, Fit("Temps de chasse", 269, 28), align: TextAlignment.Start);
+        card.Text("Nombre de rencontre", 770, 527, 219, 66, Fit("Nombre de rencontre", 219, 28), align: TextAlignment.End);
+        Field(card, time, false, 65, 571, 269, 66, 54, TextAlignment.Start, memo ? () => _ = EditTimeAsync(item) : null);
+        Field(card, encounters, false, 770, 571, 219, 66, 60, TextAlignment.End, memo ? () => _ = EditEncountersAsync(item) : null);
 
         var species = item.Species > 0 ? ShinyUi.SpeciesName(_page.Data, item.Species) : "Choisir…";
         Field(card, species, item.Species == 0, 575, 653, 414, 66, 40, TextAlignment.End, null);

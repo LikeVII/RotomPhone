@@ -19,12 +19,14 @@ public sealed class ShinyHuntPage : ContentPage
     private readonly Grid _header = new();
     private IDispatcherTimer? _timer;
     private int _tab;
+    public IEncounterLookup Encounters { get; }
     private bool _dexFromCollection;
     private readonly Grid _bar = new() { BackgroundColor = ShinyUi.Bar, Padding = new Thickness(0, 0, 0, 6) };
     private readonly Label _title = ShinyUi.Txt("Compteurs", 22, bold: true, align: TextAlignment.Center);
 
-    public ShinyHuntPage(ShinyStore store, ISpriteService sprites, IGameDataService data, IBankService bank)
+    public ShinyHuntPage(ShinyStore store, ISpriteService sprites, IGameDataService data, IBankService bank, IEncounterLookup encounters)
     {
+        Encounters = encounters;
         Store = store;
         Sprites = sprites;
         Data = data;

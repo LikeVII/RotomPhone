@@ -130,6 +130,8 @@ internal sealed class HuntCard : DesignCanvas
     private readonly VerticalStackLayout _panel = new() { Spacing = 10, Padding = new Thickness(26, 22) };
     private readonly Border _oddsBox;
     private readonly List<View> _settingsViews = [];
+    private Label? _dvLabel;
+    private BoxView? _dvArea;
     private readonly List<View> _foundViews = [];
     private Label _gameValue = null!;
     private Label _methodValue = null!;
@@ -281,6 +283,7 @@ internal sealed class HuntCard : DesignCanvas
         _oddsOpen = false;
         _oddsBox.IsVisible = false;
         foreach (var view in _settingsViews) view.IsVisible = false;
+        if (_dvLabel is not null) _dvLabel.IsVisible = _dvArea!.IsVisible = false;
         foreach (var view in _foundViews) view.IsVisible = false;
     }
 
@@ -307,7 +310,18 @@ internal sealed class HuntCard : DesignCanvas
         Tap(775, 495, 85, 70, async () => await DeleteAsync(), Add);
         Tap(810, 25, 75, 75, HideAll, Add);
         Tap(39, 45, 820, 110, () => _page.ShowCreate(_hunt), Add);
+        // First generation only: the DVs decide whether the Pokémon will be shiny once transferred to generation 2.
+        _dvLabel = Text("Calculateur de DV", 174, 442, 561, 48, 32);
+        _dvLabel.TextColor = Color.FromArgb("#ffd54a");
+        _dvLabel.IsVisible = false;
+        _dvArea = new BoxView { Color = Colors.Transparent, IsVisible = false };
+        var dvTap = new TapGestureRecognizer();
+        dvTap.Tapped += (_, _) => _page.ShowOverlay(new ShinyDvCalculator(_page, _hunt.Species, _hunt.GameId == "yellow"));
+        _dvArea.GestureRecognizers.Add(dvTap);
+        Place(_dvArea, 174, 437, 561, 55);
     }
+
+    private static bool IsFirstGeneration(string gameId) => gameId is "red" or "green" or "blue" or "yellow";
 
     private void BuildFound()
     {
@@ -424,6 +438,7 @@ internal sealed class HuntCard : DesignCanvas
         _gameValue.Text = Game?.Name ?? "?";
         _methodValue.Text = Method?.Name ?? "?";
         foreach (var view in _settingsViews) view.IsVisible = true;
+        _dvLabel!.IsVisible = _dvArea!.IsVisible = IsFirstGeneration(_hunt.GameId);
     }
 
     private async Task EditDraftAsync()

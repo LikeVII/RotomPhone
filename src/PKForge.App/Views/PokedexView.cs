@@ -326,6 +326,20 @@ public sealed class PokedexView : SKCanvasView
     }
 
     /// <summary>The HOME model of a species, fitted in a square; null while it is fetched and prepared off the UI thread.</summary>
+    private bool _repaintQueued;
+
+    /// <summary>Models arrive one by one: repaint at most a dozen times a second instead of once per model.</summary>
+    private void RequestRepaint()
+    {
+        if (_repaintQueued) return;
+        _repaintQueued = true;
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(90), () =>
+        {
+            _repaintQueued = false;
+            InvalidateSurface();
+        });
+    }
+
     private SKImage? HomeModel(int species)
     {
         if (_home is not { } sprites) return null;
@@ -365,9 +379,9 @@ public sealed class PokedexView : SKCanvasView
                         _artOrder.RemoveLast();
                         if (_art.Remove(last.Value, out var old)) old.Dispose();
                     }
-                    InvalidateSurface();
+                    RequestRepaint();
                 }
-                else if (attempts < 4) InvalidateSurface();
+                else if (attempts < 4) RequestRepaint();
             });
         }
 
