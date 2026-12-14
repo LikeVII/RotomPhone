@@ -450,7 +450,6 @@ public sealed class ShinyDexView : ContentView
         _grid = new CollectionView
         {
             SelectionMode = SelectionMode.None,
-            SafeAreaEdges = SafeAreaEdges.None,
             ItemsLayout = new GridItemsLayout(4, ItemsLayoutOrientation.Vertical) { VerticalItemSpacing = 8, HorizontalItemSpacing = 8 },
             ItemTemplate = new DataTemplate(() => new DexCell(_page, id => _owned.Contains(id), OpenCell)),
             Header = title,
