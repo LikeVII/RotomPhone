@@ -1,3 +1,4 @@
+using Microsoft.Maui.Controls.Shapes;
 using PKForge.App.Services;
 using PKForge.Domain;
 using PKHeX.Core;
@@ -46,16 +47,16 @@ internal static class GameIcons
     }
 }
 
-/// <summary>A row of a list: a Pokémon with its number and picture.</summary>
+/// <summary>A row of the Pokémon list of the menu: the name (green or red for the chosen game), the number and the shiny picture.</summary>
 internal sealed class SpeciesCell : Border
 {
+    private static readonly Color Ink = Color.FromArgb("#1d2742");
     private readonly ShinyHuntPage _page;
     private readonly Func<int> _selected;
-    private readonly Label _name = ShinyUi.Txt("", 22, ShinyUi.AccentText, bold: true);
-    private readonly Label _number = ShinyUi.Txt("", 16, ShinyUi.AccentText);
-    private readonly SpriteImage _image = new() { HeightRequest = 66, WidthRequest = 70, HorizontalOptions = LayoutOptions.End };
-
     private readonly Func<int, bool?> _available;
+    private readonly Label _name = ShinyUi.Txt("", 21, Ink, bold: true);
+    private readonly Label _number = ShinyUi.Txt("", 15, Color.FromArgb("#6a6f80"));
+    private readonly SpriteImage _image = new() { HeightRequest = 62, WidthRequest = 66, HorizontalOptions = LayoutOptions.End };
 
     public SpeciesCell(ShinyHuntPage page, Action<int> picked, Func<int> selected, Func<int, bool?> available)
     {
@@ -63,9 +64,9 @@ internal sealed class SpeciesCell : Border
         _selected = selected;
         _available = available;
         StrokeThickness = 0;
-        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 };
-        Padding = new Thickness(18, 6, 12, 6);
-        Margin = new Thickness(0, 4);
+        StrokeShape = new RoundRectangle { CornerRadius = 16 };
+        Padding = new Thickness(16, 4, 10, 4);
+        Margin = new Thickness(0, 3);
         var grid = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
         grid.Add(new VerticalStackLayout { Spacing = 0, VerticalOptions = LayoutOptions.Center, Children = { _name, _number } });
         Grid.SetColumn(_image, 1);
@@ -87,68 +88,58 @@ internal sealed class SpeciesCell : Border
         // Green: the Pokémon exists in the chosen game; red: it cannot be met there.
         _name.TextColor = _available(row.Id) switch
         {
-            true => Color.FromArgb("#7ee08f"),
-            false => Color.FromArgb("#ff7b7b"),
-            _ => ShinyUi.AccentText,
+            true => Color.FromArgb("#1f9d4a"),
+            false => Color.FromArgb("#d63c3c"),
+            _ => Ink,
         };
         _number.Text = $"#{row.Id:000}";
-        BackgroundColor = row.Id == _selected() ? Color.FromArgb("#3b3f66") : ShinyUi.Card;
+        BackgroundColor = row.Id == _selected() ? Color.FromArgb("#ffd9e3") : Color.FromArgb("#f1f2f8");
         _image.ShowShiny(_page.Sprites, row.Id);
     }
 }
 
-/// <summary>A row of the games list.</summary>
-internal sealed class GameCell : Border
-{
-    private readonly Label _name = ShinyUi.Txt("", 21, ShinyUi.AccentText, bold: true);
-    private readonly Image _icon = new() { HeightRequest = 52, WidthRequest = 52, Aspect = Aspect.AspectFit, HorizontalOptions = LayoutOptions.End };
-    private readonly Func<string?> _selected;
-
-    public GameCell(Action<string> picked, Func<string?> selected)
-    {
-        _selected = selected;
-        StrokeThickness = 0;
-        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 };
-        Padding = new Thickness(18, 10, 14, 10);
-        Margin = new Thickness(0, 4);
-        var grid = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-        grid.Add(_name);
-        Grid.SetColumn(_icon, 1);
-        grid.Add(_icon);
-        Content = grid;
-        var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) =>
-        {
-            if (BindingContext is HuntGame game) picked(game.Id);
-        };
-        GestureRecognizers.Add(tap);
-    }
-
-    protected override void OnBindingContextChanged()
-    {
-        base.OnBindingContextChanged();
-        if (BindingContext is not HuntGame game) return;
-        _name.Text = game.Name.ToUpperInvariant();
-        _icon.Source = GameIcons.For(game.Icon);
-        BackgroundColor = game.Id == _selected() ? Color.FromArgb("#3b3f66") : ShinyUi.Card;
-    }
-}
-
 /// <summary>
-/// The pop-up that starts a hunt (or changes one): Pokémon, game, method and settings in four tabs, like the reference site.
-/// The method list only holds the methods the chosen game has.
+/// The menu that starts a hunt (or changes one): game, Pokémon, method and settings, in a white panel that does not fill the screen.
+/// The games are shown by their covers, the methods by their little logos, and the Pokémon list is shown in the panel too.
 /// </summary>
 internal sealed class ShinyCreateDialog : ContentView
 {
+    private static readonly Color Ink = Color.FromArgb("#1d2742");
+    private static readonly Color Grey = Color.FromArgb("#6a6f80");
+    private static readonly Color Pink = Color.FromArgb("#ff5a76");
+
+    // The games in rows, oldest first, like the profile menu (one row per family of games).
+    private static readonly string[][] GameRows =
+    [
+        ["gold", "silver", "crystal"],
+        ["ruby", "sapphire", "emerald"],
+        ["firered", "leafgreen"],
+        ["diamond", "pearl", "platinum"],
+        ["heartgold", "soulsilver"],
+        ["black", "white", "black2", "white2"],
+        ["x", "y", "za"],
+        ["oras-r", "oras-s"],
+        ["sun", "moon", "ultrasun", "ultramoon"],
+        ["lgp", "lge"],
+        ["sword", "shield"],
+        ["bd", "sp"],
+        ["pla"],
+        ["scarlet", "violet"],
+    ];
+
+    private static readonly string[] TabNames = ["Jeu", "Pokémon", "Méthode", "Réglages"];
+
     private readonly ShinyHuntPage _page;
     private readonly Hunt? _editing;
     private readonly Action _done;
     private readonly List<SpeciesRow> _species;
-    private readonly Button[] _rail = new Button[4];
-    private readonly Label _title = ShinyUi.Txt("", 24, bold: true);
-    private readonly ContentView _content = new();
-    private readonly Button _create;
-    private Label _preview = ShinyUi.Txt("", 17, ShinyUi.AccentText);
+    private readonly double _panelWidth;
+    private readonly double _scale;
+    private readonly Label[] _tabs = new Label[4];
+    private readonly BoxView[] _tabLines = new BoxView[4];
+    private readonly ContentView _body = new() { SafeAreaEdges = SafeAreaEdges.None };
+    private readonly Border _ok;
+    private Label _preview = ShinyUi.Txt("", 16, Grey);
 
     private int _speciesId;
     private string? _gameId;
@@ -157,15 +148,12 @@ internal sealed class ShinyCreateDialog : ContentView
     private Dictionary<string, int> _choices = new();
     private bool _byName;
 
-    // The order of the description: the game first, then the Pokémon (green or red for that game), the method, the settings.
-    private static readonly string[] Titles = ["CHOISIR UN JEU", "CHOISIR UN POKÉMON", "CHOISIR UNE MÉTHODE", "RÉGLAGES"];
-    private static readonly string[] Glyphs = ["▣", "◉", "◈", "⚙"];
-
     public ShinyCreateDialog(ShinyHuntPage page, Hunt? editing, Action done)
     {
         _page = page;
         _editing = editing;
         _done = done;
+        SafeAreaEdges = SafeAreaEdges.None;
         _species = [.. Enumerable.Range(1, CryCatalog.LastSpecies)
             .Select(id => new SpeciesRow(id, ShinyUi.SpeciesName(page.Data, id)))
             .Where(row => !row.Name.StartsWith('#'))];
@@ -178,90 +166,70 @@ internal sealed class ShinyCreateDialog : ContentView
             _choices = new Dictionary<string, int>(editing.Choices);
         }
 
-        var rail = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(8, 14) };
-        for (var i = 0; i < _rail.Length; i++)
-        {
-            var index = i;
-            var button = new Button
-            {
-                Text = Glyphs[i],
-                FontSize = 24,
-                TextColor = Colors.White,
-                BackgroundColor = ShinyUi.Field,
-                BorderColor = ShinyUi.Accent,
-                BorderWidth = 0,
-                CornerRadius = 10,
-                WidthRequest = 56,
-                HeightRequest = 58,
-                Padding = 0,
-            };
-            button.Clicked += (_, _) => ShowTab(index);
-            _rail[i] = button;
-            rail.Add(button);
-        }
+        // The panel is 1000 x 1203.5 in the design; it takes the width of the screen but never more than its height.
+        var display = DeviceDisplay.Current.MainDisplayInfo;
+        var screenWidth = display.Width / display.Density;
+        var screenHeight = display.Height / display.Density;
+        _panelWidth = Math.Max(240, Math.Min(screenWidth - 36, (screenHeight - 90) / 1.2035));
+        _scale = _panelWidth / 1000;
 
-        _create = new Button
+        var canvas = new DesignCanvas(1000, 1203.5)
         {
-            Text = "+",
-            FontSize = 34,
-            TextColor = Colors.White,
-            CornerRadius = 10,
-            WidthRequest = 62,
-            HeightRequest = 62,
-            Padding = 0,
-            Margin = new Thickness(8, 8, 8, 12),
+            WidthRequest = _panelWidth,
+            HeightRequest = _panelWidth * 1.2035,
             HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
         };
-        _create.Clicked += (_, _) => Create();
+        canvas.Place(ShinyArt.Of("shiny_menu_panel.webp"), 0, 0, 1000, 1203.5);
 
-        var left = new Grid
+        var tabs = new Grid { ColumnSpacing = 4 };
+        for (var i = 0; i < _tabs.Length; i++)
         {
-            BackgroundColor = Color.FromArgb("#2a2b30"),
-            RowDefinitions = { new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) },
-        };
-        left.Add(rail);
-        Grid.SetRow(_create, 1);
-        left.Add(_create);
+            tabs.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            var index = i;
+            var label = ShinyUi.Txt(TabNames[i], Math.Max(13, 44 * _scale), Grey, bold: true, align: TextAlignment.Center);
+            var line = new BoxView { HeightRequest = 4, CornerRadius = 2, Color = Colors.Transparent };
+            _tabs[i] = label;
+            _tabLines[i] = line;
+            var cell = new VerticalStackLayout { Spacing = 4, Children = { label, line } };
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += (_, _) => ShowTab(index);
+            cell.GestureRecognizers.Add(tap);
+            Grid.SetColumn(cell, i);
+            tabs.Add(cell);
+        }
+        canvas.Place(tabs, 30, 24, 940, 84);
+        canvas.Place(_body, 28, 120, 944, 890);
+        canvas.Tap(425, 1055, 150, 140, _page.HideOverlay);
 
-        var close = new Button
+        var okLabel = ShinyUi.Txt("✓", Math.Max(20, 80 * _scale), Colors.White, bold: true, align: TextAlignment.Center);
+        okLabel.VerticalTextAlignment = TextAlignment.Center;
+        _ok = new Border
         {
-            Text = "✕",
-            FontSize = 22,
-            TextColor = Colors.White,
-            BackgroundColor = Colors.Transparent,
-            WidthRequest = 48,
-            HeightRequest = 48,
-            Padding = 0,
-        };
-        close.Clicked += (_, _) => _page.HideOverlay();
-        var head = new Grid
-        {
-            Padding = new Thickness(18, 14, 8, 4),
-            ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) },
-        };
-        head.Add(_title);
-        Grid.SetColumn(close, 1);
-        head.Add(close);
-
-        var right = new Grid { BackgroundColor = Color.FromArgb("#1b1c20"), RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
-        right.Add(head);
-        Grid.SetRow(_content, 1);
-        right.Add(_content);
-
-        var all = new Grid { ColumnDefinitions = { new ColumnDefinition(new GridLength(72)), new ColumnDefinition(GridLength.Star) } };
-        all.Add(left);
-        Grid.SetColumn(right, 1);
-        all.Add(right);
-        Content = new Border
-        {
-            Margin = new Thickness(10, 36, 10, 16),
+            BackgroundColor = Pink,
             StrokeThickness = 0,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 20 },
-            BackgroundColor = Color.FromArgb("#1b1c20"),
-            Content = all,
+            StrokeShape = new RoundRectangle { CornerRadius = 45 * _scale },
+            Content = okLabel,
+            IsVisible = false,
         };
+        var create = new TapGestureRecognizer();
+        create.Tapped += (_, _) => Create();
+        _ok.GestureRecognizers.Add(create);
+        canvas.Place(_ok, 790, 1088, 90, 90);
+
+        var dim = new BoxView { Color = Color.FromArgb("#99000000") };
+        var dimTap = new TapGestureRecognizer();
+        dimTap.Tapped += (_, _) => _page.HideOverlay();
+        dim.GestureRecognizers.Add(dimTap);
+        Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { dim, canvas } };
         ShowTab(editing is null ? 0 : 3);
     }
+
+    private HuntGame? Game => _gameId is null ? null : ShinyOdds.Game(_gameId);
+
+    private HuntMethod? Method => Game is { } game && _methodId is not null ? ShinyOdds.Method(game, _methodId) : null;
+
+    private bool Ready => _speciesId > 0 && Method is not null;
 
     /// <summary>Whether the Pokémon exists in the chosen game; null while no game is chosen.</summary>
     private bool? AvailableInGame(int species)
@@ -271,25 +239,82 @@ internal sealed class ShinyCreateDialog : ContentView
         catch (Exception) { return null; }
     }
 
-    private HuntGame? Game => _gameId is null ? null : ShinyOdds.Game(_gameId);
-
-    private HuntMethod? Method => Game is { } game && _methodId is not null ? ShinyOdds.Method(game, _methodId) : null;
-
-    private bool Ready => _speciesId > 0 && Method is not null;
-
     private void ShowTab(int index)
     {
-        for (var i = 0; i < _rail.Length; i++) _rail[i].BorderWidth = i == index ? 3 : 0;
-        _title.Text = Titles[index];
-        _content.Content = index switch
+        for (var i = 0; i < _tabs.Length; i++)
+        {
+            _tabs[i].TextColor = i == index ? Pink : Grey;
+            _tabLines[i].Color = i == index ? Pink : Colors.Transparent;
+        }
+        _body.Content = index switch
         {
             0 => BuildGames(),
             1 => BuildSpecies(),
             2 => BuildMethods(),
             _ => BuildSettings(),
         };
-        _create.BackgroundColor = Ready ? ShinyUi.Accent : Color.FromArgb("#6b6c70");
-        _create.IsEnabled = Ready;
+        _ok.IsVisible = Ready;
+    }
+
+    private static Border Field(View content) => new()
+    {
+        Stroke = Pink,
+        StrokeThickness = 2,
+        StrokeShape = new RoundRectangle { CornerRadius = 22 },
+        Padding = new Thickness(14, 0),
+        HeightRequest = 44,
+        Content = content,
+    };
+
+    // ── Game ─────────────────────────────────────────────────────────────────
+
+    private View BuildGames()
+    {
+        var cover = Math.Floor((944 * _scale - 3 * 10) / 4);
+        var stack = new VerticalStackLayout { Spacing = 10, Padding = new Thickness(0, 0, 0, 12) };
+        foreach (var ids in GameRows)
+        {
+            var line = new HorizontalStackLayout { Spacing = 10, HorizontalOptions = LayoutOptions.Center };
+            foreach (var id in ids)
+            {
+                if (ShinyOdds.Game(id) is not { } game) continue;
+                var picture = new Image
+                {
+                    Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("shiny/game_" + id.Replace('-', '_') + ".webp").GetAwaiter().GetResult()),
+                    Aspect = Aspect.AspectFit,
+                    WidthRequest = cover,
+                    HeightRequest = cover * 0.963,
+                };
+                var frame = new Border
+                {
+                    Stroke = Pink,
+                    StrokeThickness = id == _gameId ? 4 : 0,
+                    StrokeShape = new RoundRectangle { CornerRadius = 14 },
+                    Padding = 0,
+                    Content = picture,
+                };
+                var tap = new TapGestureRecognizer();
+                tap.Tapped += (_, _) => PickGame(game.Id);
+                frame.GestureRecognizers.Add(tap);
+                line.Add(frame);
+            }
+            stack.Add(line);
+        }
+        return new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = stack };
+    }
+
+    private void PickGame(string id)
+    {
+        _gameId = id;
+        var game = Game;
+        // A method the new game does not have is dropped; so is a charm it cannot use.
+        if (game is not null && ShinyOdds.Method(game, _methodId ?? "") is null)
+        {
+            _methodId = null;
+            _choices = new();
+        }
+        if (game is not null && !game.HasCharm) _charm = false;
+        ShowTab(_speciesId == 0 ? 1 : _methodId is null ? 2 : 3);
     }
 
     // ── Pokémon ──────────────────────────────────────────────────────────────
@@ -300,8 +325,8 @@ internal sealed class ShinyCreateDialog : ContentView
         {
             Placeholder = "Rechercher…",
             FontFamily = ShinyUi.FontName,
-            TextColor = Colors.White,
-            PlaceholderColor = ShinyUi.Muted,
+            TextColor = Ink,
+            PlaceholderColor = Grey,
             BackgroundColor = Colors.Transparent,
         };
         var list = new CollectionView
@@ -309,36 +334,31 @@ internal sealed class ShinyCreateDialog : ContentView
             SelectionMode = SelectionMode.None,
             ItemTemplate = new DataTemplate(() => new SpeciesCell(_page, PickSpecies, () => _speciesId, AvailableInGame)),
             ItemsSource = SpeciesList(""),
-            Margin = new Thickness(18, 0),
         };
         query.TextChanged += (_, _) => list.ItemsSource = SpeciesList(query.Text);
-        var sort = ShinyUi.Round("⇅", 46, filled: true);
+        var sort = new Button { Text = _byName ? "A–Z" : "N°", FontFamily = ShinyUi.FontName, FontSize = 15, TextColor = Colors.White, BackgroundColor = Pink, CornerRadius = 20, HeightRequest = 40, Padding = new Thickness(14, 0) };
         sort.Clicked += (_, _) =>
         {
             _byName = !_byName;
+            sort.Text = _byName ? "A–Z" : "N°";
             list.ItemsSource = SpeciesList(query.Text);
         };
-        var shuffle = ShinyUi.Round("⤮", 46, filled: true);
+        var shuffle = new Button { Text = "Au hasard", FontFamily = ShinyUi.FontName, FontSize = 15, TextColor = Colors.White, BackgroundColor = Pink, CornerRadius = 20, HeightRequest = 40, Padding = new Thickness(14, 0) };
         shuffle.Clicked += (_, _) => PickSpecies(_species[System.Random.Shared.Next(_species.Count)].Id);
 
-        var tools = new HorizontalStackLayout { Spacing = 12, Padding = new Thickness(18, 4) };
+        var tools = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 0, 0, 8) };
+        tools.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        tools.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        tools.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        tools.Add(Field(query));
+        Grid.SetColumn(sort, 1);
         tools.Add(sort);
+        Grid.SetColumn(shuffle, 2);
         tools.Add(shuffle);
-        var box = new Border
-        {
-            Stroke = ShinyUi.Accent,
-            StrokeThickness = 2,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 23 },
-            Padding = new Thickness(14, 0),
-            HeightRequest = 46,
-            Margin = new Thickness(18, 4, 18, 8),
-            Content = query,
-        };
-        var grid = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
+
+        var grid = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
         grid.Add(tools);
-        Grid.SetRow(box, 1);
-        grid.Add(box);
-        Grid.SetRow(list, 2);
+        Grid.SetRow(list, 1);
         grid.Add(list);
         return grid;
     }
@@ -357,64 +377,7 @@ internal sealed class ShinyCreateDialog : ContentView
     private void PickSpecies(int id)
     {
         _speciesId = id;
-        ShowTab(_gameId is null ? 0 : _methodId is null ? 2 : 1);
-    }
-
-    // ── Game ─────────────────────────────────────────────────────────────────
-
-    private View BuildGames()
-    {
-        var query = new Entry
-        {
-            Placeholder = "Rechercher…",
-            FontFamily = ShinyUi.FontName,
-            TextColor = Colors.White,
-            PlaceholderColor = ShinyUi.Muted,
-            BackgroundColor = Colors.Transparent,
-        };
-        var list = new CollectionView
-        {
-            SelectionMode = SelectionMode.None,
-            ItemTemplate = new DataTemplate(() => new GameCell(PickGame, () => _gameId)),
-            ItemsSource = GameList(""),
-            Margin = new Thickness(18, 0),
-        };
-        query.TextChanged += (_, _) => list.ItemsSource = GameList(query.Text);
-        var box = new Border
-        {
-            Stroke = ShinyUi.Accent,
-            StrokeThickness = 2,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 23 },
-            Padding = new Thickness(14, 0),
-            HeightRequest = 46,
-            Margin = new Thickness(18, 4, 18, 8),
-            Content = query,
-        };
-        var grid = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
-        grid.Add(box);
-        Grid.SetRow(list, 1);
-        grid.Add(list);
-        return grid;
-    }
-
-    private static List<HuntGame> GameList(string? text)
-    {
-        var query = text?.Trim() ?? "";
-        return [.. ShinyOdds.Games.Where(g => query.Length == 0 || g.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase))];
-    }
-
-    private void PickGame(string id)
-    {
-        _gameId = id;
-        var game = Game;
-        // A method the new game does not have is dropped; so is a charm it cannot use.
-        if (game is not null && ShinyOdds.Method(game, _methodId ?? "") is null)
-        {
-            _methodId = null;
-            _choices = new();
-        }
-        if (game is not null && !game.HasCharm) _charm = false;
-        ShowTab(_speciesId == 0 ? 1 : _methodId is null ? 2 : 0);
+        ShowTab(_gameId is null ? 0 : _methodId is null ? 2 : 3);
     }
 
     // ── Method ───────────────────────────────────────────────────────────────
@@ -422,30 +385,31 @@ internal sealed class ShinyCreateDialog : ContentView
     private View BuildMethods()
     {
         if (Game is not { } game)
-            return ShinyUi.Txt("Choisis d'abord un jeu : les méthodes dépendent du jeu.", 18, ShinyUi.Muted, align: TextAlignment.Center);
-        var stack = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(18, 8, 18, 24) };
+            return ShinyUi.Txt("Choisis d'abord un jeu : les méthodes dépendent du jeu.", 18, Grey, align: TextAlignment.Center);
+        var stack = new VerticalStackLayout { Spacing = 8, Padding = new Thickness(0, 0, 0, 12) };
         foreach (var method in game.Methods)
         {
             var current = method;
-            var badge = new Border
+            var icon = new Image
             {
-                BackgroundColor = ShinyUi.Accent,
-                StrokeThickness = 0,
-                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 22 },
-                WidthRequest = 44,
-                HeightRequest = 44,
-                Content = ShinyUi.Txt(method.Abbr, 18, bold: true, align: TextAlignment.Center),
+                Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("shiny/method_" + current.Id + ".png").GetAwaiter().GetResult()),
+                WidthRequest = 52,
+                HeightRequest = 52,
+                VerticalOptions = LayoutOptions.Center,
             };
-            var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-            row.Add(ShinyUi.Txt(method.Name.ToUpperInvariant(), 21, ShinyUi.AccentText, bold: true));
-            Grid.SetColumn(badge, 1);
-            row.Add(badge);
+            var texts = new VerticalStackLayout { Spacing = 0, VerticalOptions = LayoutOptions.Center };
+            texts.Add(ShinyUi.Txt(method.Name, 20, Ink, bold: true));
+            texts.Add(ShinyUi.Txt($"Taux : {ShinyOdds.Compute(game, method, false, new Dictionary<string, int>()).Current}", 14, Grey));
+            var row = new Grid { ColumnSpacing = 14, ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) } };
+            row.Add(icon);
+            Grid.SetColumn(texts, 1);
+            row.Add(texts);
             var card = new Border
             {
-                BackgroundColor = method.Id == _methodId ? Color.FromArgb("#3b3f66") : ShinyUi.Card,
+                BackgroundColor = method.Id == _methodId ? Color.FromArgb("#ffd9e3") : Color.FromArgb("#f1f2f8"),
                 StrokeThickness = 0,
-                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 },
-                Padding = new Thickness(18, 14, 14, 14),
+                StrokeShape = new RoundRectangle { CornerRadius = 16 },
+                Padding = new Thickness(12, 8),
                 Content = row,
             };
             var tap = new TapGestureRecognizer();
@@ -453,14 +417,14 @@ internal sealed class ShinyCreateDialog : ContentView
             card.GestureRecognizers.Add(tap);
             stack.Add(card);
         }
-        return new ScrollView { Content = stack };
+        return new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = stack };
     }
 
     private void PickMethod(HuntMethod method)
     {
         if (_methodId != method.Id) _choices = new();
         _methodId = method.Id;
-        ShowTab(3);
+        ShowTab(_speciesId == 0 ? 1 : 3);
     }
 
     // ── Settings ─────────────────────────────────────────────────────────────
@@ -468,28 +432,29 @@ internal sealed class ShinyCreateDialog : ContentView
     private View BuildSettings()
     {
         if (Method is not { } method || Game is not { } game)
-            return ShinyUi.Txt("Choisis un jeu et une méthode pour régler la chasse.", 18, ShinyUi.Muted, align: TextAlignment.Center);
+            return ShinyUi.Txt("Choisis un jeu et une méthode pour régler la chasse.", 18, Grey, align: TextAlignment.Center);
 
-        _preview = ShinyUi.Txt("", 17, ShinyUi.AccentText);
-        var stack = new VerticalStackLayout { Spacing = 16, Padding = new Thickness(18, 8, 18, 24) };
-        stack.Add(ShinyUi.Txt($"{ShinyUi.SpeciesName(_page.Data, _speciesId)} · {game.Name} · {method.Name}", 16, ShinyUi.Muted));
+        _preview = ShinyUi.Txt("", 16, Ink, bold: true);
+        var stack = new VerticalStackLayout { Spacing = 16, Padding = new Thickness(0, 0, 0, 24) };
+        var species = _speciesId > 0 ? ShinyUi.SpeciesName(_page.Data, _speciesId) : "Pokémon à choisir";
+        stack.Add(ShinyUi.Txt($"{species} · {game.Name} · {method.Name}", 16, Grey));
         if (game.HasCharm && method.CharmApplies)
         {
-            var toggle = new Switch { IsToggled = _charm, OnColor = ShinyUi.Accent, VerticalOptions = LayoutOptions.Center };
+            var toggle = new Switch { IsToggled = _charm, OnColor = Pink, VerticalOptions = LayoutOptions.Center };
             toggle.Toggled += (_, args) =>
             {
                 _charm = args.Value;
                 UpdatePreview();
             };
             var row = new Grid { ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-            row.Add(ShinyUi.Txt("Charme Chroma", 20));
+            row.Add(ShinyUi.Txt("Charme Chroma", 20, Ink));
             Grid.SetColumn(toggle, 1);
             row.Add(toggle);
             stack.Add(row);
         }
         foreach (var group in ShinyOdds.OptionsOf(method))
         {
-            stack.Add(ShinyUi.Txt(group.Label, 20));
+            stack.Add(ShinyUi.Txt(group.Label, 20, Ink));
             var chips = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };
             var buttons = new List<Button>();
             for (var i = 0; i < group.Choices.Length; i++)
@@ -519,15 +484,15 @@ internal sealed class ShinyCreateDialog : ContentView
         }
         stack.Add(_preview);
         UpdatePreview();
-        return new ScrollView { Content = stack };
+        return new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = stack };
     }
 
     private static void Highlight(List<Button> chips, int selected)
     {
         for (var i = 0; i < chips.Count; i++)
         {
-            chips[i].BackgroundColor = i == selected ? ShinyUi.Accent : ShinyUi.Card;
-            chips[i].TextColor = i == selected ? Colors.White : ShinyUi.Muted;
+            chips[i].BackgroundColor = i == selected ? Pink : Color.FromArgb("#eceef5");
+            chips[i].TextColor = i == selected ? Colors.White : Ink;
         }
     }
 
