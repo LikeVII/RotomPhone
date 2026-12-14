@@ -495,7 +495,7 @@ public sealed class ShinyDexView : ContentView
         _page = page;
         SafeAreaEdges = SafeAreaEdges.None;
 
-        _dex = new PokedexView(bank) { SafeAreaEdges = SafeAreaEdges.None };
+        _dex = new PokedexView(bank);
         _dex.UseShinyLook(page.Sprites, id => _owned.Contains(id), "shiny/shiny_dex_card.png", "shiny/shiny_counter_background.webp");
         _dex.PickCard = OpenCard;
 
