@@ -56,7 +56,7 @@ public static class RotomAssets
             using var stream = FileSystem.OpenAppPackageFileAsync(name).GetAwaiter().GetResult();
             using var bytes = new MemoryStream();
             stream.CopyTo(bytes);
-            image = SKImage.FromEncodedData(bytes.ToArray());
+            image = SKImage.FromEncodedData(bytes.ToArray())?.ToRasterImage(true);
         }
         catch (Exception)
         {

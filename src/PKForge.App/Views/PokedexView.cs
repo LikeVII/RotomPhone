@@ -151,7 +151,7 @@ public sealed class PokedexView : SKCanvasView
         "rotomphone/shell/menu_pokedex_trier.png", "rotomphone/shell/menu_pokedex_autres.png", "rotomphone/shell/menu_pokedex_par_jeu.png",
     ];
 
-    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.None);
 
     private readonly IBankService _bank;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -161,6 +161,7 @@ public sealed class PokedexView : SKCanvasView
     private HashSet<int> _registered = [];
 
     private readonly Dictionary<int, SKImage> _art = [];
+    private readonly Dictionary<int, SKImage> _dark = [];
     private readonly LinkedList<int> _artOrder = new();
     private readonly HashSet<int> _artLoading = [];
     private SKImage? _background;
@@ -349,6 +350,7 @@ public sealed class PokedexView : SKCanvasView
             _artOrder.AddFirst(species);
             return known;
         }
+        if (_homeAttempts.GetValueOrDefault(species) >= 4) return null;
         if (!_artLoading.Add(species)) return null;
         var look = new SpriteLook(species, 0, true);
         var attempts = _homeAttempts.GetValueOrDefault(species) + 1;
@@ -357,11 +359,16 @@ public sealed class PokedexView : SKCanvasView
         void Prepare()
         {
             SKImage? fitted = null;
+            SKImage? silhouette = null;
             try
             {
                 var bitmap = sprites.GetHome(look);
                 if (bitmap is null && sprites.HomeUnavailable(look)) bitmap = sprites.GetSprite(look);
-                if (bitmap is not null) fitted = Fit(bitmap);
+                if (bitmap is not null)
+                {
+                    fitted = Fit(bitmap);
+                    if (fitted is not null) silhouette = Silhouette(fitted);
+                }
             }
             catch (Exception error)
             {
@@ -373,11 +380,13 @@ public sealed class PokedexView : SKCanvasView
                 if (fitted is not null)
                 {
                     _art[species] = fitted;
+                    if (silhouette is not null) _dark[species] = silhouette;
                     _artOrder.AddFirst(species);
                     while (_artOrder.Count > ArtLimit && _artOrder.Last is { } last)
                     {
                         _artOrder.RemoveLast();
                         if (_art.Remove(last.Value, out var old)) old.Dispose();
+                        if (_dark.Remove(last.Value, out var oldDark)) oldDark.Dispose();
                     }
                     RequestRepaint();
                 }
@@ -385,10 +394,29 @@ public sealed class PokedexView : SKCanvasView
             });
         }
 
-        if (sprites.GetHome(look) is not null || sprites.HomeUnavailable(look) && sprites.GetSprite(look) is not null) _ = Task.Run(Prepare);
-        else if (sprites.HomeUnavailable(look)) sprites.Warm(look, () => _ = Task.Run(Prepare));
-        else sprites.WarmHome(look, () => _ = Task.Run(Prepare));
+        // Nothing is read or decoded on the UI thread: it only learns afterwards whether the model is ready or must be fetched.
+        _ = Task.Run(() =>
+        {
+            var ready = sprites.GetHome(look) is not null || sprites.HomeUnavailable(look) && sprites.GetSprite(look) is not null;
+            if (ready) { Prepare(); return; }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (sprites.HomeUnavailable(look)) sprites.Warm(look, () => _ = Task.Run(Prepare));
+                else sprites.WarmHome(look, () => _ = Task.Run(Prepare));
+            });
+        });
         return null;
+    }
+
+    /// <summary>The model in flat dark blue, made once so unowned species cost nothing to draw.</summary>
+    private static SKImage? Silhouette(SKImage model)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(model.Width, model.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        if (surface is null) return null;
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var paint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(new SKColor(10, 12, 24), SKBlendMode.SrcIn) };
+        surface.Canvas.DrawImage(model, 0, 0, paint);
+        return surface.Snapshot();
     }
 
     private static SKImage? Fit(SKBitmap bitmap)
@@ -467,7 +495,6 @@ public sealed class PokedexView : SKCanvasView
         using var font = new SKFont(RotomFont.Face, 22f) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
         using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
         using var ring = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f };
-        using var black = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(new SKColor(10, 12, 24), SKBlendMode.SrcIn) };
         using var shade = new SKPaint { Color = SKColor.Parse(_home is null ? "#7A1830" : "#141f55").WithAlpha(90), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5f };
 
         var firstRow = Math.Max(0, (int)MathF.Floor((_scroll - Top) / RowStep));
@@ -484,7 +511,7 @@ public sealed class PokedexView : SKCanvasView
             if (picture is { } art)
             {
                 var artRect = new SKRect(r.Left + 16f, r.Top + 21f, r.Left + 230f, r.Top + 235f);
-                if (_home is not null && !owned) canvas.DrawImage(art, artRect, Smooth, black);
+                if (_home is not null && !owned && _dark.TryGetValue(entry.Number, out var dark)) canvas.DrawImage(dark, artRect, Smooth);
                 else canvas.DrawImage(art, artRect, Smooth);
             }
 

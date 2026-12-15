@@ -154,6 +154,7 @@ public sealed class MainActivity : MauiAppCompatActivity
         public override bool OnScaleBegin(ScaleGestureDetector? detector)
         {
             owner._pinchTotal = 1f;
+            Services.PinchBus.RaiseBegan(detector?.FocusX ?? 0f, detector?.FocusY ?? 0f);
             return true;
         }
 

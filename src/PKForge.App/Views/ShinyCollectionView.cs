@@ -23,6 +23,10 @@ public sealed class ShinyCollectionView : ContentView
     private List<MorphItem> _items = [];
     private int _prebuildToken;
     private double _t;
+    private ScrollView _scrollView = null!;
+    private double _focusX, _focusY;
+    private int _anchor = -1;
+    private double _anchorFrac;
     private bool _pinching;
 
     /// <summary>One caught shiny of the list, drawn as a big card and as a small square; the two morph into each other.</summary>
@@ -70,6 +74,7 @@ public sealed class ShinyCollectionView : ContentView
 
         var column = new VerticalStackLayout { SafeAreaEdges = SafeAreaEdges.None, Children = { title, _host, _spacer } };
         var scroll = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = column };
+        _scrollView = scroll;
 
         _barList = NewBar();
         _barList.Place(ShinyArt.Of("shiny_icon_plus.png"), 128, 57, 53, 53);
@@ -154,11 +159,13 @@ public sealed class ShinyCollectionView : ContentView
         };
         Loaded += (_, _) =>
         {
+            PinchBus.Began += OnPinchBegan;
             PinchBus.Changed += OnPinchChanged;
             PinchBus.Ended += OnPinch;
         };
         Unloaded += (_, _) =>
         {
+            PinchBus.Began -= OnPinchBegan;
             PinchBus.Changed -= OnPinchChanged;
             PinchBus.Ended -= OnPinch;
         };
@@ -213,6 +220,14 @@ public sealed class ShinyCollectionView : ContentView
         var rows = (count + 2) / 3;
         _morph.HeightRequest = Math.Max(1, Lerp(count * bigStep, rows * smallStep, t) - Gap);
         _morph.WidthRequest = BigW;
+        if (_anchor >= 0 && _anchor < count)
+        {
+            // The card under the fingers stays under the fingers while the layout changes.
+            var centerY = Lerp(_anchor * bigStep + BigH / 2, _anchor / 3 * smallStep + CellH / 2, t);
+            var itemH = Lerp(BigH, CellH, t);
+            var target = Math.Max(0, centerY + _anchorFrac * itemH + 219 * _k - _focusY);
+            _ = _scrollView.ScrollToAsync(0, target, false);
+        }
         for (var i = 0; i < count; i++)
         {
             var bigCenterX = BigW / 2;
@@ -278,12 +293,49 @@ public sealed class ShinyCollectionView : ContentView
     }
 
     /// <summary>The cards follow the fingers: the big ones shrink into squares, or the squares grow into big cards.</summary>
+    private void OnPinchBegan(float xPixels, float yPixels)
+    {
+        var density = DeviceDisplay.Current.MainDisplayInfo.Density;
+        _focusX = xPixels / density;
+        _focusY = yPixels / density;
+    }
+
+    /// <summary>Finds the card under the fingers when the pinch starts.</summary>
+    private void FindAnchor()
+    {
+        _anchor = -1;
+        _anchorFrac = 0;
+        if (_items.Count == 0) return;
+        var y = _focusY + _scrollView.ScrollY - 219 * _k;
+        var x = _focusX - 13 * _k;
+        int index;
+        double center, height;
+        if (_small)
+        {
+            var col = (int)Math.Clamp(Math.Floor(x / (CellW + ColGap)), 0, 2);
+            var row = (int)Math.Max(0, Math.Floor(y / (CellH + Gap)));
+            index = row * 3 + col;
+            height = CellH;
+            center = row * (CellH + Gap) + CellH / 2;
+        }
+        else
+        {
+            index = (int)Math.Max(0, Math.Floor(y / (BigH + Gap)));
+            height = BigH;
+            center = index * (BigH + Gap) + BigH / 2;
+        }
+        _anchor = Math.Min(index, _items.Count - 1);
+        if (_anchor != index) return;
+        _anchorFrac = Math.Clamp((y - center) / height, -0.5, 0.5);
+    }
+
     private void OnPinchChanged(float total)
     {
         if (Parent is null || _detail is not null || _animating || _items.Count == 0) return;
         if (!_pinching)
         {
             _pinching = true;
+            FindAnchor();
             _prebuildToken++;
             foreach (var it in _items)
             {
@@ -309,6 +361,7 @@ public sealed class ShinyCollectionView : ContentView
             _small = target >= 1;
             _animating = false;
             SetRest(_small);
+            _anchor = -1;
             PrebuildOther();
         });
     }
@@ -452,24 +505,24 @@ public sealed class ShinyCollectionView : ContentView
         {
             var mon = new SpriteImage { InputTransparent = true };
             mon.ShowShiny(_page.Sprites, item.Species);
-            card.Place(mon, 180, 70, 700, 470);
+            card.Place(mon, 289, 116, 477, 442);
         }
-        card.Place(ShinyArt.Ball(item.Ball), 76, 51, 64, 64);
-        Field(card, Shown(item), item.Name.Length == 0, 150, 39, 256, 89, 56, TextAlignment.Start, memo ? () => _ = EditNameAsync(item) : null);
+        card.Place(ShinyArt.Ball(item.Ball), 73, 51, 65, 65);
+        Field(card, Shown(item), item.Name.Length == 0, 66, 39, 340, 89, 53, TextAlignment.Center, memo ? () => _ = EditNameAsync(item) : null);
         if (memo) card.Tap(66, 39, 84, 89, () => _ = EditBallAsync(item));
 
         var time = ShinyUi.Duration(item.TotalMs);
         var encounters = item.Encounters.ToString();
-        card.Text("Temps de chasse", 65, 527, 269, 66, Fit("Temps de chasse", 269, 28), align: TextAlignment.Start);
-        card.Text("Nombre de rencontre", 770, 527, 219, 66, Fit("Nombre de rencontre", 219, 28), align: TextAlignment.End);
-        Field(card, time, false, 65, 571, 269, 66, 54, TextAlignment.Start, memo ? () => _ = EditTimeAsync(item) : null);
-        Field(card, encounters, false, 770, 571, 219, 66, 60, TextAlignment.End, memo ? () => _ = EditEncountersAsync(item) : null);
+        card.Text("Temps de chasse", 65, 533, 269, 66, Fit("Temps de chasse", 269, 21), align: TextAlignment.Center);
+        card.Text("Nombre de rencontre", 770, 533, 219, 66, Fit("Nombre de rencontre", 219, 21), align: TextAlignment.Center);
+        Field(card, time, false, 65, 577, 269, 66, 46, TextAlignment.Center, memo ? () => _ = EditTimeAsync(item) : null);
+        Field(card, encounters, false, 770, 577, 219, 66, 46, TextAlignment.Center, memo ? () => _ = EditEncountersAsync(item) : null);
 
         var species = item.Species > 0 ? ShinyUi.SpeciesName(_page.Data, item.Species) : "Choisir…";
-        Field(card, species, item.Species == 0, 575, 653, 414, 66, 40, TextAlignment.End, null);
-        Field(card, game?.Name ?? "Choisir…", game is null, 575, 713, 414, 66, 40, TextAlignment.End, memo ? () => _page.ShowCreateCatch(item, false, 0) : null);
-        Field(card, method?.Name ?? "Choisir…", method is null, 575, 773, 414, 66, 40, TextAlignment.End, memo ? () => _page.ShowCreateCatch(item, false, 2) : null);
-        Field(card, LongDate(item.CaughtUtc), false, 575, 833, 414, 66, 40, TextAlignment.End, memo ? () => _ = EditDateAsync(item) : null);
+        Field(card, species, item.Species == 0, 575, 653, 414, 66, 34, TextAlignment.End, null);
+        Field(card, game?.Name ?? "Choisir…", game is null, 575, 713, 414, 66, 34, TextAlignment.End, memo ? () => _page.ShowCreateCatch(item, false, 0) : null);
+        Field(card, method?.Name ?? "Choisir…", method is null, 575, 773, 414, 66, 34, TextAlignment.End, memo ? () => _page.ShowCreateCatch(item, false, 2) : null);
+        Field(card, LongDate(item.CaughtUtc), false, 575, 833, 414, 66, 34, TextAlignment.End, memo ? () => _ = EditDateAsync(item) : null);
 
         if (memo)
         {
@@ -520,10 +573,10 @@ public sealed class ShinyCollectionView : ContentView
         card.Place(ShinyArt.Of("shiny_collection_small.webp"), 0, 0, 322, 430);
         var mon = new SpriteImage { InputTransparent = true };
         mon.ShowShiny(_page.Sprites, item.Species);
-        card.Place(mon, 20, 21, 283, 305);
-        card.Place(ShinyArt.Ball(item.Ball), 16, 352, 44, 44);
+        card.Place(mon, 47, 59, 234, 217);
+        card.Place(ShinyArt.Ball(item.Ball), 20, 345, 58, 58);
         var name = Shown(item);
-        card.Text(name, 66, 326, 236, 96, Fit(name, 236, 44), align: TextAlignment.Start);
+        card.Text(name, 8, 326, 294, 96, Fit(name, 294, 52), align: TextAlignment.End);
         card.Tap(0, 0, 322, 430, () =>
         {
             _detail = item;

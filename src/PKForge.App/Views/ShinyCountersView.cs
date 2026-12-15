@@ -130,8 +130,7 @@ internal sealed class HuntCard : DesignCanvas
     private readonly VerticalStackLayout _panel = new() { Spacing = 10, Padding = new Thickness(26, 22) };
     private readonly Border _oddsBox;
     private readonly List<View> _settingsViews = [];
-    private Label? _dvLabel;
-    private BoxView? _dvArea;
+    private ShinyDvPanel _dvBox = null!;
     private readonly List<View> _foundViews = [];
     private Label _gameValue = null!;
     private Label _methodValue = null!;
@@ -206,6 +205,9 @@ internal sealed class HuntCard : DesignCanvas
             Content = new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = _panel },
         };
         Place(_oddsBox, 0, 0, 899, 1055);
+        // First generation: the DV calculator sits on the top of the card, so the counter stays visible under it.
+        _dvBox = new ShinyDvPanel(_page, _hunt, HideAll, ShowOdds);
+        Place(_dvBox, 0, 0, 899, 640);
 
         _mon.ShowShiny(_page.Sprites, _hunt.Species);
         Refresh();
@@ -283,7 +285,7 @@ internal sealed class HuntCard : DesignCanvas
         _oddsOpen = false;
         _oddsBox.IsVisible = false;
         foreach (var view in _settingsViews) view.IsVisible = false;
-        if (_dvLabel is not null) _dvLabel.IsVisible = _dvArea!.IsVisible = false;
+        _dvBox.IsVisible = false;
         foreach (var view in _foundViews) view.IsVisible = false;
     }
 
@@ -310,15 +312,6 @@ internal sealed class HuntCard : DesignCanvas
         Tap(775, 495, 85, 70, async () => await DeleteAsync(), Add);
         Tap(810, 25, 75, 75, HideAll, Add);
         Tap(39, 45, 820, 110, () => _page.ShowCreate(_hunt), Add);
-        // First generation only: the DVs decide whether the Pokémon will be shiny once transferred to generation 2.
-        _dvLabel = Text("Calculateur de DV", 174, 442, 561, 48, 32);
-        _dvLabel.TextColor = Color.FromArgb("#ffd54a");
-        _dvLabel.IsVisible = false;
-        _dvArea = new BoxView { Color = Colors.Transparent, IsVisible = false };
-        var dvTap = new TapGestureRecognizer();
-        dvTap.Tapped += (_, _) => _page.ShowOverlay(new ShinyDvCalculator(_page, _hunt.Species, _hunt.GameId == "yellow"));
-        _dvArea.GestureRecognizers.Add(dvTap);
-        Place(_dvArea, 174, 437, 561, 55);
     }
 
     private static bool IsFirstGeneration(string gameId) => gameId is "red" or "green" or "blue" or "yellow";
@@ -392,6 +385,17 @@ internal sealed class HuntCard : DesignCanvas
     {
         OpenOdds("CHANCES CHROMATIQUES");
         _oddsOpen = true;
+        if (IsFirstGeneration(_hunt.GameId))
+        {
+            var dv = ShinyUi.Txt("➜ Calculateur de DV", 18, Color.FromArgb("#ffd54a"), bold: true);
+            var open = new TapGestureRecognizer();
+            open.Tapped += (_, _) => ShowDv();
+            dv.GestureRecognizers.Add(open);
+            _panel.Add(dv);
+            var note = ShinyUi.Txt("En 1re génération, aucun Pokémon n'est chromatique dans le jeu : ce sont les DV qui décident s'il le sera après un transfert vers Or, Argent ou Cristal.", 14, ShinyUi.Muted);
+            note.LineBreakMode = LineBreakMode.WordWrap;
+            _panel.Add(note);
+        }
         if (Game is not { } game || Method is not { } method)
         {
             _panel.Add(ShinyUi.Txt("Le jeu ou la méthode de cette chasse n'existe plus.", 17, ShinyUi.Muted));
@@ -422,6 +426,13 @@ internal sealed class HuntCard : DesignCanvas
         }
     }
 
+    private void ShowDv()
+    {
+        HideAll();
+        _dvBox.Refresh();
+        _dvBox.IsVisible = true;
+    }
+
     private void ShowCaught()
     {
         if (_draftName.Length == 0) _draftName = _hunt.Name;
@@ -438,7 +449,6 @@ internal sealed class HuntCard : DesignCanvas
         _gameValue.Text = Game?.Name ?? "?";
         _methodValue.Text = Method?.Name ?? "?";
         foreach (var view in _settingsViews) view.IsVisible = true;
-        _dvLabel!.IsVisible = _dvArea!.IsVisible = IsFirstGeneration(_hunt.GameId);
     }
 
     private async Task EditDraftAsync()

@@ -94,6 +94,8 @@ public static class ShinyOdds
     private static readonly HuntMethod Underground = new("underground", "Grand Souterrain (40 Taupiqueur)", "GS", FixedOdds: 2048, CharmApplies: false);
     // Chain fishing: 2 extra rolls per fish in a row, up to 40 (about 1 in 100).
     private static readonly HuntMethod ChainFishing = new("chainfish", "Pêche à la chaîne", "PC", Options: ["fishchain"]);
+    // First generation: the wild grass cannot give the shiny DVs; fishing, gifts and stationary Pokémon can.
+    private static readonly HuntMethod Fishing = new("random", "Pêche", "Pê");
     private static readonly HuntMethod GoCatch = new("random", "Capture dans Pokémon GO", "GO");
     private static readonly HuntMethod TeraRaid = new("tera", "Téra-Raid", "Tr", FixedOdds: 4103.05, CharmApplies: false);
 
@@ -137,10 +139,10 @@ public static class ShinyOdds
         G("ruby", "Pokémon Rubis", GameVersion.R, 8192, 0, Wild, Soft),
         G("sapphire", "Pokémon Saphir", GameVersion.S, 8192, 0, Wild, Soft),
         // First generation: no shiny exists in the games themselves, it is the DVs that would make one in generation 2 (see the DV calculator).
-        G("red", "Pokémon Rouge", GameVersion.RD, 8192, 0, Wild, Soft, Gift),
-        G("green", "Pokémon Vert", GameVersion.GN, 8192, 0, Wild, Soft, Gift),
-        G("blue", "Pokémon Bleu", GameVersion.BU, 8192, 0, Wild, Soft, Gift),
-        G("yellow", "Pokémon Jaune", GameVersion.YW, 8192, 0, Wild, Soft, Gift),
+        G("red", "Pokémon Rouge", GameVersion.RD, 8192, 0, Soft, Gift, Fishing),
+        G("green", "Pokémon Vert", GameVersion.GN, 8192, 0, Soft, Gift, Fishing),
+        G("blue", "Pokémon Bleu", GameVersion.BU, 8192, 0, Soft, Gift, Fishing),
+        G("yellow", "Pokémon Jaune", GameVersion.YW, 8192, 0, Soft, Gift, Fishing),
         new HuntGame("go", "Pokémon GO", GameVersion.GO, 4096, false, 0, [GoCatch], true),
         G("crystal", "Pokémon Cristal", GameVersion.C, 8192, 0, Wild, Soft, BreedingShinyParent),
         G("gold", "Pokémon Or", GameVersion.GD, 8192, 0, Wild, Soft, BreedingShinyParent),
