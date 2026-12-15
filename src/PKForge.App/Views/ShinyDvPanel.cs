@@ -1,4 +1,5 @@
 using Microsoft.Maui.Controls.Shapes;
+using PKForge.App.Services;
 using PKHeX.Core;
 
 namespace PKForge.App.Views;
