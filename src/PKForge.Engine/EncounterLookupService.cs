@@ -63,6 +63,38 @@ public sealed class EncounterLookupService : IEncounterLookup
         }
     }
 
+    private readonly Dictionary<GameVersion, IReadOnlySet<int>> _obtainable = [];
+
+    public IReadOnlySet<int> ObtainableSpecies(int version)
+    {
+        var game = (GameVersion)version;
+        lock (_gate)
+        {
+            if (_obtainable.TryGetValue(game, out var cached)) return cached;
+        }
+        var found = new HashSet<int>();
+        var save = GetBlankSave(game);
+        if (save is not null)
+        {
+            for (var species = 1; species <= save.MaxSpeciesID; species++)
+            {
+                try
+                {
+                    if (EncounterDatabase.Enumerate(save, species, 0, game).Count > 0) found.Add(species);
+                }
+                catch (Exception)
+                {
+                    // One species the generator cannot handle must not hide the others.
+                }
+            }
+        }
+        lock (_gate)
+        {
+            _obtainable[game] = found;
+            return found;
+        }
+    }
+
     /// <summary>Blank saves are reused: building one per game is the expensive part,
     /// and the generator only reads format, personal data, and trainer identity.</summary>
     private SaveFile? GetBlankSave(GameVersion version)

@@ -661,6 +661,9 @@ public sealed record GameEncounterListing(
 public interface IEncounterLookup
 {
     IReadOnlyList<GameEncounterListing> Describe(int species, int form);
+
+    /// <summary>Every species that can be obtained in one game in any way (wild, gift, egg, evolution...). The version is a PKHeX GameVersion value.</summary>
+    IReadOnlySet<int> ObtainableSpecies(int version);
 }
 
 public sealed record BagPouch(string Name, IReadOnlyList<BagItem> Items);

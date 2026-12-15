@@ -19,11 +19,14 @@ public sealed class ShinyHuntPage : ContentPage
     private readonly Grid _header = new();
     private IDispatcherTimer? _timer;
     private int _tab;
+    public IEncounterLookup Encounters { get; }
+    private bool _dexFromCollection;
     private readonly Grid _bar = new() { BackgroundColor = ShinyUi.Bar, Padding = new Thickness(0, 0, 0, 6) };
     private readonly Label _title = ShinyUi.Txt("Compteurs", 22, bold: true, align: TextAlignment.Center);
 
-    public ShinyHuntPage(ShinyStore store, ISpriteService sprites, IGameDataService data)
+    public ShinyHuntPage(ShinyStore store, ISpriteService sprites, IGameDataService data, IBankService bank, IEncounterLookup encounters)
     {
+        Encounters = encounters;
         Store = store;
         Sprites = sprites;
         Data = data;
@@ -33,7 +36,7 @@ public sealed class ShinyHuntPage : ContentPage
 
         _counters = new ShinyCountersView(this);
         _collection = new ShinyCollectionView(this);
-        _dex = new ShinyDexView(this);
+        _dex = new ShinyDexView(this, bank);
 
         var back = new Button
         {
@@ -111,7 +114,8 @@ public sealed class ShinyHuntPage : ContentPage
         // The counters and the collection are two separate screens of the app: the page shows only the tabs of the one that was opened.
         var counters = index == 0;
         _title.Text = counters ? "Compteurs" : "Chromatiques";
-        _bar.IsVisible = !counters;
+        _bar.IsVisible = false; // the collection and the ShinyDex draw their own title and bottom bar
+        _dexFromCollection = false;
         _bar.ColumnDefinitions[0].Width = new GridLength(0);
         _tabs[0].IsVisible = false;
         _tabLines[0].IsVisible = false;
@@ -121,7 +125,7 @@ public sealed class ShinyHuntPage : ContentPage
     private void SelectTab(int index)
     {
         _tab = index;
-        _header.IsVisible = index != 0; // the counters draw their own title and bottom bar
+        _header.IsVisible = false; // every screen of the page draws its own title and bottom bar
         for (var i = 0; i < _tabs.Length; i++)
         {
             _tabs[i].TextColor = i == index ? ShinyUi.AccentText : ShinyUi.Muted;
@@ -133,6 +137,27 @@ public sealed class ShinyHuntPage : ContentPage
             case 1: _collection.Rebuild(); _body.Content = _collection; break;
             default: _dex.Rebuild(); _body.Content = _dex; break;
         }
+    }
+
+    /// <summary>Opens the ShinyDex from the collection.</summary>
+    public void OpenDex()
+    {
+        _dexFromCollection = true;
+        SelectTab(2);
+    }
+
+    /// <summary>Back button of the ShinyDex: the collection when it came from there, the previous screen otherwise.</summary>
+    public async void BackFromDex()
+    {
+        if (_dexFromCollection) SelectTab(1);
+        else await Navigation.PopAsync();
+    }
+
+    /// <summary>Opens the individual sheet of a caught shiny, in the collection.</summary>
+    public void OpenCatch(ShinyCatch caught)
+    {
+        _collection.ShowDetail(caught);
+        SelectTab(1);
     }
 
     /// <summary>Counters and collection changed elsewhere (a hunt was caught): show them fresh.</summary>
@@ -202,6 +227,19 @@ public sealed class ShinyHuntPage : ContentPage
             HideOverlay();
             SelectTab(0);
         }));
+    }
+
+    /// <summary>The same menu as a new hunt, to fill in a shiny added by hand (or to change its game or method).</summary>
+    public void ShowCreateCatch(ShinyCatch caught, bool isNew, int tab)
+    {
+        ShowOverlay(new ShinyCreateDialog(this, null, () =>
+        {
+            HideOverlay();
+            if (isNew) Store.Add(caught);
+            else Store.Save();
+            _collection.ShowDetail(caught);
+            SelectTab(1);
+        }, caught, tab));
     }
 
     public Task<string?> AskAsync(string title, string message, string initial, bool numeric) =>

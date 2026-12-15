@@ -127,6 +127,15 @@ public sealed class SpriteImage : Image
     /// <summary>Shows the shiny render of a species.</summary>
     public void ShowShiny(ISpriteService sprites, int species) => ShowLook(sprites, new SpriteLook(species, 0, true));
 
+    /// <summary>Shows the render of a species as a black silhouette (a shiny not caught yet).</summary>
+    public void ShowSilhouette(ISpriteService sprites, int species)
+    {
+        var look = new SpriteLook(species, 0, true);
+        _wanted = "sil-" + look.CacheKey;
+        Source = null;
+        TryMon(sprites, look, _wanted, 0);
+    }
+
     public void ShowLook(ISpriteService sprites, SpriteLook look)
     {
         _wanted = "mon-" + look.CacheKey;
@@ -181,7 +190,9 @@ public sealed class SpriteImage : Image
             byte[]? bytes = null;
             try
             {
-                using var image = SKImage.FromBitmap(bitmap);
+                using var source = SKImage.FromBitmap(bitmap);
+                using var black = key.StartsWith("sil-", StringComparison.Ordinal) ? Blacken(bitmap) : null;
+                var image = black ?? source;
                 using var data = image.Encode(SKEncodedImageFormat.Png, 100);
                 bytes = data?.ToArray();
             }
@@ -198,6 +209,14 @@ public sealed class SpriteImage : Image
                 if (_wanted == key) Apply(bytes);
             });
         });
+    }
+
+    private static SKImage Blacken(SKBitmap bitmap)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var paint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(new SKColor(10, 12, 24), SKBlendMode.SrcIn) };
+        surface.Canvas.DrawBitmap(bitmap, 0, 0, paint);
+        return surface.Snapshot();
     }
 
     private void Apply(byte[] bytes) => Source = ImageSource.FromStream(() => new MemoryStream(bytes));

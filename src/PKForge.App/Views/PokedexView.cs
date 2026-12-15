@@ -36,7 +36,7 @@ public sealed class DexQuery
         IEnumerable<DexLine> found = all;
         var name = Name.Trim();
         if (name.Length > 0)
-            found = found.Where(e => e.NameFr.Contains(name, StringComparison.OrdinalIgnoreCase) || e.NameEn.Contains(name, StringComparison.OrdinalIgnoreCase));
+            found = found.Where(e => TextFold.Has(e.NameFr, name) || TextFold.Has(e.NameEn, name));
         if (Registered is { } wanted) found = found.Where(e => registered.Contains(e.Number) == wanted);
         if (Ability is { } ability) found = found.Where(e => e.Abilities.Contains(ability));
         if (table is not null)
@@ -151,7 +151,7 @@ public sealed class PokedexView : SKCanvasView
         "rotomphone/shell/menu_pokedex_trier.png", "rotomphone/shell/menu_pokedex_autres.png", "rotomphone/shell/menu_pokedex_par_jeu.png",
     ];
 
-    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.None);
 
     private readonly IBankService _bank;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -161,10 +161,18 @@ public sealed class PokedexView : SKCanvasView
     private HashSet<int> _registered = [];
 
     private readonly Dictionary<int, SKImage> _art = [];
+    private readonly Dictionary<int, SKImage> _dark = [];
     private readonly LinkedList<int> _artOrder = new();
     private readonly HashSet<int> _artLoading = [];
     private SKImage? _background;
     private bool _backgroundRequested;
+
+    // The ShinyDex is this same screen: another card and background, the HOME models, black until the shiny is caught.
+    private string _cardName = Folder + "pokedex_card.png";
+    private string _backgroundName = Folder + "pokedex_grid_background.webp";
+    private ISpriteService? _home;
+    private Func<int, bool>? _ownedOverride;
+    private readonly Dictionary<int, int> _homeAttempts = [];
 
     private float _scroll;
     private float _velocity;
@@ -188,6 +196,19 @@ public sealed class PokedexView : SKCanvasView
     }
 
     public DexQuery Query => _query;
+
+    /// <summary>Turns this screen into the ShinyDex: the blue card, the shiny background, HOME models, black when not caught.</summary>
+    public void UseShinyLook(ISpriteService sprites, Func<int, bool> owned, string card, string background)
+    {
+        _home = sprites;
+        _ownedOverride = owned;
+        _cardName = card;
+        _backgroundName = background;
+        _background = null;
+        _backgroundRequested = false;
+        _ = RotomAssets.WarmAsync([card]).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
+        InvalidateSurface();
+    }
 
     /// <summary>A card was tapped (the Pokémon page opens from here).</summary>
     public Action<IReadOnlyList<DexLine>, int, string>? OpenEntry { get; set; }
@@ -228,7 +249,9 @@ public sealed class PokedexView : SKCanvasView
     /// <summary>Applies the query again (after a change of search, filter or sort).</summary>
     public void Rebuild()
     {
-        var cards = _query.Apply(DexCatalog.All, _registered);
+        var registered = _registered;
+        if (_ownedOverride is { } ownedOf) registered = [.. DexCatalog.All.Where(e => ownedOf(e.Number)).Select(e => e.Number)];
+        var cards = _query.Apply(DexCatalog.All, registered);
         var lines = new List<DexLine>();
         foreach (var card in cards)
             if (card.LineIndex == lines.Count) lines.Add(card.Line);
@@ -303,6 +326,113 @@ public sealed class PokedexView : SKCanvasView
         return null;
     }
 
+    /// <summary>The HOME model of a species, fitted in a square; null while it is fetched and prepared off the UI thread.</summary>
+    private bool _repaintQueued;
+
+    /// <summary>Models arrive one by one: repaint at most a dozen times a second instead of once per model.</summary>
+    private void RequestRepaint()
+    {
+        if (_repaintQueued) return;
+        _repaintQueued = true;
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(90), () =>
+        {
+            _repaintQueued = false;
+            InvalidateSurface();
+        });
+    }
+
+    private SKImage? HomeModel(int species)
+    {
+        if (_home is not { } sprites) return null;
+        if (_art.TryGetValue(species, out var known))
+        {
+            _artOrder.Remove(species);
+            _artOrder.AddFirst(species);
+            return known;
+        }
+        if (_homeAttempts.GetValueOrDefault(species) >= 4) return null;
+        if (!_artLoading.Add(species)) return null;
+        var look = new SpriteLook(species, 0, true);
+        var attempts = _homeAttempts.GetValueOrDefault(species) + 1;
+        _homeAttempts[species] = attempts;
+
+        void Prepare()
+        {
+            SKImage? fitted = null;
+            SKImage? silhouette = null;
+            try
+            {
+                var bitmap = sprites.GetHome(look);
+                if (bitmap is null && sprites.HomeUnavailable(look)) bitmap = sprites.GetSprite(look);
+                if (bitmap is not null)
+                {
+                    fitted = Fit(bitmap);
+                    if (fitted is not null) silhouette = Silhouette(fitted);
+                }
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("dex", $"Model {species} failed: {error.Message}");
+            }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _artLoading.Remove(species);
+                if (fitted is not null)
+                {
+                    _art[species] = fitted;
+                    if (silhouette is not null) _dark[species] = silhouette;
+                    _artOrder.AddFirst(species);
+                    while (_artOrder.Count > ArtLimit && _artOrder.Last is { } last)
+                    {
+                        _artOrder.RemoveLast();
+                        if (_art.Remove(last.Value, out var old)) old.Dispose();
+                        if (_dark.Remove(last.Value, out var oldDark)) oldDark.Dispose();
+                    }
+                    RequestRepaint();
+                }
+                else if (attempts < 4) RequestRepaint();
+            });
+        }
+
+        // Nothing is read or decoded on the UI thread: it only learns afterwards whether the model is ready or must be fetched.
+        _ = Task.Run(() =>
+        {
+            var ready = sprites.GetHome(look) is not null || sprites.HomeUnavailable(look) && sprites.GetSprite(look) is not null;
+            if (ready) { Prepare(); return; }
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (sprites.HomeUnavailable(look)) sprites.Warm(look, () => _ = Task.Run(Prepare));
+                else sprites.WarmHome(look, () => _ = Task.Run(Prepare));
+            });
+        });
+        return null;
+    }
+
+    /// <summary>The model in flat dark blue, made once so unowned species cost nothing to draw.</summary>
+    private static SKImage? Silhouette(SKImage model)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(model.Width, model.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        if (surface is null) return null;
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var paint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(new SKColor(10, 12, 24), SKBlendMode.SrcIn) };
+        surface.Canvas.DrawImage(model, 0, 0, paint);
+        return surface.Snapshot();
+    }
+
+    private static SKImage? Fit(SKBitmap bitmap)
+    {
+        const int s = 256;
+        using var surface = SKSurface.Create(new SKImageInfo(s, s, SKColorType.Rgba8888, SKAlphaType.Premul));
+        if (surface is null) return null;
+        surface.Canvas.Clear(SKColors.Transparent);
+        var scale = Math.Min((float)s / bitmap.Width, (float)s / bitmap.Height);
+        var w = bitmap.Width * scale;
+        var h = bitmap.Height * scale;
+        using var full = SKImage.FromBitmap(bitmap);
+        surface.Canvas.DrawImage(full, new SKRect((s - w) / 2f, (s - h) / 2f, (s + w) / 2f, (s + h) / 2f), Smooth);
+        return surface.Snapshot();
+    }
+
     private SKImage? BackgroundPicture()
     {
         if (_background is not null) return _background;
@@ -313,7 +443,7 @@ public sealed class PokedexView : SKCanvasView
             SKImage? loaded = null;
             try
             {
-                await using var stream = await FileSystem.OpenAppPackageFileAsync(Folder + "pokedex_grid_background.webp");
+                await using var stream = await FileSystem.OpenAppPackageFileAsync(_backgroundName);
                 using var memory = new MemoryStream();
                 await stream.CopyToAsync(memory);
                 using var bitmap = SKBitmap.Decode(memory.ToArray());
@@ -344,7 +474,7 @@ public sealed class PokedexView : SKCanvasView
     private void OnPaint(object? sender, SKPaintSurfaceEventArgs e)
     {
         var canvas = e.Surface.Canvas;
-        canvas.Clear(SKColor.Parse("#E5435F"));
+        canvas.Clear(SKColor.Parse(_home is null ? "#E5435F" : "#26397f"));
         var k = e.Info.Width / DesignW;
         var viewH = e.Info.Height / k;
 
@@ -360,12 +490,12 @@ public sealed class PokedexView : SKCanvasView
         canvas.Scale(k);
         canvas.Translate(0f, -_scroll);
 
-        var card = RotomAssets.Get(Folder + "pokedex_card.png");
+        var card = RotomAssets.Get(_cardName);
         var ball = RotomAssets.Get("rotomphone/balls/ball_poke.png");
         using var font = new SKFont(RotomFont.Face, 22f) { Edging = SKFontEdging.Antialias, Subpixel = true, Embolden = true };
         using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
         using var ring = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f };
-        using var shade = new SKPaint { Color = SKColor.Parse("#7A1830").WithAlpha(90), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5f };
+        using var shade = new SKPaint { Color = SKColor.Parse(_home is null ? "#7A1830" : "#141f55").WithAlpha(90), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5f };
 
         var firstRow = Math.Max(0, (int)MathF.Floor((_scroll - Top) / RowStep));
         var lastRow = (int)MathF.Floor((_scroll + viewH - Top) / RowStep);
@@ -374,12 +504,17 @@ public sealed class PokedexView : SKCanvasView
             var cardInfo = _cards[index];
             var entry = cardInfo.Line;
             var r = CardRect(index);
-            if (card is not null) canvas.DrawImage(card, new SKRect(r.Left - 4f, r.Top - 4f, r.Left - 4f + card.Width, r.Top - 4f + card.Height), Smooth);
+            if (card is not null) canvas.DrawImage(card, new SKRect(r.Left - 4f, r.Top - 4f, r.Left - 4f + 253f, r.Top - 4f + 335f), Smooth);
 
-            if (Artwork(cardInfo.PokemonId) is { } art)
-                canvas.DrawImage(art, new SKRect(r.Left + 16f, r.Top + 21f, r.Left + 230f, r.Top + 235f), Smooth);
+            var owned = _ownedOverride?.Invoke(entry.Number) ?? _registered.Contains(entry.Number);
+            var picture = _home is null ? Artwork(cardInfo.PokemonId) : HomeModel(entry.Number);
+            if (picture is { } art)
+            {
+                var artRect = new SKRect(r.Left + 16f, r.Top + 21f, r.Left + 230f, r.Top + 235f);
+                if (_home is not null && !owned && _dark.TryGetValue(entry.Number, out var dark)) canvas.DrawImage(dark, artRect, Smooth);
+                else canvas.DrawImage(art, artRect, Smooth);
+            }
 
-            var owned = _registered.Contains(entry.Number);
             var cx = r.Left + 62.5f;
             var cy = r.Top + 268.5f;
             if (owned && ball is not null) canvas.DrawImage(ball, new SKRect(cx - 12.5f, cy - 12.5f, cx + 12.5f, cy + 12.5f), Smooth);
@@ -413,7 +548,7 @@ public sealed class PokedexView : SKCanvasView
         var h = 150f * k;
         var y = 140f * k + (track - h) * (_scroll / MaxScroll);
         using var thumb = new SKPaint { Color = SKColors.White.WithAlpha(230), IsAntialias = true };
-        using var edge = new SKPaint { Color = SKColor.Parse("#EA4A67"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f * k };
+        using var edge = new SKPaint { Color = SKColor.Parse(_home is null ? "#EA4A67" : "#4a63c8"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f * k };
         var rect = new SKRect(info.Width - 26f * k, y, info.Width - 8f * k, y + h);
         canvas.DrawRoundRect(rect, 9f * k, 9f * k, thumb);
         canvas.DrawRoundRect(rect, 9f * k, 9f * k, edge);
@@ -425,7 +560,7 @@ public sealed class PokedexView : SKCanvasView
         var label = $"N° {_cards[first].Line.Number:0000}";
         var w = font.MeasureText(label) + 40f * k;
         var box = new SKRect(info.Width - 26f * k - 14f * k - w, y + h / 2f - 34f * k, info.Width - 40f * k, y + h / 2f + 34f * k);
-        using var back = new SKPaint { Color = SKColor.Parse("#EA4A67"), IsAntialias = true };
+        using var back = new SKPaint { Color = SKColor.Parse(_home is null ? "#EA4A67" : "#4a63c8"), IsAntialias = true };
         canvas.DrawRoundRect(box, 30f * k, 30f * k, back);
         using var text = new SKPaint { Color = SKColors.White, IsAntialias = true };
         canvas.DrawText(label, box.MidX, box.MidY + 11f * k, SKTextAlign.Center, font, text);

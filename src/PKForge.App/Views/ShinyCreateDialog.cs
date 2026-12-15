@@ -111,13 +111,14 @@ internal sealed class ShinyCreateDialog : ContentView
     // The games in rows, oldest first, like the profile menu (one row per family of games).
     private static readonly string[][] GameRows =
     [
+        ["red", "green", "blue", "yellow"],
         ["gold", "silver", "crystal"],
         ["ruby", "sapphire", "emerald"],
         ["firered", "leafgreen"],
         ["diamond", "pearl", "platinum"],
         ["heartgold", "soulsilver"],
         ["black", "white", "black2", "white2"],
-        ["x", "y", "za"],
+        ["x", "y"],
         ["oras-r", "oras-s"],
         ["sun", "moon", "ultrasun", "ultramoon"],
         ["lgp", "lge"],
@@ -125,12 +126,16 @@ internal sealed class ShinyCreateDialog : ContentView
         ["bd", "sp"],
         ["pla"],
         ["scarlet", "violet"],
+        ["za"],
+        ["go"],
     ];
 
     private static readonly string[] TabNames = ["Jeu", "Pokémon", "Méthode", "Réglages"];
 
     private readonly ShinyHuntPage _page;
     private readonly Hunt? _editing;
+    private readonly ShinyCatch? _catch;
+    private readonly bool _lockSpecies;
     private readonly Action _done;
     private readonly List<SpeciesRow> _species;
     private readonly double _panelWidth;
@@ -148,10 +153,12 @@ internal sealed class ShinyCreateDialog : ContentView
     private Dictionary<string, int> _choices = new();
     private bool _byName;
 
-    public ShinyCreateDialog(ShinyHuntPage page, Hunt? editing, Action done)
+    public ShinyCreateDialog(ShinyHuntPage page, Hunt? editing, Action done, ShinyCatch? caught = null, int startTab = -1)
     {
         _page = page;
         _editing = editing;
+        _catch = caught;
+        _lockSpecies = caught is { Species: > 0 };
         _done = done;
         SafeAreaEdges = SafeAreaEdges.None;
         _species = [.. Enumerable.Range(1, CryCatalog.LastSpecies)
@@ -164,6 +171,14 @@ internal sealed class ShinyCreateDialog : ContentView
             _methodId = editing.MethodId;
             _charm = editing.Charm;
             _choices = new Dictionary<string, int>(editing.Choices);
+        }
+        if (caught is not null)
+        {
+            _speciesId = caught.Species;
+            _gameId = string.IsNullOrEmpty(caught.GameId) ? null : caught.GameId;
+            _methodId = string.IsNullOrEmpty(caught.MethodId) ? null : caught.MethodId;
+            _charm = caught.Charm;
+            _choices = new Dictionary<string, int>(caught.Choices);
         }
 
         // The panel is 1000 x 1203.5 in the design; it takes the width of the screen but never more than its height.
@@ -193,7 +208,7 @@ internal sealed class ShinyCreateDialog : ContentView
             _tabLines[i] = line;
             var cell = new VerticalStackLayout { Spacing = 4, Children = { label, line } };
             var tap = new TapGestureRecognizer();
-            tap.Tapped += (_, _) => ShowTab(index);
+            tap.Tapped += (_, _) => { if (index != 1 || !_lockSpecies) ShowTab(index); };
             cell.GestureRecognizers.Add(tap);
             Grid.SetColumn(cell, i);
             tabs.Add(cell);
@@ -222,7 +237,8 @@ internal sealed class ShinyCreateDialog : ContentView
         dimTap.Tapped += (_, _) => _page.HideOverlay();
         dim.GestureRecognizers.Add(dimTap);
         Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { dim, canvas } };
-        ShowTab(editing is null ? 0 : 3);
+        LoadAvailability();
+        ShowTab(startTab >= 0 ? startTab : editing is null ? 0 : 3);
     }
 
     private HuntGame? Game => _gameId is null ? null : ShinyOdds.Game(_gameId);
@@ -232,15 +248,32 @@ internal sealed class ShinyCreateDialog : ContentView
     private bool Ready => _speciesId > 0 && Method is not null;
 
     /// <summary>Whether the Pokémon exists in the chosen game; null while no game is chosen.</summary>
-    private bool? AvailableInGame(int species)
+    private bool? AvailableInGame(int species) => _obtainable is { } set ? set.Contains(species) : null;
+
+    private HashSet<int>? _obtainable;
+    private int _tabIndex;
+
+    /// <summary>Works out, in the background, which Pokémon can be obtained in the chosen game.</summary>
+    private void LoadAvailability()
     {
-        if (Game is not { } game) return null;
-        try { return GameData.GetPersonal(game.Icon).IsPresentInGame((ushort)species, 0); }
-        catch (Exception) { return null; }
+        _obtainable = null;
+        if (Game is not { CollectionOnly: false } game) return;
+        var id = game.Id;
+        _ = Task.Run(() =>
+        {
+            var set = ShinyAvailability.Get(_page.Encounters, game);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (_gameId != id) return;
+                _obtainable = set;
+                if (_tabIndex == 1) ShowTab(1);
+            });
+        });
     }
 
     private void ShowTab(int index)
     {
+        _tabIndex = index;
         for (var i = 0; i < _tabs.Length; i++)
         {
             _tabs[i].TextColor = i == index ? Pink : Grey;
@@ -277,7 +310,7 @@ internal sealed class ShinyCreateDialog : ContentView
             var line = new HorizontalStackLayout { Spacing = 10, HorizontalOptions = LayoutOptions.Center };
             foreach (var id in ids)
             {
-                if (ShinyOdds.Game(id) is not { } game) continue;
+                if (ShinyOdds.Game(id) is not { } game || game.CollectionOnly && _catch is null) continue;
                 var picture = new Image
                 {
                     Source = ImageSource.FromStream(() => FileSystem.OpenAppPackageFileAsync("shiny/game_" + id.Replace('-', '_') + ".webp").GetAwaiter().GetResult()),
@@ -298,7 +331,7 @@ internal sealed class ShinyCreateDialog : ContentView
                 frame.GestureRecognizers.Add(tap);
                 line.Add(frame);
             }
-            stack.Add(line);
+            if (line.Count > 0) stack.Add(line);
         }
         return new ScrollView { SafeAreaEdges = SafeAreaEdges.None, Content = stack };
     }
@@ -314,6 +347,7 @@ internal sealed class ShinyCreateDialog : ContentView
             _choices = new();
         }
         if (game is not null && !game.HasCharm) _charm = false;
+        LoadAvailability();
         ShowTab(_speciesId == 0 ? 1 : _methodId is null ? 2 : 3);
     }
 
@@ -368,7 +402,7 @@ internal sealed class ShinyCreateDialog : ContentView
         IEnumerable<SpeciesRow> rows = _species;
         var query = text?.Trim() ?? "";
         if (query.Length > 0)
-            rows = rows.Where(r => r.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase)
+            rows = rows.Where(r => TextFold.Has(r.Name, query)
                                    || r.Id.ToString().Contains(query, StringComparison.Ordinal));
         if (_byName) rows = rows.OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase);
         return [.. rows];
@@ -511,7 +545,16 @@ internal sealed class ShinyCreateDialog : ContentView
     {
         if (!Ready || _gameId is null || _methodId is null) return;
         var name = ShinyUi.SpeciesName(_page.Data, _speciesId);
-        if (_editing is { } hunt)
+        if (_catch is { } caught)
+        {
+            if (caught.Species != _speciesId && (caught.Name.Length == 0 || caught.Species == 0)) caught.Name = name;
+            caught.Species = _speciesId;
+            caught.GameId = _gameId;
+            caught.MethodId = _methodId;
+            caught.Charm = _charm;
+            caught.Choices = new Dictionary<string, int>(_choices);
+        }
+        else if (_editing is { } hunt)
         {
             hunt.Settle();
             if (hunt.Species != _speciesId) hunt.Name = name;
