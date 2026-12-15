@@ -42,6 +42,9 @@ public sealed class Placement
     public float Y { get; set; } = -1f;
     public float S { get; set; } = 1f;
     public int Z { get; set; }
+    /// <summary>Turn in degrees, clockwise.</summary>
+    public float R { get; set; }
+    public bool Flip { get; set; }
 }
 
 public sealed class TeamMove
@@ -98,6 +101,9 @@ public sealed class TeamData
     /// <summary>The trainer standing in the frame (empty = none).</summary>
     public string Trainer { get; set; } = "";
     public Placement TrainerPlace { get; set; } = new();
+    /// <summary>The game logo in the frame (empty = none) and where it sits.</summary>
+    public string Logo { get; set; } = "";
+    public Placement LogoPlace { get; set; } = new();
     public List<TeamMember?> Members { get; set; } = [null, null, null, null, null, null];
 
     public TeamData Clone() => JsonSerializer.Deserialize<TeamData>(JsonSerializer.Serialize(this))!;
@@ -180,6 +186,20 @@ public static class TeamStore
     ];
 
     /// <summary>The frames that exist as pictures, in the order the choice list shows them.</summary>
+    public static readonly (string Id, string Label)[] Logos =
+    [
+        ("pokemon_rubis_omega", "Rubis Oméga"), ("pokemon_saphir_alpha", "Saphir Alpha"), ("pokemon_x", "X"), ("pokemon_y", "Y"),
+        ("pokemon_soleil", "Soleil"), ("pokemon_lune", "Lune"), ("pokemon_ultra_soleil", "Ultra-Soleil"), ("pokemon_ultra_lune", "Ultra-Lune"),
+        ("pokemon_let_s_go_pikachu", "Let's Go Pikachu"), ("pokemon_let_s_go_evoli", "Let's Go Évoli"),
+        ("pokemon_epee", "Épée"), ("pokemon_bouclier", "Bouclier"), ("les_terres_enneigees_de_la_couronne", "Terres enneigées de la Couronne"),
+        ("pokemon_diamant_etincelant", "Diamant Étincelant"), ("pokemon_perle_scintillante", "Perle Scintillante"), ("legendes_pokemon_arceus", "Légendes Arceus"),
+        ("pokemon_ecarlate", "Écarlate"), ("pokemon_violet", "Violet"), ("le_disque_indigo", "Le Disque Indigo"), ("le_masque_turquoise", "Le Masque Turquoise"),
+        ("legendes_pokemon_z_a", "Légendes Z-A"), ("mega_dimension", "Méga-Dimension"),
+        ("pokemon_noir", "Noir"), ("pokemon_blanc", "Blanc"), ("pokemon_noir_2", "Noir 2"), ("pokemon_blanc_2", "Blanc 2"),
+        ("pokemon_version_or_heartgold", "Or HeartGold"), ("pokemon_version_argent_soulsilver", "Argent SoulSilver"),
+        ("pokemon_platine_logo", "Platine"), ("pokemon_vagues", "Vagues"), ("pokemon_vents", "Vents"),
+    ];
+
     public static readonly (string Id, string Label)[] Frames =
     [
         ("kanto", "Kanto (Let's Go)"), ("kanto_og", "Kanto (Rouge/Bleu)"), ("kanto_remake", "Kanto (Rouge Feu/Vert Feuille)"),
