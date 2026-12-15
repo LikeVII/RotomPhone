@@ -52,16 +52,26 @@ public sealed class RotomTeamsPage : ContentPage
     private float _vel, _lastY;
     private long _lastT;
     private IDispatcherTimer? _flingTimer;
-    private (int Kind, int Index)? _fe;
-    private readonly Dictionary<int, SKPoint> _fePts = [];
-    private int _feMode; // 0 waiting, 1 moving, 2 pinching, 3 done
-    private bool _feMoved;
-    private SKPoint _feStart;
-    private float _fePinch0, _feScale0;
-    private SKPoint _feGrab, _feLast;
-    private IDispatcherTimer? _feTimer;
     private int _dragFrom = -1;
     private float _dragY;
+
+    // Frame editor
+    private (int Kind, int Index)? _sel;
+    private readonly List<string> _hist = [];
+    private int _histPos;
+    private string _fmBase = "";
+    private string _fmChoice = "";   // "", "frame", "trainer" or "logo": the picker drawn on the turned screen
+    private float _pickScroll, _pickStart, _pickMax, _f = 1f;
+    private readonly HashSet<string> _warmed = [];
+    private readonly List<(SKRect Rect, string Name)> _tools = [];
+    private readonly Dictionary<int, SKPoint> _pts = [];
+    private int _gesture;            // 0 none, 1 button, 2 move, 3 scale, 4 rotate, 5 two fingers, 6 finished
+    private string _toolDown = "";
+    private bool _toolLong, _gMoved;
+    private IDispatcherTimer? _toolTimer;
+    private SKPoint _gLast, _gCentre;
+    private float _gScale0, _gRot0, _gDist0, _gAngle0;
+    private string _toast = "";
 
     public RotomTeamsPage(IBankService bank, ISpriteService sprites)
     {
@@ -86,6 +96,8 @@ public sealed class RotomTeamsPage : ContentPage
         foreach (var (id, _) in TeamStore.Trainers) yield return $"rotomphone/team/team_trainer_{id}.png";
         foreach (var t in RotomAssets.TypeNames) yield return $"rotomphone/shell/home_type_{t}.png";
         yield return "rotomphone/shell/menu_close_button.png";
+        yield return "rotomphone/team/team_ed_panel.webp";
+        foreach (var n in new[] { "front", "back", "flip", "rotate", "person", "map", "logo", "undo", "redo", "save" }) yield return $"rotomphone/team/team_ed_{n}.png";
         yield return "rotomphone/team/team_grid_background.jpg";
         foreach (var n in new[] { "hp", "attack", "def", "attack_sp", "def_sp", "speed" }) yield return $"rotomphone/team/team_{n}.png";
         yield return "rotomphone/shell/icon_gender_male.png";
@@ -291,16 +303,26 @@ public sealed class RotomTeamsPage : ContentPage
     }
 
     private SKRect EditRect => _frameMode ? new SKRect(0f, 0f, FrameW, FrameH) : new SKRect(15f, 253f, 15f + FrameW, 253f + FrameH);
-    private readonly List<(SKRect Rect, int Kind, int Index)> _frameItems = [];
+    private readonly List<(SKRect Rect, int Kind, int Index, float Rot)> _frameItems = [];
     private readonly Dictionary<string, SKImage?> _trainerImages = new();
 
-    /// <summary>Drawing order of the frame: back to front. Kind 0 = a Pokémon (Index = its slot), kind 1 = the trainer.</summary>
+    /// <summary>Drawing order of the frame: back to front. Kind 0 = a Pokémon (Index = its slot), 1 = the trainer, 2 = the game logo.</summary>
     private static IEnumerable<(int Kind, int Index)> DrawOrder(TeamData team)
     {
         var all = new List<(int Z, int Order, int Kind, int Index)>();
         for (var i = 0; i < 6; i++) if (team.Members[i] is { } m) all.Add((m.Place.Z, i + 1, 0, i));
         if (team.Trainer.Length > 0) all.Add((team.TrainerPlace.Z, 0, 1, 0));
+        if (team.Logo.Length > 0) all.Add((team.LogoPlace.Z, -1, 2, 0));
         return all.OrderBy(x => x.Z).ThenBy(x => x.Order).Select(x => (x.Kind, x.Index));
+    }
+
+    private SKImage? LogoImage(TeamData team)
+    {
+        if (team.Logo.Length == 0) return null;
+        var name = $"rotomphone/team/team_logo_{team.Logo}.webp";
+        if (RotomAssets.Get(name) is { } known) return known;
+        _ = RotomAssets.WarmAsync([name]).ContinueWith(_ => Repaint());
+        return null;
     }
 
     private SKImage? TrainerImage(TeamData team)
@@ -322,7 +344,9 @@ public sealed class RotomTeamsPage : ContentPage
         if (rect == EditRect) _frameItems.Clear();
         foreach (var item in DrawOrder(team))
         {
-            var (image, place, baseSize, defX, defY) = item.Kind == 1
+            var (image, place, baseSize, defX, defY) = item.Kind == 2
+                ? (LogoImage(team), team.LogoPlace, 230f, 0.86f, 0.30f)
+                : item.Kind == 1
                 ? (TrainerImage(team), team.TrainerPlace, 420f, 0.1f, 0.97f)
                 : (team.Members[item.Index] is { } mm ? Art(mm) : null, team.Members[item.Index]?.Place ?? new Placement(), item.Index % 3 == 1 ? 300f : 250f,
                     (120f + item.Index * (rect.Width - 240f) / 5f) / rect.Width, (rect.Height - 22f) / rect.Height);
@@ -334,15 +358,13 @@ public sealed class RotomTeamsPage : ContentPage
             var cx = rect.Left + (place.X >= 0f ? place.X : defX) * rect.Width;
             var bottom = rect.Top + (place.Y >= 0f ? place.Y : defY) * rect.Height;
             var dest = new SKRect(cx - dw / 2f, bottom - dh, cx + dw / 2f, bottom);
-            var held = rect == EditRect && _frameMode && _fe is { } grabbed && grabbed.Kind == item.Kind && grabbed.Index == item.Index && _feMode == 1;
-            c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), dest, Smooth, null);
-            if (held)
-            {
-                // Held: a thin white outline shows which picture the finger is moving.
-                using var outline = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4f, PathEffect = SKPathEffect.CreateDash([14f, 10f], 0f) };
-                c.DrawRoundRect(new SKRect(dest.Left - 6f, dest.Top - 6f, dest.Right + 6f, dest.Bottom + 6f), 14f, 14f, outline);
-            }
-            if (rect == EditRect) _frameItems.Add((dest, item.Kind, item.Index));
+            c.Save();
+            c.Translate(dest.MidX, dest.MidY);
+            c.RotateDegrees(place.R);
+            c.Scale(place.Flip ? -1f : 1f, 1f);
+            c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), new SKRect(-dw / 2f, -dh / 2f, dw / 2f, dh / 2f), Smooth, null);
+            c.Restore();
+            if (rect == EditRect) _frameItems.Add((dest, item.Kind, item.Index, place.R));
         }
         c.Restore();
         // The blue outline always stays on top: the frame picture is drawn again, only on the border ring.
@@ -363,108 +385,153 @@ public sealed class RotomTeamsPage : ContentPage
         Text(c, team.Name, tab.Left + 22f, tab.MidY, 28f, SKColors.White, SKTextAlign.Left, 212f);
     }
 
-    private bool _trainersWarm;
-    private int _fmPage;
-    private string _fmChoice = "";   // "", "frame" or "trainer": the choice menu drawn on the turned screen
+    // ── The frame editor ─────────────────────────────────────────────────────
+
+    private static readonly (string Name, string Icon, float X, float Y, float W, float H)[] ToolLayout =
+    [
+        ("person", "person", 48f, 101f, 40f, 103f), ("map", "map", 180f, 101f, 95f, 84f), ("logo", "logo", 333f, 101f, 95f, 95f),
+        ("flip", "flip", 78f, 281f, 95f, 85f), ("front", "front", 78f, 404f, 97f, 97f), ("back", "back", 78f, 544f, 95f, 102f), ("rotate", "rotate", 78f, 698f, 84f, 95f),
+        ("save", "save", 198f, 809f, 80f, 80f), ("undo", "undo", 86f, 896f, 95f, 66f), ("redo", "redo", 310f, 896f, 95f, 66f),
+    ];
+
+    private static void Fit(SKCanvas c, string name, SKRect box, float alpha = 1f)
+    {
+        if (RotomAssets.Get(name) is not { } image) return;
+        var k = Math.Min(box.Width / image.Width, box.Height / image.Height);
+        var w = image.Width * k;
+        var h = image.Height * k;
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(255 * alpha)) };
+        c.DrawImage(image, new SKRect(0, 0, image.Width, image.Height), new SKRect(box.MidX - w / 2f, box.MidY - h / 2f, box.MidX + w / 2f, box.MidY + h / 2f), Smooth, paint);
+    }
+
+    private bool NeedsSelection(string tool) => tool is "flip" or "front" or "back" or "rotate";
 
     private void PaintFrameMode(SKCanvas c)
     {
         var team = _work!;
         var wv = _viewH;      // the long side, now horizontal
         var hv = DesignW;
-        const float column = 330f;
-        var f = Math.Min((wv - column - 110f) / FrameW, (hv - 150f) / FrameH);
-        var ox = 40f;
-        var oy = 110f + (hv - 150f - FrameH * f) / 2f;
-        Text(c, "Maintiens pour déplacer · touche pour devant/derrière · pince pour agrandir", wv / 2f, 55f, 30f, SKColors.White, SKTextAlign.Center, wv - 80f);
+        const float panelW = 417f, panelH = 958f;
+        var panel = new SKRect(wv - panelW - 21f, (hv - panelH) / 2f, wv - 21f, (hv - panelH) / 2f + panelH);
+        var fw = panel.Left - 35f - 18f;
+        var f = fw / FrameW;
+        _f = f;
+        var fh = FrameH * f;
+        var ox = 18f;
+        var oy = (hv - fh) / 2f + 27f;
         c.Save();
         c.Translate(ox, oy);
         c.Scale(f);
         _toFrame = c.TotalMatrix.TryInvert(out var inverse) ? inverse : SKMatrix.Identity;
         PaintFramed(c, team, new SKRect(0f, 0f, FrameW, FrameH), false);
+        PaintSelection(c);
         c.Restore();
-        var bx = ox + FrameW * f + 40f;
-        var region = new SKRect(bx, oy + 40f, bx + 300f, oy + 40f + 78f);
-        var done = new SKRect(bx, oy + 150f, bx + 300f, oy + 150f + 78f);
-        Img(c, "rotomphone/team/team_btn_blank.png", region);
-        Text(c, "Région / dresseur", region.MidX, region.MidY, 28f, SKColors.White, SKTextAlign.Center, 260f);
-        Img(c, "rotomphone/team/team_btn_blank.png", done);
-        Text(c, "Terminé", done.MidX, done.MidY, 30f, SKColors.White, SKTextAlign.Center, 260f);
-        Hit(region, "fm_region");
-        Hit(done, "fm_done");
+
+        Img(c, "rotomphone/team/team_ed_panel.webp", panel);
+        _tools.Clear();
+        foreach (var t in ToolLayout)
+        {
+            var box = new SKRect(panel.Left + t.X - t.W / 2f, panel.Top + t.Y - t.H / 2f, panel.Left + t.X + t.W / 2f, panel.Top + t.Y + t.H / 2f);
+            var enabled = NeedsSelection(t.Name) ? _sel is not null : t.Name == "undo" ? _histPos > 0 : t.Name != "redo" || _histPos < _hist.Count - 1;
+            Fit(c, $"rotomphone/team/team_ed_{t.Icon}.png", box, enabled ? 1f : 0.4f);
+            var hit = SKRect.Inflate(box, 16f, 16f);
+            _tools.Add((hit, t.Name));
+        }
+        // The orange button leaves the editor.
+        _tools.Add((new SKRect(panel.Left + 331f - 80f, panel.Top + 487f - 95f, panel.Left + 331f + 80f, panel.Top + 487f + 80f), "exit"));
+
+        if (_toast.Length > 0)
+        {
+            var box = new SKRect(wv / 2f - 200f, 20f, wv / 2f + 200f, 90f);
+            using var fill = new SKPaint { Color = SKColor.Parse("#1FB4D3"), IsAntialias = true };
+            c.DrawRoundRect(box, 30f, 30f, fill);
+            Text(c, _toast, box.MidX, box.MidY, 30f, SKColors.White, SKTextAlign.Center, 360f);
+        }
         if (_fmChoice.Length > 0) PaintChoice(c, wv, hv);
     }
 
-    /// <summary>The region / trainer choice, drawn on the turned screen as pictures to tap.</summary>
+    /// <summary>The dashed square around the selected picture, with a dot on each corner (resize) and the edges to turn it.</summary>
+    private void PaintSelection(SKCanvas c)
+    {
+        if (_sel is not { } sel) return;
+        var found = _frameItems.FindIndex(i => i.Kind == sel.Kind && i.Index == sel.Index);
+        if (found < 0) return;
+        var it = _frameItems[found];
+        var pad = 8f;
+        var box = new SKRect(it.Rect.MidX - it.Rect.Width / 2f - pad, it.Rect.MidY - it.Rect.Height / 2f - pad, it.Rect.MidX + it.Rect.Width / 2f + pad, it.Rect.MidY + it.Rect.Height / 2f + pad);
+        c.Save();
+        c.Translate(it.Rect.MidX, it.Rect.MidY);
+        c.RotateDegrees(it.Rot);
+        c.Translate(-it.Rect.MidX, -it.Rect.MidY);
+        using var dash = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f, PathEffect = SKPathEffect.CreateDash([14f, 9f], 0f) };
+        c.DrawRect(box, dash);
+        using var fill = new SKPaint { Color = SKColors.White, IsAntialias = true };
+        using var ring = new SKPaint { Color = SKColor.Parse("#1FB4D3"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f };
+        var r = 8f;
+        foreach (var (x, y) in new[] { (box.Left, box.Top), (box.Right, box.Top), (box.Left, box.Bottom), (box.Right, box.Bottom) })
+        {
+            c.DrawCircle(x, y, r, fill);
+            c.DrawCircle(x, y, r, ring);
+        }
+        c.Restore();
+    }
+
+    private IEnumerable<(string Id, string Label, string Asset)> ChoiceItems()
+    {
+        switch (_fmChoice)
+        {
+            case "frame":
+                foreach (var (id, label) in TeamStore.Frames) yield return (id, label, $"rotomphone/team/team_frame_{id}.png");
+                break;
+            case "trainer":
+                yield return ("", "Aucun dresseur", "");
+                foreach (var (id, label) in TeamStore.Trainers) yield return (id, label, $"rotomphone/team/team_trainer_{id}.png");
+                break;
+            default:
+                yield return ("", "Aucun logo", "");
+                foreach (var (id, label) in TeamStore.Logos) yield return (id, label, $"rotomphone/team/team_logo_{id}.webp");
+                break;
+        }
+    }
+
+    /// <summary>The region, trainer or logo choice: one long page of pictures in two rows, slid sideways with a finger.</summary>
     private void PaintChoice(SKCanvas c, float wv, float hv)
     {
-        using (var dim = new SKPaint { Color = SKColors.Black.WithAlpha(150) }) c.DrawRect(0, 0, wv, hv, dim);
+        using (var dim = new SKPaint { Color = SKColors.Black.WithAlpha(160) }) c.DrawRect(0, 0, wv, hv, dim);
+        // A tap on the dimmed screen does nothing (this full-screen hit sits under the pictures).
+        _hits.Add((new SKRect(0, 0, wv, hv), "fm_block", 0, 0));
+        var title = _fmChoice == "frame" ? "Choisis la région" : _fmChoice == "trainer" ? "Choisis le dresseur" : "Choisis le logo du jeu";
+        Text(c, title, 60f, 62f, 40f, SKColors.White);
         var back = new SKRect(wv - 280f, 24f, wv - 40f, 100f);
         Img(c, "rotomphone/team/team_btn_blank.png", back);
-        Text(c, "Annuler", back.MidX, back.MidY, 30f, SKColors.White, SKTextAlign.Center, 200f);
+        Text(c, "Fermer", back.MidX, back.MidY, 30f, SKColors.White, SKTextAlign.Center, 200f);
         Hit(back, "fm_cancel");
-        var title = _fmChoice == "frame" ? "Choisis la région" : "Choisis le dresseur";
-        Text(c, title, 60f, 62f, 40f, SKColors.White);
-        // A tap anywhere else on the dimmed screen does nothing (the full-screen hit sits under the pictures).
-        _hits.Add((new SKRect(0, 0, wv, hv), "fm_block", 0, 0));
-        if (_fmChoice == "frame")
+
+        var items = ChoiceItems().ToList();
+        if (_warmed.Add(_fmChoice)) _ = RotomAssets.WarmAsync(items.Where(i => i.Asset.Length > 0).Select(i => i.Asset)).ContinueWith(_ => Repaint());
+        float cellW = _fmChoice == "frame" ? 440f : _fmChoice == "trainer" ? 290f : 330f;
+        float cellH = _fmChoice == "frame" ? 300f : _fmChoice == "trainer" ? 430f : 300f;
+        const float top = 135f, gap = 16f, left = 60f;
+        var columns = (items.Count + 1) / 2;
+        _pickMax = Math.Max(0f, left + columns * (cellW + gap) + 44f - wv);
+        _pickScroll = Math.Clamp(_pickScroll, 0f, _pickMax);
+        for (var i = 0; i < items.Count; i++)
         {
-            const int cols = 6;
-            var cellW = (wv - 120f) / cols;
-            var cellH = cellW * 0.52f + 46f;
-            for (var i = 0; i < TeamStore.Frames.Length; i++)
+            var x = left + i / 2 * (cellW + gap) - _pickScroll;
+            if (x + cellW < 0f || x > wv) continue;
+            var y = top + i % 2 * (cellH + gap);
+            var cell = new SKRect(x, y, x + cellW, y + cellH);
+            using (var box = new SKPaint { Color = SKColors.White.WithAlpha(45), IsAntialias = true }) c.DrawRoundRect(cell, 22f, 22f, box);
+            var picture = new SKRect(cell.Left + 12f, cell.Top + 12f, cell.Right - 12f, cell.Bottom - 56f);
+            if (items[i].Asset.Length == 0)
             {
-                var col = i % cols;
-                var row = i / cols;
-                var cell = new SKRect(60f + col * cellW + 8f, 130f + row * (cellH + 14f), 60f + (col + 1) * cellW - 8f, 130f + row * (cellH + 14f) + cellH);
-                var pic = new SKRect(cell.Left, cell.Top, cell.Right, cell.Top + cellW * 0.5f);
-                Img(c, $"rotomphone/team/team_frame_{TeamStore.Frames[i].Id}.png", pic);
-                Text(c, TeamStore.Frames[i].Label, cell.MidX, pic.Bottom + 24f, 22f, SKColors.White, SKTextAlign.Center, cell.Width);
-                _hits.Add((cell, "fm_frame", i, 0));
+                using var cross = new SKPaint { Color = SKColors.White.WithAlpha(200), IsAntialias = true, StrokeWidth = 10f, StrokeCap = SKStrokeCap.Round };
+                c.DrawLine(picture.MidX - 40f, picture.MidY - 40f, picture.MidX + 40f, picture.MidY + 40f, cross);
+                c.DrawLine(picture.MidX + 40f, picture.MidY - 40f, picture.MidX - 40f, picture.MidY + 40f, cross);
             }
-        }
-        else
-        {
-            const int cols = 10, perPage = 20;
-            if (!_trainersWarm)
-            {
-                _trainersWarm = true;
-                _ = RotomAssets.WarmAsync(TeamStore.Trainers.Select(t => $"rotomphone/team/team_trainer_{t.Id}.png")).ContinueWith(_ => Repaint());
-            }
-            var cellW = (wv - 120f) / cols;
-            var cellH = 440f;
-            var none = new SKRect(60f, 100f, 360f, 160f);
-            using (var box = new SKPaint { Color = SKColors.White.WithAlpha(50), IsAntialias = true }) c.DrawRoundRect(none, 20f, 20f, box);
-            Text(c, "Aucun dresseur", none.MidX, none.MidY, 28f, SKColors.White, SKTextAlign.Center, 270f);
-            _hits.Add((none, "fm_trainer", -1, 0));
-            var pages = (TeamStore.Trainers.Length + perPage - 1) / perPage;
-            _fmPage = Math.Clamp(_fmPage, 0, pages - 1);
-            for (var k = 0; k < perPage; k++)
-            {
-                var i = _fmPage * perPage + k;
-                if (i >= TeamStore.Trainers.Length) break;
-                var col = k % cols;
-                var row = k / cols;
-                var cell = new SKRect(60f + col * cellW + 6f, 190f + row * (cellH + 16f), 60f + (col + 1) * cellW - 6f, 190f + row * (cellH + 16f) + cellH);
-                using (var box = new SKPaint { Color = SKColors.White.WithAlpha(40), IsAntialias = true }) c.DrawRoundRect(cell, 18f, 18f, box);
-                Img(c, $"rotomphone/team/team_trainer_{TeamStore.Trainers[i].Id}.png", new SKRect(cell.Left + 8f, cell.Top + 8f, cell.Right - 8f, cell.Bottom - 46f));
-                Text(c, TeamStore.Trainers[i].Label, cell.MidX, cell.Bottom - 24f, 17f, SKColors.White, SKTextAlign.Center, cell.Width - 8f, false);
-                _hits.Add((cell, "fm_trainer", i, 0));
-            }
-            if (pages > 1)
-            {
-                var prev = new SKRect(wv / 2f - 330f, hv - 80f, wv / 2f - 30f, hv - 20f);
-                var next = new SKRect(wv / 2f + 30f, hv - 80f, wv / 2f + 330f, hv - 20f);
-                using (var box = new SKPaint { Color = SKColors.White.WithAlpha(60), IsAntialias = true })
-                {
-                    c.DrawRoundRect(prev, 20f, 20f, box);
-                    c.DrawRoundRect(next, 20f, 20f, box);
-                }
-                Text(c, "< Précédents", prev.MidX, prev.MidY, 28f, SKColors.White, SKTextAlign.Center, 270f);
-                Text(c, "Suivants >", next.MidX, next.MidY, 28f, SKColors.White, SKTextAlign.Center, 270f);
-                _hits.Add((prev, "fm_page", -1, 0));
-                _hits.Add((next, "fm_page", 1, 0));
-            }
+            else Fit(c, items[i].Asset, picture);
+            Text(c, items[i].Label, cell.MidX, cell.Bottom - 28f, 24f, SKColors.White, SKTextAlign.Center, cellW - 20f, false);
+            _hits.Add((cell, "fm_pick", i, 0));
         }
     }
 
@@ -691,7 +758,7 @@ public sealed class RotomTeamsPage : ContentPage
     private void OnTouch(object? sender, SKTouchEventArgs args)
     {
         args.Handled = true;
-        if (_work is not null && _frameMode && !_menuOpen && _fmChoice.Length == 0 && FrameEditTouch(args)) return;
+        if (_work is not null && _frameMode && !_menuOpen && _fmChoice.Length == 0) { FrameEditTouch(args); return; }
         switch (args.ActionType)
         {
             case SKTouchAction.Pressed:
@@ -703,6 +770,7 @@ public sealed class RotomTeamsPage : ContentPage
                 _lastT = 0;
                 _press = args.Location;
                 _pressScroll = _scroll;
+                _pickStart = _pickScroll;
                 _target = HitAt(args.Location);
                 if (!_menuOpen && (_target.Kind is "team" || CardOf(_target) >= 0)) StartHold();
                 break;
@@ -720,7 +788,14 @@ public sealed class RotomTeamsPage : ContentPage
                     _moved = true;
                     _holdTimer?.Stop();
                 }
-                if (_moved && _work is null)
+                if (_moved && _frameMode && _fmChoice.Length > 0)
+                {
+                    var now = _toVirtual.MapPoint(args.Location);
+                    var from = _toVirtual.MapPoint(_press);
+                    _pickScroll = Math.Clamp(_pickStart - (now.X - from.X), 0f, _pickMax);
+                    _canvas.InvalidateSurface();
+                }
+                else if (_moved && _work is null)
                 {
                     var now = Environment.TickCount64;
                     var elapsed = Math.Max(1, now - _lastT);
@@ -748,112 +823,355 @@ public sealed class RotomTeamsPage : ContentPage
         }
     }
 
-    private Placement? PlaceOf((int Kind, int Index) f) => f.Kind == 1 ? _work?.TrainerPlace : _work?.Members[f.Index]?.Place;
 
-    private bool FrameEditTouch(SKTouchEventArgs args)
+    private Placement? PlaceOf((int Kind, int Index) f) => f.Kind switch
+    {
+        2 => _work is { Logo.Length: > 0 } ? _work.LogoPlace : null,
+        1 => _work is { Trainer.Length: > 0 } ? _work.TrainerPlace : null,
+        _ => _work?.Members[f.Index]?.Place,
+    };
+
+    private static SKPoint ToLocal(SKPoint p, SKRect r, float rot)
+    {
+        var dx = p.X - r.MidX;
+        var dy = p.Y - r.MidY;
+        var a = -rot * MathF.PI / 180f;
+        return new SKPoint(dx * MathF.Cos(a) - dy * MathF.Sin(a), dx * MathF.Sin(a) + dy * MathF.Cos(a));
+    }
+
+    /// <summary>0 = not on the handles, 1 = a corner (resize), 2 = an edge of the dashed square (turn).</summary>
+    private int HandleAt(SKPoint p, (SKRect Rect, int Kind, int Index, float Rot) it)
+    {
+        var l = ToLocal(p, it.Rect, it.Rot);
+        var dx = MathF.Abs(l.X) - (it.Rect.Width / 2f + 8f);
+        var dy = MathF.Abs(l.Y) - (it.Rect.Height / 2f + 8f);
+        float outer = 44f / _f, inner = 14f / _f;
+        var nearX = dx > -inner && dx < outer;
+        var nearY = dy > -inner && dy < outer;
+        if (nearX && nearY) return 1;
+        if (nearX && dy <= 0f || nearY && dx <= 0f) return 2;
+        return 0;
+    }
+
+    private bool InsideItem(SKPoint p, (SKRect Rect, int Kind, int Index, float Rot) it)
+    {
+        var l = ToLocal(p, it.Rect, it.Rot);
+        return MathF.Abs(l.X) <= it.Rect.Width / 2f && MathF.Abs(l.Y) <= it.Rect.Height / 2f;
+    }
+
+    private static float AngleOf(SKPoint from, SKPoint to) => MathF.Atan2(to.Y - from.Y, to.X - from.X) * 180f / MathF.PI;
+
+    private static float Wrap(float degrees)
+    {
+        degrees %= 360f;
+        if (degrees < 0f) degrees += 360f;
+        var snap = MathF.Round(degrees / 90f) * 90f;
+        if (MathF.Abs(degrees - snap) < 3f) degrees = snap % 360f;
+        return degrees;
+    }
+
+    /// <summary>A picture that was never moved gets its real spot, so it can be moved from there.</summary>
+    private void Materialize((int Kind, int Index) f)
+    {
+        if (PlaceOf(f) is not { } place || place.X >= 0f && place.Y >= 0f) return;
+        var i = _frameItems.FindIndex(x => x.Kind == f.Kind && x.Index == f.Index);
+        if (i < 0) return;
+        place.X = _frameItems[i].Rect.MidX / FrameW;
+        place.Y = _frameItems[i].Rect.Bottom / FrameH;
+    }
+
+    private void FrameEditTouch(SKTouchEventArgs args)
     {
         var px = _toFrame.MapPoint(args.Location);
+        var id = (int)args.Id;
         switch (args.ActionType)
         {
             case SKTouchAction.Pressed:
-                if (_fe is null)
+                _pts[id] = px;
+                if (_gesture == 0)
                 {
-                    var design = px;
-                    if (!EditRect.Contains(design)) return false;
+                    var v = _toVirtual.MapPoint(args.Location);
+                    for (var i = _tools.Count - 1; i >= 0; i--)
+                    {
+                        if (!_tools[i].Rect.Contains(v)) continue;
+                        _gesture = 1;
+                        _toolDown = _tools[i].Name;
+                        _toolLong = false;
+                        if (_toolDown is "front" or "back" && _sel is not null)
+                        {
+                            _toolTimer ??= Dispatcher.CreateTimer();
+                            _toolTimer.Interval = TimeSpan.FromMilliseconds(450);
+                            _toolTimer.IsRepeating = false;
+                            _toolTimer.Tick -= OnToolHold;
+                            _toolTimer.Tick += OnToolHold;
+                            _toolTimer.Start();
+                        }
+                        return;
+                    }
+                    _gMoved = false;
+                    _gLast = px;
+                    if (_sel is { } sel && PlaceOf(sel) is { } place)
+                    {
+                        var k = _frameItems.FindIndex(x => x.Kind == sel.Kind && x.Index == sel.Index);
+                        if (k >= 0)
+                        {
+                            var it = _frameItems[k];
+                            var handle = HandleAt(px, it);
+                            var centre = new SKPoint(it.Rect.MidX, it.Rect.MidY);
+                            _gCentre = centre;
+                            if (handle == 1)
+                            {
+                                Materialize(sel);
+                                _gesture = 3;
+                                _gDist0 = Math.Max(1f, SKPoint.Distance(px, centre));
+                                _gScale0 = place.S;
+                                return;
+                            }
+                            if (handle == 2)
+                            {
+                                _gesture = 4;
+                                _gAngle0 = AngleOf(centre, px);
+                                _gRot0 = place.R;
+                                return;
+                            }
+                        }
+                    }
                     for (var i = _frameItems.Count - 1; i >= 0; i--)
                     {
-                        if (!_frameItems[i].Rect.Contains(design)) continue;
-                        _fe = (_frameItems[i].Kind, _frameItems[i].Index);
-                        _fePts.Clear();
-                        _fePts[(int)args.Id] = px;
-                        _feMode = 0;
-                        _feMoved = false;
-                        _feStart = px;
-                        _feLast = px;
-                        _feTimer ??= Dispatcher.CreateTimer();
-                        _feTimer.Interval = TimeSpan.FromMilliseconds(350);
-                        _feTimer.IsRepeating = false;
-                        _feTimer.Tick -= OnFeHold;
-                        _feTimer.Tick += OnFeHold;
-                        _feTimer.Start();
-                        return true;
+                        if (!InsideItem(px, _frameItems[i])) continue;
+                        _sel = (_frameItems[i].Kind, _frameItems[i].Index);
+                        Materialize(_sel.Value);
+                        _gesture = 2;
+                        _canvas.InvalidateSurface();
+                        return;
                     }
-                    return false;
+                    // Something outside the pictures: nothing stays selected.
+                    _sel = null;
+                    _gesture = 6;
+                    _canvas.InvalidateSurface();
+                    return;
                 }
-                _fePts[(int)args.Id] = px;
-                if (_fePts.Count == 2 && PlaceOf(_fe.Value) is { } place)
+                if (_pts.Count == 2 && _gesture is 2 or 3 or 4 && _sel is { } pinched && PlaceOf(pinched) is { } pinchPlace)
                 {
-                    _feTimer?.Stop();
-                    _feMode = 2;
-                    _feMoved = true;
-                    var pts = _fePts.Values.ToArray();
-                    _fePinch0 = Math.Max(1f, SKPoint.Distance(pts[0], pts[1]));
-                    _feScale0 = place.S;
+                    var pts = _pts.Values.ToArray();
+                    _gesture = 5;
+                    _gMoved = true;
+                    _gDist0 = Math.Max(1f, SKPoint.Distance(pts[0], pts[1]));
+                    _gAngle0 = AngleOf(pts[0], pts[1]);
+                    _gScale0 = pinchPlace.S;
+                    _gRot0 = pinchPlace.R;
                 }
-                return true;
+                return;
             case SKTouchAction.Moved:
-                if (_fe is null) return false;
-                _fePts[(int)args.Id] = px;
-                _feLast = px;
-                if (PlaceOf(_fe.Value) is not { } p) return true;
-                if (_feMode == 2 && _fePts.Count >= 2)
+                if (!_pts.ContainsKey(id)) return;
+                _pts[id] = px;
+                if (_gesture is < 2 or 6 || _sel is not { } cur || PlaceOf(cur) is not { } p) return;
+                var index = _frameItems.FindIndex(x => x.Kind == cur.Kind && x.Index == cur.Index);
+                if (index < 0) return;
+                var middle = _gCentre;
+                switch (_gesture)
                 {
-                    var pts = _fePts.Values.ToArray();
-                    p.S = Math.Clamp(_feScale0 * SKPoint.Distance(pts[0], pts[1]) / _fePinch0, 0.4f, 3f);
-                    _canvas.InvalidateSurface();
+                    case 2:
+                        if (!_gMoved && SKPoint.Distance(px, _gLast) < 6f) return;
+                        _gMoved = true;
+                        p.X = Math.Clamp(p.X + (px.X - _gLast.X) / FrameW, 0f, 1f);
+                        p.Y = Math.Clamp(p.Y + (px.Y - _gLast.Y) / FrameH, 0.05f, 1.4f);
+                        _gLast = px;
+                        break;
+                    case 3:
+                        p.S = Math.Clamp(_gScale0 * SKPoint.Distance(px, middle) / _gDist0, 0.25f, 4f);
+                        break;
+                    case 4:
+                        p.R = Wrap(_gRot0 + AngleOf(middle, px) - _gAngle0);
+                        break;
+                    case 5 when _pts.Count >= 2:
+                        var fingers = _pts.Values.ToArray();
+                        p.S = Math.Clamp(_gScale0 * SKPoint.Distance(fingers[0], fingers[1]) / _gDist0, 0.25f, 4f);
+                        p.R = Wrap(_gRot0 + AngleOf(fingers[0], fingers[1]) - _gAngle0);
+                        break;
                 }
-                else if (_feMode == 1)
-                {
-                    var frame = EditRect;
-                    // The picture keeps the spot where the finger first grabbed it.
-                    p.X = Math.Clamp((px.X + _feGrab.X - frame.Left) / frame.Width, 0f, 1f);
-                    p.Y = Math.Clamp((px.Y + _feGrab.Y - frame.Top) / frame.Height, 0.1f, 1.25f);
-                    _canvas.InvalidateSurface();
-                }
-                else if (SKPoint.Distance(px, _feStart) > 10f)
-                {
-                    _feMoved = true;
-                    _feTimer?.Stop();
-                }
-                return true;
+                _canvas.InvalidateSurface();
+                return;
             case SKTouchAction.Released:
             case SKTouchAction.Cancelled:
-                if (_fe is null) return false;
-                _fePts.Remove((int)args.Id);
-                if (_fePts.Count > 0) { if (_feMode == 2) _feMode = 3; return true; }
-                _feTimer?.Stop();
-                if (_feMode == 0 && !_feMoved && args.ActionType == SKTouchAction.Released) ToggleFront(_fe.Value);
-                _fe = null;
-                _feMode = 0;
+                _pts.Remove(id);
+                if (_gesture == 1)
+                {
+                    _toolTimer?.Stop();
+                    var v = _toVirtual.MapPoint(args.Location);
+                    var still = _tools.Any(t => t.Name == _toolDown && t.Rect.Contains(v));
+                    var done = _toolLong;
+                    var tool = _toolDown;
+                    _gesture = 0;
+                    _pts.Clear();
+                    if (!done && still && args.ActionType == SKTouchAction.Released) RunTool(tool);
+                    _canvas.InvalidateSurface();
+                    return;
+                }
+                if (_pts.Count > 0)
+                {
+                    if (_gesture == 5) _gesture = 6;
+                    return;
+                }
+                if (_gesture is >= 2 and <= 5) Record();
+                _gesture = 0;
                 _canvas.InvalidateSurface();
-                return true;
+                return;
         }
-        return false;
     }
 
-    private void OnFeHold(object? sender, EventArgs e)
+    private void OnToolHold(object? sender, EventArgs e)
     {
-        _feTimer?.Stop();
-        if (_fe is not null && _feMode == 0 && !_feMoved)
+        _toolTimer?.Stop();
+        if (_gesture != 1 || _sel is not { } sel) return;
+        _toolLong = true;
+        var order = DrawOrder(_work!).ToList();
+        order.Remove(sel);
+        if (_toolDown == "front") order.Add(sel); else order.Insert(0, sel);
+        Reflow(order);
+        Record();
+        try { HapticFeedback.Default.Perform(HapticFeedbackType.LongPress); } catch (Exception) { /* no vibrator */ }
+        _canvas.InvalidateSurface();
+    }
+
+    private void Reflow(List<(int Kind, int Index)> order)
+    {
+        for (var i = 0; i < order.Count; i++)
+            if (PlaceOf(order[i]) is { } place) place.Z = i;
+    }
+
+    /// <summary>One step forward or back among the other pictures.</summary>
+    private void StepOrder((int Kind, int Index) f, int step)
+    {
+        if (_work is null) return;
+        var order = DrawOrder(_work).ToList();
+        var at = order.IndexOf(f);
+        var to = Math.Clamp(at + step, 0, order.Count - 1);
+        if (at < 0 || to == at) return;
+        (order[at], order[to]) = (order[to], order[at]);
+        Reflow(order);
+    }
+
+    private void RunTool(string tool)
+    {
+        if (_work is null) return;
+        switch (tool)
         {
-            _feMode = 1;
-            var item = _frameItems.FirstOrDefault(i => i.Kind == _fe.Value.Kind && i.Index == _fe.Value.Index);
-            _feGrab = new SKPoint(item.Rect.MidX - _feLast.X, item.Rect.Bottom - _feLast.Y);
-            try { HapticFeedback.Default.Perform(HapticFeedbackType.LongPress); } catch (Exception) { /* no vibrator */ }
-            _canvas.InvalidateSurface();
+            case "person": OpenPicker("trainer"); return;
+            case "map": OpenPicker("frame"); return;
+            case "logo": OpenPicker("logo"); return;
+            case "save": Commit(); _fmBase = _work.Snapshot(); Toast("Enregistré"); return;
+            case "undo": MoveHistory(-1); return;
+            case "redo": MoveHistory(1); return;
+            case "exit": _ = ExitEditorAsync(); return;
         }
+        if (_sel is not { } sel || PlaceOf(sel) is not { } place) return;
+        Materialize(sel);
+        switch (tool)
+        {
+            case "flip": place.Flip = !place.Flip; break;
+            case "rotate": place.R = (place.R + 90f) % 360f; break;
+            case "front": StepOrder(sel, 1); break;
+            case "back": StepOrder(sel, -1); break;
+        }
+        Record();
     }
 
-    /// <summary>One tap: a picture in front of the others goes to the back, any other comes to the front.</summary>
-    private void ToggleFront((int Kind, int Index) f)
+    /// <summary>A region, trainer or logo was chosen in the picker.</summary>
+    private void PickFrameItem(int index)
     {
-        if (_work is null || PlaceOf(f) is not { } place) return;
-        var all = new List<Placement>();
-        for (var i = 0; i < 6; i++) if (_work.Members[i] is { } m) all.Add(m.Place);
-        if (_work.Trainer.Length > 0) all.Add(_work.TrainerPlace);
-        var top = DrawOrder(_work).Last();
-        if (top.Kind == f.Kind && top.Index == f.Index) place.Z = all.Min(x => x.Z) - 1;
-        else place.Z = all.Max(x => x.Z) + 1;
+        if (_work is null) return;
+        var items = ChoiceItems().ToList();
+        if (index < 0 || index >= items.Count) return;
+        var id = items[index].Id;
+        switch (_fmChoice)
+        {
+            case "frame":
+                _work.Frame = id;
+                break;
+            case "trainer":
+                _work.Trainer = id;
+                _work.TrainerPlace = new Placement { Z = DrawOrder(_work).Count() };
+                _sel = id.Length > 0 ? (1, 0) : null;
+                break;
+            default:
+                _work.Logo = id;
+                _work.LogoPlace = new Placement { Z = DrawOrder(_work).Count() };
+                _sel = id.Length > 0 ? (2, 0) : null;
+                break;
+        }
+        _fmChoice = "";
+        Record();
+    }
+
+    private void OpenPicker(string kind)
+    {
+        _fmChoice = kind;
+        _pickScroll = 0f;
+        _canvas.InvalidateSurface();
+    }
+
+    private void Toast(string text)
+    {
+        _toast = text;
+        _canvas.InvalidateSurface();
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(1400), () =>
+        {
+            _toast = "";
+            _canvas.InvalidateSurface();
+        });
+    }
+
+    // ── Undo and redo: every finished change keeps a picture of the whole team ──
+
+    private void EnterEditor(string choice = "")
+    {
+        if (_work is null) return;
+        _frameMode = true;
+        _fmChoice = choice;
+        _pickScroll = 0f;
+        _sel = null;
+        _gesture = 0;
+        _pts.Clear();
+        _fmBase = _work.Snapshot();
+        _hist.Clear();
+        _hist.Add(_fmBase);
+        _histPos = 0;
+        _canvas.InvalidateSurface();
+    }
+
+    private void Record()
+    {
+        if (_work is null) return;
+        var now = _work.Snapshot();
+        if (_hist.Count > 0 && _hist[_histPos] == now) return;
+        if (_hist.Count > _histPos + 1) _hist.RemoveRange(_histPos + 1, _hist.Count - _histPos - 1);
+        _hist.Add(now);
+        if (_hist.Count > 120) _hist.RemoveAt(0);
+        _histPos = _hist.Count - 1;
+    }
+
+    private void MoveHistory(int step)
+    {
+        var to = _histPos + step;
+        if (to < 0 || to >= _hist.Count) return;
+        _histPos = to;
+        _work = System.Text.Json.JsonSerializer.Deserialize<TeamData>(_hist[to]) ?? _work;
+        if (_sel is { } s && PlaceOf(s) is null) _sel = null;
+    }
+
+    private async Task ExitEditorAsync()
+    {
+        if (_work is null) return;
+        if (_work.Snapshot() == _fmBase) { _frameMode = false; _fmChoice = ""; _canvas.InvalidateSurface(); return; }
+        var choice = await DisplayActionSheetAsync("Enregistrer les modifications du cadre ?", null, null, "Enregistrer et quitter", "Rester", "Quitter sans enregistrer");
+        if (choice == "Enregistrer et quitter") Commit();
+        else if (choice == "Quitter sans enregistrer") _work = System.Text.Json.JsonSerializer.Deserialize<TeamData>(_fmBase) ?? _work;
+        else return;
+        _frameMode = false;
+        _fmChoice = "";
+        _sel = null;
+        _canvas.InvalidateSurface();
     }
 
     private void StartFling()
@@ -985,24 +1303,9 @@ public sealed class RotomTeamsPage : ContentPage
             case "rename": await RenameAsync(); break;
             case "tab_main": _stats = false; break;
             case "tab_stats": _stats = true; break;
-            case "frame": _frameMode = true; _fmChoice = "frame"; break;
-            case "fm_region": _fmChoice = "frame"; break;
+            case "frame": EnterEditor("frame"); break;
             case "fm_cancel": _fmChoice = ""; break;
-            case "fm_page": _fmPage += hit.A; break;
-            case "fm_frame":
-                if (_work is not null) _work.Frame = TeamStore.Frames[hit.A].Id;
-                _fmChoice = "trainer";
-                _fmPage = 0;
-                break;
-            case "fm_trainer":
-                if (_work is not null)
-                {
-                    if (hit.A < 0) _work.Trainer = "";
-                    else { _work.Trainer = TeamStore.Trainers[hit.A].Id; _work.TrainerPlace = new Placement(); }
-                }
-                _fmChoice = "";
-                break;
-            case "fm_done": _frameMode = false; break;
+            case "fm_pick": PickFrameItem(hit.A); break;
             case "pick": await PickAsync(hit.A); break;
             case "ev": await EditStatAsync(hit.A, hit.B, true); break;
             case "iv": await EditStatAsync(hit.A, hit.B, false); break;
@@ -1041,7 +1344,7 @@ public sealed class RotomTeamsPage : ContentPage
     private async Task BackAsync()
     {
         if (_menuOpen) { _menuOpen = false; _canvas.InvalidateSurface(); return; }
-        if (_frameMode) { if (_fmChoice.Length > 0) _fmChoice = ""; else _frameMode = false; _canvas.InvalidateSurface(); return; }
+        if (_frameMode) { if (_fmChoice.Length > 0) { _fmChoice = ""; _canvas.InvalidateSurface(); } else await ExitEditorAsync(); return; }
         if (_work is null) { await Navigation.PopAsync(); return; }
         if (Changed)
         {
@@ -1108,7 +1411,7 @@ public sealed class RotomTeamsPage : ContentPage
                 _edit = !_edit;
                 break;
             case 2:
-                _frameMode = true;
+                EnterEditor();
                 break;
             case 3:
                 var way = await DisplayActionSheetAsync("Showdown", "Annuler", null, "Exporter (copier le texte)", "Importer (coller le texte)", "Ajouter depuis les boîtes");
