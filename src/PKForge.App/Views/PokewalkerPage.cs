@@ -7,7 +7,7 @@ namespace PKForge.App.Views;
 
 /// <summary>
 /// The Pokéwalker screen, from the Figma frame "Pokéwalker" (1080 x 2400): the device drawn in the middle of the screen and the
-/// bottom bar with add, sort, back, edit and copy. The device is drawn in code from the shapes of the design.
+/// bottom bar with add and back. The device is drawn in code from the shapes of the design.
 /// </summary>
 public sealed class PokewalkerPage : ContentPage
 {
@@ -36,13 +36,7 @@ public sealed class PokewalkerPage : ContentPage
         var bar = new DesignCanvas(1080, 213) { VerticalOptions = LayoutOptions.End, CascadeInputTransparent = false };
         bar.Place(ShinyArt.Of("walker_bar.webp"), 61, 0, 958, 157);
         bar.Place(ShinyArt.Of("shiny_icon_plus.png"), 128, 51, 53, 53);
-        bar.Place(ShinyArt.Of("shiny_icon_sort.png"), 341, 51, 55, 53);
-        bar.Place(ShinyArt.Of("shiny_icon_edit.png"), 662, 48, 60, 60);
-        bar.Place(ShinyArt.Of("walker_icon_copy.png"), 897, 48, 62, 62);
         bar.Tap(95, 20, 120, 120, () => _ = Soon("Envoyer un Pokémon en balade"));
-        bar.Tap(305, 20, 125, 120, () => _ = Soon("Trier"));
-        bar.Tap(630, 20, 125, 120, () => _ = Soon("Modifier"));
-        bar.Tap(860, 20, 125, 120, () => _ = Soon("Copier"));
         bar.Tap(440, 0, 200, 157, async () => await Navigation.PopAsync());
 
         Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { _canvas, bar } };
@@ -112,7 +106,7 @@ public sealed class PokewalkerPage : ContentPage
 
     private static readonly (byte Button, float X, float Y, float R)[] ButtonAreas =
     [
-        (PokewalkerCore.Left, 303f, 1485f, 80f), (PokewalkerCore.Center, 546f, 1522f, 95f), (PokewalkerCore.Right, 787f, 1485f, 80f),
+        (PokewalkerCore.Left, 323.5f, 1426f, 62f), (PokewalkerCore.Center, 545.5f, 1461.5f, 76f), (PokewalkerCore.Right, 764.5f, 1426f, 62f),
     ];
 
     private void OnTouch(object? sender, SKTouchEventArgs e)
@@ -198,7 +192,7 @@ public sealed class PokewalkerPage : ContentPage
         // A pressed button darkens a little.
         using var press = new SKPaint { Color = SKColors.Black.WithAlpha(38), IsAntialias = true };
         foreach (var (button, x, y, r) in ButtonAreas)
-            if (_touches.ContainsValue(button)) c.DrawCircle(x, y, r - 12f, press);
+            if (_touches.ContainsValue(button)) c.DrawCircle(x, y, r - 4f, press);
         c.Restore();
     }
 }
