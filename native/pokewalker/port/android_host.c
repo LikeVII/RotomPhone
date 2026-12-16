@@ -4,6 +4,7 @@
  * pedometer through pwa_credit_steps), silent. The EEPROM image is a flat 64 KB file; a 56 byte runtime record and a small
  * device record sit beside it. Everything runs on the thread that calls pwa_tick(). */
 #include "pokewalker_host.h"
+#include "loopback.h"
 #include "project.h"
 #include "application/pw_power.h"
 #include "save.h"
@@ -150,30 +151,57 @@ bool pw_host_commit(void)
   return ok;
 }
 
-/* Infrared and the exchange with a console come with milestone 2. */
-bool pw_host_exchange_begin(void) { return false; }
-bool pw_host_exchange_step(void) { return false; }
-bool pw_host_exchange_end(bool publish) { (void)publish; return false; }
-bool pw_host_ir_start(bool storage_ready) { (void)storage_ready; return false; }
-bool pw_host_ir_cancel(void) { return true; }
+/* The console side is played by the phone (virtual_ds/): the walker's firmware runs its normal infrared turns, and every
+ * burst is answered in process. With nobody armed the beam finds no partner, exactly like a real walker with no DS. */
+static uint8_t exchange_backup[IMAGE_SIZE];
+static bool exchange_open;
+static unsigned last_ir_result;
+
+bool pw_host_exchange_begin(void)
+{
+  memcpy(exchange_backup, image, sizeof(image));
+  exchange_open = true;
+  return true;
+}
+bool pw_host_exchange_step(void) { return exchange_open; }
+bool pw_host_exchange_end(bool publish)
+{
+  if (!exchange_open) return false;
+  exchange_open = false;
+  if (publish) {
+    image_dirty = true;
+    return pw_host_commit();
+  }
+  memcpy(image, exchange_backup, sizeof(image));
+  return true;
+}
+bool pw_host_ir_start(bool storage_ready)
+{
+  (void)storage_ready;
+  if (!vds_armed()) return false;
+  vds_begin(pw_host_now_us());
+  return true;
+}
+bool pw_host_ir_cancel(void) { return false; }
 bool pw_host_ir_send(const uint8_t *wire, unsigned count, unsigned settle_ms)
 {
-  (void)wire;
-  (void)count;
   (void)settle_ms;
-  return false;
+  vds_send(wire, count, pw_host_now_us());
+  return true;
 }
 int pw_host_ir_receive(uint8_t wire[PW_IR_CAPACITY], uint32_t timeout_us)
 {
-  (void)wire;
   (void)timeout_us;
-  return PW_IR_CANCELLED;
+  return vds_receive(wire);
 }
 void pw_host_ir_stop(uint8_t result, PwIrOutcome outcome, bool save_error)
 {
   (void)result;
-  (void)outcome;
   (void)save_error;
+  if (!vds_armed()) return;
+  last_ir_result = vds_result();
+  /* Done, or refused by the console: either way this order is spent. */
+  if (last_ir_result != 0 || outcome == PW_IR_SAVED) vds_disarm();
 }
 
 bool pw_host_runtime_load(PwRuntimeState *state)
@@ -296,3 +324,17 @@ PWA_EXPORT const char *pwa_fault(void) { return fault_text; }
 PWA_EXPORT uint32_t pwa_total_steps(void) { return g_state.save.totalSteps; }
 PWA_EXPORT uint32_t pwa_watts(void) { return g_state.save.watts; }
 PWA_EXPORT int pwa_registered(void) { return g_state.flags.bits.registered ? 1 : 0; }
+
+/* The virtual console. Arm it, then press the walker's centre button (the app does): the walker pairs and leaves with the Pokémon.
+ * ui / course / record may be null. Returns 0 when the arguments are unusable. */
+PWA_EXPORT int pwa_virtual_send(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
+{
+  last_ir_result = 0;
+  vds_arm_send(trainer_id, game_version, ui, course, record);
+  return 1;
+}
+PWA_EXPORT void pwa_virtual_cancel(void) { vds_disarm(); }
+PWA_EXPORT int pwa_virtual_armed(void) { return vds_armed() ? 1 : 0; }
+/* 15 = the walk started, 0 = nothing happened (yet), 4 = already paired, others = refusals of the console. */
+PWA_EXPORT int pwa_virtual_result(void) { return (int)last_ir_result; }
+PWA_EXPORT int pwa_has_pokemon(void) { return g_state.flags.bits.hasPokemon ? 1 : 0; }

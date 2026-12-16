@@ -40,5 +40,24 @@ assert lib.pwa_flush() == 1
 assert lib.pwa_start(folder.encode()) == 1
 run(0.4)
 assert lib.pwa_total_steps() == 1234 and lib.pwa_watts() == 61, 'steps survive a restart'
+
+# The virtual console: pair the walker and send a Pokémon on a walk.
+course = bytearray(0x28be)
+course[0] = 25      # species
+course[12] = 12     # level
+course[38] = 70     # friendship
+lib.pwa_virtual_send.argtypes = [ctypes.c_uint32, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p]
+assert lib.pwa_virtual_send(0x78563412, 8, None, bytes(course), None) == 1
+lib.pwa_set_button(2, 1)
+run(0.1)
+lib.pwa_set_button(2, 0)
+run(3.0)
+assert lib.pwa_virtual_result() == 15, 'the virtual console completes the walk start (result %d)' % lib.pwa_virtual_result()
+assert lib.pwa_registered() == 1 and lib.pwa_has_pokemon() == 1, 'paired, with a Pokémon on the walk'
+assert not lib.pwa_fault(), lib.pwa_fault()
+assert lib.pwa_flush() == 1
+assert lib.pwa_start(folder.encode()) == 1
+run(0.4)
+assert lib.pwa_registered() == 1 and lib.pwa_has_pokemon() == 1, 'pairing survives a restart'
 assert os.path.getsize(os.path.join(folder, 'eeprom.bin')) == 65536
 print('Pokéwalker native smoke test passed')

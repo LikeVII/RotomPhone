@@ -22,9 +22,12 @@ add_library(pokewalker SHARED
   ${PW}/port/connect.c
   ${PW}/port/eeprom.c
   ${PW}/port/lifecycle.c
-  ${PW}/port/android_host.c)
+  ${PW}/port/android_host.c
+  ${CMAKE_CURRENT_LIST_DIR}/virtual_ds/hgss.c
+  ${CMAKE_CURRENT_LIST_DIR}/virtual_ds/loopback.c)
+set_source_files_properties(${CMAKE_CURRENT_LIST_DIR}/virtual_ds/hgss.c PROPERTIES COMPILE_OPTIONS "-DNDEBUG")
 target_include_directories(pokewalker PUBLIC "${PW}/include")
-target_include_directories(pokewalker PRIVATE "${artwork}" "${PW}/port/include" "${native}/include" "${PW}/port")
+target_include_directories(pokewalker PRIVATE "${artwork}" "${PW}/port/include" "${native}/include" "${PW}/port" "${CMAKE_CURRENT_LIST_DIR}/virtual_ds")
 set_target_properties(pokewalker PROPERTIES C_STANDARD 11 C_VISIBILITY_PRESET hidden)
 target_compile_options(pokewalker PRIVATE -fno-strict-aliasing -fwrapv -fpack-struct=2
   -ffunction-sections -fdata-sections -Wno-unknown-pragmas -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast)
