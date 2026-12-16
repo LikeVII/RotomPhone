@@ -12,7 +12,7 @@ namespace PKForge.App.Views;
 public sealed class PokewalkerPage : ContentPage
 {
     private const float W = 1080f, H = 2400f;
-    private readonly SKCanvasView _canvas = new() { SafeAreaEdges = SafeAreaEdges.None };
+    private readonly SKCanvasView _canvas = new();
 
     public PokewalkerPage()
     {
