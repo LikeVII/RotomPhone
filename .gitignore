@@ -59,3 +59,7 @@ tools/ChromePreview/out/
 /docs/*.md
 dist-diagnostic/
 dist/
+
+# Built from native/ by CI (or by hand with the NDK)
+src/PKForge.App/Platforms/Android/native/
+build/

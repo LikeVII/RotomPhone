@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Boots the walker from a blank EEPROM on the computer: it draws, counts steps, and keeps them across a restart."""
+import ctypes, os, sys, tempfile, time
+
+lib = ctypes.CDLL(os.path.abspath(sys.argv[1]))
+lib.pwa_start.argtypes = [ctypes.c_char_p]
+lib.pwa_tick.restype = ctypes.c_uint64
+lib.pwa_fault.restype = ctypes.c_char_p
+lib.pwa_frame.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8)]
+lib.pwa_set_button.argtypes = [ctypes.c_uint8, ctypes.c_int]
+lib.pwa_credit_steps.argtypes = [ctypes.c_uint32]
+folder = tempfile.mkdtemp()
+
+
+def run(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        time.sleep(min(lib.pwa_tick(), 50000) / 1e6)
+
+
+def frame():
+    buffer = ctypes.create_string_buffer(96 * 64)
+    flags, contrast = ctypes.c_uint8(), ctypes.c_uint8()
+    return buffer.raw if lib.pwa_frame(buffer, ctypes.byref(flags), ctypes.byref(contrast)) else None
+
+
+assert lib.pwa_start(folder.encode()) == 1
+run(1.0)
+picture = frame()
+assert picture is not None and sum(1 for p in picture if p) > 100, 'the walker draws its home screen'
+assert lib.pwa_registered() == 0 and not lib.pwa_fault(), 'a blank walker starts unpaired without a fault'
+lib.pwa_credit_steps(1234)
+run(0.4)
+assert lib.pwa_total_steps() == 1234 and lib.pwa_watts() == 61, 'one watt per 20 steps'
+lib.pwa_set_button(2, 1)
+run(0.1)
+lib.pwa_set_button(2, 0)
+run(0.6)
+assert lib.pwa_flush() == 1
+assert lib.pwa_start(folder.encode()) == 1
+run(0.4)
+assert lib.pwa_total_steps() == 1234 and lib.pwa_watts() == 61, 'steps survive a restart'
+assert os.path.getsize(os.path.join(folder, 'eeprom.bin')) == 65536
+print('Pokéwalker native smoke test passed')
