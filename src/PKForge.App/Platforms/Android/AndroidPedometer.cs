@@ -9,7 +9,7 @@ namespace PKForge.App;
 public class ActivityRecognitionPermission : Permissions.BasePlatformPermission
 {
     public override (string androidPermission, bool isRuntime)[] RequiredPermissions =>
-        [(Android.Manifest.Permission.ActivityRecognition, true)];
+        [("android.permission.ACTIVITY_RECOGNITION", true)];
 }
 
 /// <summary>

@@ -254,7 +254,7 @@ public sealed class PokewalkerPage : ContentPage
     private static void DrawButton(SKCanvas c, float x, float y, float r, int direction, bool down)
     {
         if (down) { x += 3f; y += 5f; }
-        using (var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(down ? 40 : 85), IsAntialias = true, ImageFilter = SKImageFilter.CreateBlur(5f, 5f) })
+        using (var shadow = new SKPaint { Color = SKColors.Black.WithAlpha((byte)(down ? 40 : 85)), IsAntialias = true, ImageFilter = SKImageFilter.CreateBlur(5f, 5f) })
             c.DrawCircle(x + (down ? 1f : 4f), y + (down ? 2f : 8f), r, shadow);
         using (var body = Fill(SKShader.CreateLinearGradient(new SKPoint(x, y - r), new SKPoint(x, y + r), [SKColor.Parse("#FAFAFD"), SKColor.Parse("#E8E8EF")], SKShaderTileMode.Clamp)))
             c.DrawCircle(x, y, r, body);
