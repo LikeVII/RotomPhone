@@ -172,9 +172,10 @@ public sealed class PokewalkerPage : ContentPage
             _canvas.InvalidateSurface();
             var sprites = await WalkerArt.LoadSpritesAsync(line.Number);
             var name = line.NameFr.Length > 10 ? line.NameFr[..10] : line.NameFr;
-            var ui = await Task.Run(WalkerArt.BuildUi);
-            var course = await Task.Run(() => WalkerArt.BuildCourse(line.Number, 0, 0, false, 5, name, "Balade", sprites?.Small, sprites?.Large));
-            if (!PokewalkerCore.ArmSend(ui, course))
+            var ui = await WalkerArt.LoadUiAsync();
+            var background = await WalkerArt.LoadBackgroundAsync();
+            var course = await Task.Run(() => WalkerArt.BuildCourse(line.Number, 0, 0, false, 5, name, "Balade", sprites?.Small, sprites?.Large, background));
+            if (ui is null || !PokewalkerCore.ArmSend(ui, course))
             {
                 _message = "";
                 await DisplayAlertAsync("Pokéwalker", "Impossible de préparer l'envoi.", "OK");

@@ -1,4 +1,3 @@
-using System.Text;
 using PKForge.App.Views;
 using SkiaSharp;
 
@@ -13,13 +12,8 @@ internal static class WalkerArt
 {
     public const int UiBytes = 0x8c50, CourseBytes = 0x28be, RecordBytes = 548;
 
-    // Offsets in UiResources (checked against native/pokewalker/upstream/include/resources.h).
-    private const int Digits = 0, Colon = 320, Hyphen = 352, Slash = 384, Watts = 416, Ball = 480, Stamps = 568, CursorArrows = 632,
-        LeftArrow = 824, RightArrow = 856, ReturnArrow = 888, Next = 952, Battery = 992, TrainerName = 4048, Steps = 4432,
-        TimeLabel = 4592, DaysLabel = 4720, TotalDays = 4880, HoursLabel = 8720;
-
     // Offsets in CourseResources.
-    private const int CourseName = 382, PokemonImage = 702, PokemonImageLarge = 1086, PokemonName = 2622;
+    private const int Background = 190, CourseName = 382, PokemonImage = 702, PokemonImageLarge = 1086, PokemonName = 2622;
 
     /// <summary>A picture of <paramref name="w"/> x <paramref name="h"/> values 0 (light) to 3 (dark), as the walker stores it.</summary>
     private static void Raster(byte[] dest, int at, byte[] pixels, int w, int h)
@@ -61,57 +55,8 @@ internal static class WalkerArt
         return pixels;
     }
 
-    private static byte[] Triangle(int w, int h, int direction)
-    {
-        var p = new byte[w * h];
-        for (var y = 0; y < h; y++)
-            for (var x = 0; x < w; x++)
-            {
-                var u = direction is 2 or 3 ? x : y; // along the arrow
-                var v = direction is 2 or 3 ? y : x; // across it
-                var along = direction is 0 or 2 ? (direction == 0 ? h - 1 - u : w - 1 - u) : u;
-                var span = direction is 2 or 3 ? h : w;
-                var length = direction is 2 or 3 ? w : h;
-                var half = span / 2f;
-                if (MathF.Abs(v + 0.5f - half) <= half * (1f - (along + 0.5f) / length)) p[y * w + x] = 3;
-            }
-        return p;
-    }
-
-    public static byte[] BuildUi()
-    {
-        var ui = new byte[UiBytes];
-        for (var d = 0; d < 10; d++) Raster(ui, Digits + d * 32, TextPixels(d.ToString(), 8, 16, 16f, true), 8, 16);
-        Raster(ui, Colon, TextPixels(":", 8, 16, 16f, true), 8, 16);
-        Raster(ui, Hyphen, TextPixels("-", 8, 16, 16f, true), 8, 16);
-        Raster(ui, Slash, TextPixels("/", 8, 16, 16f, true), 8, 16);
-        Raster(ui, Watts, TextPixels("W", 16, 16, 16f, true), 16, 16);
-        Raster(ui, LeftArrow, Triangle(8, 16, 2), 8, 16);
-        Raster(ui, RightArrow, Triangle(8, 16, 3), 8, 16);
-        Raster(ui, ReturnArrow, TextPixels("<", 8, 16, 16f, true), 8, 16);
-        for (var dir = 0; dir < 4; dir++)
-            for (var variant = 0; variant < 3; variant++)
-                Raster(ui, CursorArrows + (variant + dir * 3) * 16, Triangle(8, 8, dir), 8, 8);
-        Raster(ui, Next, Triangle(8, 8, 1), 8, 8);
-        Raster(ui, Ball, Disc(8), 8, 8);
-        Raster(ui, Steps, TextPixels("Pas", 40, 16, 16f), 40, 16);
-        Raster(ui, TimeLabel, TextPixels("Heure", 32, 16, 16f), 32, 16);
-        Raster(ui, DaysLabel, TextPixels("Jours", 40, 16, 16f), 40, 16);
-        Raster(ui, TotalDays, TextPixels("Total", 64, 16, 16f), 64, 16);
-        Raster(ui, HoursLabel, TextPixels("h", 40, 16, 16f), 40, 16);
-        Raster(ui, TrainerName, TextPixels("Rotom", 80, 16, 16f), 80, 16);
-        return ui;
-    }
-
-    private static byte[] Disc(int size)
-    {
-        var p = new byte[size * size];
-        var c = (size - 1) / 2f;
-        for (var y = 0; y < size; y++)
-            for (var x = 0; x < size; x++)
-                if ((x - c) * (x - c) + (y - c) * (y - c) <= c * c + 0.5f) p[y * size + x] = 3;
-        return p;
-    }
+    /// <summary>The screen graphics the console sends (digits, icons, menus, messages), from the game, built by native/tools/build_walker_ui.py.</summary>
+    public static Task<byte[]?> LoadUiAsync() => ReadSlice("shiny/walker_ui.bin", 0, UiBytes);
 
     /// <summary>The game's own pictures of a species for the walker: two small frames (32x24) and two large ones (64x48), already in the walker's format.</summary>
     public static async Task<(byte[] Small, byte[] Large)?> LoadSpritesAsync(int species)
@@ -121,6 +66,8 @@ internal static class WalkerArt
         var large = await ReadSlice("shiny/walker_large.bin", (species - 1) * 1536L, 1536);
         return small is null || large is null ? null : (small, large);
     }
+
+    public static Task<byte[]?> LoadBackgroundAsync() => ReadSlice("shiny/walker_route_bg.bin", 0, 192);
 
     private static async Task<byte[]?> ReadSlice(string asset, long offset, int length)
     {
@@ -157,7 +104,7 @@ internal static class WalkerArt
     }
 
     /// <summary>The walk of one Pokémon: species, name, route and pictures.</summary>
-    public static byte[] BuildCourse(int species, int form, int sex, bool shiny, int level, string name, string route, byte[]? small, byte[]? large)
+    public static byte[] BuildCourse(int species, int form, int sex, bool shiny, int level, string name, string route, byte[]? small, byte[]? large, byte[]? background)
     {
         var course = new byte[CourseBytes];
         course[0] = (byte)species;
@@ -171,6 +118,7 @@ internal static class WalkerArt
         PixelFont.WarmAsync().GetAwaiter().GetResult();
         Raster(course, CourseName, TextPixels(route, 80, 16, 16f), 80, 16);
         Raster(course, PokemonName, TextPixels(name, 80, 16, 16f), 80, 16);
+        if (background is not null) Array.Copy(background, 0, course, Background, background.Length);
         if (small is not null) Array.Copy(small, 0, course, PokemonImage, small.Length);
         if (large is not null) Array.Copy(large, 0, course, PokemonImageLarge, large.Length);
         return course;
