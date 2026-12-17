@@ -31,7 +31,7 @@ internal sealed class WalkerPickerPage : ContentPage
         cancel.Clicked += async (_, _) => await Close(null);
         Content = new Grid
         {
-            SafeAreaEdges = SafeAreaEdges.Container,
+            SafeAreaEdges = SafeAreaEdges.Default,
             RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) },
             Children = { search, new ScrollView { Content = _list }.Row(1), cancel.Row(2) },
         };
