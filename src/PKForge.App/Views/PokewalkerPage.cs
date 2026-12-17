@@ -170,13 +170,10 @@ public sealed class PokewalkerPage : ContentPage
         {
             _message = "Appairage en cours…";
             _canvas.InvalidateSurface();
-            SKBitmap? art = null;
-            var path = await DexArt.GetAsync(line.Number);
-            if (path is not null) art = SKBitmap.Decode(path);
+            var sprites = await WalkerArt.LoadSpritesAsync(line.Number);
             var name = line.NameFr.Length > 10 ? line.NameFr[..10] : line.NameFr;
             var ui = await Task.Run(WalkerArt.BuildUi);
-            var course = await Task.Run(() => WalkerArt.BuildCourse(line.Number, 0, 0, false, 5, name, "Balade", art));
-            art?.Dispose();
+            var course = await Task.Run(() => WalkerArt.BuildCourse(line.Number, 0, 0, false, 5, name, "Balade", sprites?.Small, sprites?.Large));
             if (!PokewalkerCore.ArmSend(ui, course))
             {
                 _message = "";
@@ -247,7 +244,7 @@ public sealed class PokewalkerPage : ContentPage
         if (_hasFrame && !_asleep)
         {
             // 96 x 64 pixels at the panel's own 3:2 shape, centred in the glass (249,942,588,407).
-            var dest = new SKRect(252.75f, 952f, 833.25f, 1339f);
+            var dest = new SKRect(287f, 950f, 809f, 1298f);
             using var picture = SKImage.FromBitmap(_lcd);
             c.DrawImage(picture, dest, new SKSamplingOptions(SKFilterMode.Nearest));
         }

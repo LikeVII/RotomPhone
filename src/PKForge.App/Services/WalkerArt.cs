@@ -113,43 +113,29 @@ internal static class WalkerArt
         return p;
     }
 
-    /// <summary>The artwork shrunk into a box, darker where the picture is darker, light where it is transparent.</summary>
-    private static byte[] Sprite(SKBitmap art, int w, int h, int lift)
+    /// <summary>The game's own pictures of a species for the walker: two small frames (32x24) and two large ones (64x48), already in the walker's format.</summary>
+    public static async Task<(byte[] Small, byte[] Large)?> LoadSpritesAsync(int species)
     {
-        var bounds = new SKRectI(art.Width, art.Height, 0, 0);
-        for (var y = 0; y < art.Height; y++)
-            for (var x = 0; x < art.Width; x++)
-                if (art.GetPixel(x, y).Alpha > 40)
-                    bounds = new SKRectI(Math.Min(bounds.Left, x), Math.Min(bounds.Top, y), Math.Max(bounds.Right, x + 1), Math.Max(bounds.Bottom, y + 1));
-        if (bounds.Width <= 0) return new byte[w * h];
-        var scale = Math.Min((w - 2f) / bounds.Width, (h - 2f - lift) / bounds.Height);
-        using var small = new SKBitmap(w, h, SKColorType.Rgba8888, SKAlphaType.Premul);
-        using (var canvas = new SKCanvas(small))
-        {
-            canvas.Clear(SKColors.Transparent);
-            var dw = bounds.Width * scale;
-            var dh = bounds.Height * scale;
-            using var image = SKImage.FromBitmap(art);
-            canvas.DrawImage(image, SKRect.Create(bounds.Left, bounds.Top, bounds.Width, bounds.Height),
-                new SKRect((w - dw) / 2f, h - 1f - dh - lift, (w + dw) / 2f, h - 1f - lift), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
-        }
-        var pixels = new byte[w * h];
-        for (var y = 0; y < h; y++)
-            for (var x = 0; x < w; x++)
-            {
-                var c = small.GetPixel(x, y);
-                if (c.Alpha < 100) continue;
-                var light = (c.Red * 30 + c.Green * 59 + c.Blue * 11) / 100;
-                pixels[y * w + x] = light > 190 ? (byte)1 : light > 120 ? (byte)2 : (byte)3;
-            }
-        return pixels;
+        if (species is < 1 or > 493) return null;
+        var small = await ReadSlice("shiny/walker_small.bin", species * 384L, 384);
+        var large = await ReadSlice("shiny/walker_large.bin", (species - 1) * 1536L, 1536);
+        return small is null || large is null ? null : (small, large);
     }
 
-    private static void Two(byte[] dest, int at, SKBitmap art, int w, int h)
+    private static async Task<byte[]?> ReadSlice(string asset, long offset, int length)
     {
-        var frame = w * h / 4;
-        Raster(dest, at, Sprite(art, w, h, 0), w, h);
-        Raster(dest, at + frame, Sprite(art, w, h, 1), w, h);
+        try
+        {
+            await using var stream = await FileSystem.OpenAppPackageFileAsync(asset);
+            using var all = new MemoryStream();
+            await stream.CopyToAsync(all);
+            var bytes = all.GetBuffer();
+            return offset + length <= all.Length ? bytes.AsSpan((int)offset, length).ToArray() : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>Generation IV text: letters, digits and a terminator, one 16-bit value each.</summary>
@@ -171,7 +157,7 @@ internal static class WalkerArt
     }
 
     /// <summary>The walk of one Pokémon: species, name, route and pictures.</summary>
-    public static byte[] BuildCourse(int species, int form, int sex, bool shiny, int level, string name, string route, SKBitmap? art)
+    public static byte[] BuildCourse(int species, int form, int sex, bool shiny, int level, string name, string route, byte[]? small, byte[]? large)
     {
         var course = new byte[CourseBytes];
         course[0] = (byte)species;
@@ -185,11 +171,8 @@ internal static class WalkerArt
         PixelFont.WarmAsync().GetAwaiter().GetResult();
         Raster(course, CourseName, TextPixels(route, 80, 16, 16f), 80, 16);
         Raster(course, PokemonName, TextPixels(name, 80, 16, 16f), 80, 16);
-        if (art is not null)
-        {
-            Two(course, PokemonImage, art, 32, 24);
-            Two(course, PokemonImageLarge, art, 64, 48);
-        }
+        if (small is not null) Array.Copy(small, 0, course, PokemonImage, small.Length);
+        if (large is not null) Array.Copy(large, 0, course, PokemonImageLarge, large.Length);
         return course;
     }
 }
