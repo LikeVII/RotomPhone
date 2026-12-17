@@ -17,6 +17,12 @@ internal static class PokewalkerCore
     [DllImport("pokewalker")] private static extern uint pwa_total_steps();
     [DllImport("pokewalker")] private static extern uint pwa_watts();
 
+    [DllImport("pokewalker")] private static extern int pwa_virtual_send(uint trainerId, byte gameVersion, byte[]? ui, byte[]? course, byte[]? record);
+    [DllImport("pokewalker")] private static extern void pwa_virtual_cancel();
+    [DllImport("pokewalker")] private static extern int pwa_virtual_result();
+    [DllImport("pokewalker")] private static extern int pwa_registered();
+    [DllImport("pokewalker")] private static extern int pwa_has_pokemon();
+
     private static bool _started;
 
     /// <summary>False when the library is not in this build (it is made by the build server with the Android NDK).</summary>
@@ -64,6 +70,17 @@ internal static class PokewalkerCore
     {
         if (_started) pwa_flush();
     }
+
+    /// <summary>The virtual console sends a Pokémon on a walk (pairing the walker if it is not yet). Then press the centre button.</summary>
+    public static bool ArmSend(byte[] ui, byte[] course) => _started && pwa_virtual_send(0x78563412, 8, ui, course, null) == 1;
+    public static void DisarmSend()
+    {
+        if (_started) pwa_virtual_cancel();
+    }
+    /// <summary>15 = the walk started, 0 = nothing yet, 4 = the walker is already paired, other values are refusals.</summary>
+    public static int SendResult => _started ? pwa_virtual_result() : 0;
+    public static bool Paired => _started && pwa_registered() == 1;
+    public static bool HasPokemon => _started && pwa_has_pokemon() == 1;
 
     public static uint TotalSteps => _started ? pwa_total_steps() : 0;
     public static uint Watts => _started ? pwa_watts() : 0;
