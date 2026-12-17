@@ -6,10 +6,8 @@ static HgssJob job;
 static Hgss ds;
 static bool armed;
 
-void vds_arm_send(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
+static void fill_trainer(uint32_t trainer_id, uint8_t game_version)
 {
-  memset(&job, 0, sizeof(job));
-  job.mode = DS_SEND;
   uint8_t *t = job.trainer;
   /* Same shape as the cartridge's own record: compatibility words, version, trainer name, trainer id. */
   t[0] = t[4] = 1;
@@ -18,11 +16,29 @@ void vds_arm_send(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, 
   t[73] = 1;
   t[74] = t[75] = 0xff;
   for (unsigned i = 0; i < 4; ++i) t[96 + i] = (uint8_t)(trainer_id >> (8 * i));
+}
+
+void vds_arm_send(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
+{
+  memset(&job, 0, sizeof(job));
+  job.mode = DS_SEND;
+  fill_trainer(trainer_id, game_version);
+  const uint8_t *t = job.trainer;
   if (ui) memcpy(job.resources, ui, sizeof(job.resources));
   if (course) memcpy(job.course, course, sizeof(job.course));
   job.record[0] = 1;
   job.record[4] = t[8];
   if (record) memcpy(job.record + 48, record + 48, sizeof(job.record) - 48);
+  memset(&ds, 0, sizeof(ds));
+  armed = true;
+}
+
+/* Bring the Pokémon home: the same trainer as at the send, the walker hands back its walk. */
+void vds_arm_return(uint32_t trainer_id, uint8_t game_version)
+{
+  memset(&job, 0, sizeof(job));
+  job.mode = DS_RETURN;
+  fill_trainer(trainer_id, game_version);
   memset(&ds, 0, sizeof(ds));
   armed = true;
 }

@@ -104,7 +104,7 @@ internal static class WalkerArt
     }
 
     /// <summary>The walk of one Pokémon: species, name, route and pictures.</summary>
-    public static byte[] BuildCourse(int species, int form, int sex, bool shiny, int level, string name, string route, byte[]? small, byte[]? large, byte[]? background)
+    public static byte[] BuildCourse(int species, int form, int sex, bool shiny, int level, int friendship, string name, string route, byte[]? small, byte[]? large, byte[]? background)
     {
         var course = new byte[CourseBytes];
         course[0] = (byte)species;
@@ -113,7 +113,7 @@ internal static class WalkerArt
         course[13] = (byte)((form & 31) | ((sex & 3) << 5));
         course[14] = (byte)(shiny ? 2 : 0);
         Text(course, 16, 22, name);
-        course[38] = 70; // friendship
+        course[38] = (byte)Math.Clamp(friendship, 0, 255);
         Text(course, 40, 42, route);
         PixelFont.WarmAsync().GetAwaiter().GetResult();
         Raster(course, CourseName, TextPixels(route, 80, 16, 16f), 80, 16);

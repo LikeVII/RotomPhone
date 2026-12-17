@@ -138,8 +138,9 @@ public sealed class PokewalkerPage : ContentPage
     }
 
     private bool _sending;
+    private const uint TrainerId = 0x78563412;
 
-    /// <summary>The "+": the virtual console (the phone playing the HeartGold/SoulSilver side) pairs the walker and sends a Pokémon.</summary>
+    /// <summary>The "+": the virtual console (the phone playing the HeartGold/SoulSilver side) sends a Pokémon, brings it back, or resets the walker.</summary>
     private async Task SendPokemonAsync()
     {
         if (_sending) return;
@@ -150,53 +151,46 @@ public sealed class PokewalkerPage : ContentPage
         }
         if (PokewalkerCore.HasPokemon || PokewalkerCore.Paired)
         {
-            var again = await DisplayAlertAsync("Pokéwalker", "Ce Pokéwalker est déjà appairé (le retour du Pokémon n'existe pas encore). Le remettre à zéro pour envoyer un nouveau Pokémon ? Les pas du Pokéwalker repartent de 0.", "Remettre à zéro", "Annuler");
-            if (!again) return;
-            if (!PokewalkerCore.Reset())
+            var buttons = PokewalkerCore.HasPokemon ? new[] { "Faire revenir le Pokémon", "Remettre à zéro" } : new[] { "Envoyer un Pokémon", "Remettre à zéro" };
+            var choice = await DisplayActionSheetAsync("Pokéwalker", "Annuler", null, buttons);
+            if (choice == "Faire revenir le Pokémon")
             {
-                await DisplayAlertAsync("Pokéwalker", "Impossible de remettre le Pokéwalker à zéro.", "OK");
+                await ReturnPokemonAsync();
                 return;
             }
+            if (choice == "Remettre à zéro")
+            {
+                if (!await DisplayAlertAsync("Pokéwalker", "Tout effacer dans le Pokéwalker (appairage, Pokémon, pas) ?", "Effacer", "Annuler")) return;
+                if (!PokewalkerCore.Reset())
+                    await DisplayAlertAsync("Pokéwalker", "Impossible de remettre le Pokéwalker à zéro.", "OK");
+                return;
+            }
+            if (choice != "Envoyer un Pokémon") return;
         }
-        var answer = await DisplayPromptAsync("Envoyer en balade", "Numéro du Pokédex ou nom du Pokémon", "Envoyer", "Annuler", "Pikachu");
-        if (string.IsNullOrWhiteSpace(answer)) return;
-        answer = answer.Trim();
-        var line = int.TryParse(answer, out var number)
-            ? DexCatalog.All.FirstOrDefault(l => l.Number == number)
-            : DexCatalog.All.FirstOrDefault(l => string.Equals(l.NameFr, answer, StringComparison.OrdinalIgnoreCase)
-                                              || string.Equals(l.NameEn, answer, StringComparison.OrdinalIgnoreCase));
-        if (line is null)
-        {
-            await DisplayAlertAsync("Pokéwalker", $"Je ne connais pas « {answer} ».", "OK");
-            return;
-        }
+        var mon = await ChoosePokemonAsync();
+        if (mon is null) return;
         _sending = true;
         try
         {
             _message = "Appairage en cours…";
             _canvas.InvalidateSurface();
-            var sprites = await WalkerArt.LoadSpritesAsync(line.Number);
-            var name = line.NameFr.Length > 10 ? line.NameFr[..10] : line.NameFr;
+            var sprites = await WalkerArt.LoadSpritesAsync(mon.Species);
             var ui = await WalkerArt.LoadUiAsync();
             var background = await WalkerArt.LoadBackgroundAsync();
-            var course = await Task.Run(() => WalkerArt.BuildCourse(line.Number, 0, 0, false, 5, name, "Balade", sprites?.Small, sprites?.Large, background));
+            var name = mon.Name.Length > 10 ? mon.Name[..10] : mon.Name;
+            var course = await Task.Run(() => WalkerArt.BuildCourse(mon.Species, 0, 0, mon.Shiny, mon.Level, mon.Friendship, name, "Balade", sprites?.Small, sprites?.Large, background));
             if (ui is null || !PokewalkerCore.ArmSend(ui, course))
             {
-                _message = "";
                 await DisplayAlertAsync("Pokéwalker", "Impossible de préparer l'envoi.", "OK");
                 return;
             }
-            // The player presses the walker's centre button; here the phone does it.
-            PokewalkerCore.Button(PokewalkerCore.Center, true);
-            await Task.Delay(150);
-            PokewalkerCore.Button(PokewalkerCore.Center, false);
-            for (var i = 0; i < 60 && PokewalkerCore.SendResult == 0; i++) await Task.Delay(100);
-            var result = PokewalkerCore.SendResult;
-            PokewalkerCore.DisarmSend();
+            var before = PokewalkerCore.TotalSteps;
+            var result = await RunLinkAsync(1);
             _message = "";
+            if (result == 15) Preferences.Default.Set("walker_steps_at_send", (long)before);
             await DisplayAlertAsync("Pokéwalker", result switch
             {
-                15 => $"{line.NameFr} est parti en balade !",
+                15 => $"{mon.Name} est parti en balade !",
                 4 => "Le Pokéwalker est déjà appairé.",
                 0 => "Rien ne s'est passé. Réessaie.",
                 _ => "La console a refusé l'envoi.",
@@ -209,7 +203,73 @@ public sealed class PokewalkerPage : ContentPage
         }
     }
 
-    private Task Soon(string what) => DisplayAlertAsync("Bientôt", $"« {what} » arrive avec le Pokéwalker.", "OK");
+    private async Task ReturnPokemonAsync()
+    {
+        _sending = true;
+        try
+        {
+            _message = "Retour en cours…";
+            _canvas.InvalidateSurface();
+            var steps = PokewalkerCore.TotalSteps;
+            PokewalkerCore.ArmReturn(TrainerId);
+            var result = await RunLinkAsync(2);
+            _message = "";
+            var walked = steps - (uint)Math.Max(0, Preferences.Default.Get("walker_steps_at_send", 0L));
+            await DisplayAlertAsync("Pokéwalker", result switch
+            {
+                15 => $"Ton Pokémon est de retour ! Il a fait {walked} pas pendant la balade.",
+                0 => "Rien ne s'est passé. Réessaie.",
+                _ => "La console a refusé le retour.",
+            }, "OK");
+        }
+        finally
+        {
+            _sending = false;
+            _message = "";
+        }
+    }
+
+    /// <summary>The player presses the walker's centre button (once to start a first link, twice from the menu to reach "Connexion"); here the phone does it, then waits for the answer.</summary>
+    private static async Task<int> RunLinkAsync(int presses)
+    {
+        for (var i = 0; i < presses; i++)
+        {
+            PokewalkerCore.Button(PokewalkerCore.Center, true);
+            await Task.Delay(150);
+            PokewalkerCore.Button(PokewalkerCore.Center, false);
+            await Task.Delay(800);
+        }
+        for (var i = 0; i < 60 && PokewalkerCore.SendResult == 0; i++) await Task.Delay(100);
+        var result = PokewalkerCore.SendResult;
+        PokewalkerCore.DisarmSend();
+        return result;
+    }
+
+    /// <summary>A Pokémon of the open save, or, without a save, one typed by number or name.</summary>
+    private async Task<WalkerPokemon?> ChoosePokemonAsync()
+    {
+        var session = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>()?.CurrentSession;
+        var slots = WalkerPickerPage.Candidates(session);
+        if (session is not null && slots.Count > 0)
+        {
+            var picker = new WalkerPickerPage(session, slots);
+            await Navigation.PushModalAsync(picker);
+            return await picker.Result;
+        }
+        var answer = await DisplayPromptAsync("Envoyer en balade", "Aucune sauvegarde ouverte. Numéro du Pokédex ou nom du Pokémon ?", "Envoyer", "Annuler", "Pikachu");
+        if (string.IsNullOrWhiteSpace(answer)) return null;
+        answer = answer.Trim();
+        var line = int.TryParse(answer, out var number)
+            ? DexCatalog.All.FirstOrDefault(l => l.Number == number)
+            : DexCatalog.All.FirstOrDefault(l => string.Equals(l.NameFr, answer, StringComparison.OrdinalIgnoreCase)
+                                              || string.Equals(l.NameEn, answer, StringComparison.OrdinalIgnoreCase));
+        if (line is null || line.Number > 493)
+        {
+            await DisplayAlertAsync("Pokéwalker", $"Je ne connais pas « {answer} » (le Pokéwalker porte les Pokémon 1 à 493).", "OK");
+            return null;
+        }
+        return new WalkerPokemon(line.Number, line.NameFr, 5, 70, false, 0);
+    }
 
     private static readonly string[] Pictures = ["shiny/walker_background.webp", "shiny/walker_device.webp"];
 

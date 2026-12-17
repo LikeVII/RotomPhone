@@ -59,5 +59,18 @@ assert lib.pwa_flush() == 1
 assert lib.pwa_start(folder.encode()) == 1
 run(0.4)
 assert lib.pwa_registered() == 1 and lib.pwa_has_pokemon() == 1, 'pairing survives a restart'
+# Walk a bit, then bring the Pokémon home.
+lib.pwa_credit_steps(500)
+run(0.4)
+assert lib.pwa_virtual_return(0x78563412, 8) == 1
+for _ in range(2):  # the first press opens the menu on "Connect", the second starts the link
+    lib.pwa_set_button(2, 1)
+    run(0.15)
+    lib.pwa_set_button(2, 0)
+    run(0.8)
+run(3.0)
+assert lib.pwa_virtual_result() == 15, 'the Pokémon comes home (result %d)' % lib.pwa_virtual_result()
+assert lib.pwa_has_pokemon() == 0 and lib.pwa_registered() == 1, 'paired, no Pokémon out'
+assert not lib.pwa_fault(), lib.pwa_fault()
 assert os.path.getsize(os.path.join(folder, 'eeprom.bin')) == 65536
 print('Pokéwalker native smoke test passed')

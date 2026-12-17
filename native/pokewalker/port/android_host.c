@@ -333,6 +333,12 @@ PWA_EXPORT int pwa_virtual_send(uint32_t trainer_id, uint8_t game_version, const
   vds_arm_send(trainer_id, game_version, ui, course, record);
   return 1;
 }
+PWA_EXPORT int pwa_virtual_return(uint32_t trainer_id, uint8_t game_version)
+{
+  last_ir_result = 0;
+  vds_arm_return(trainer_id, game_version);
+  return 1;
+}
 PWA_EXPORT void pwa_virtual_cancel(void) { vds_disarm(); }
 PWA_EXPORT int pwa_virtual_armed(void) { return vds_armed() ? 1 : 0; }
 /* 15 = the walk started, 0 = nothing happened (yet), 4 = already paired, others = refusals of the console. */
