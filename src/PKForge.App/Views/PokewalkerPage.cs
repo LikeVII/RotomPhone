@@ -148,10 +148,15 @@ public sealed class PokewalkerPage : ContentPage
             await DisplayAlertAsync("Pokéwalker", "Le moteur du Pokéwalker n'est pas dans cette version.", "OK");
             return;
         }
-        if (PokewalkerCore.HasPokemon)
+        if (PokewalkerCore.HasPokemon || PokewalkerCore.Paired)
         {
-            await DisplayAlertAsync("Pokéwalker", "Le Pokéwalker est déjà parti en balade avec un Pokémon. Le retour du Pokémon arrive bientôt.", "OK");
-            return;
+            var again = await DisplayAlertAsync("Pokéwalker", "Ce Pokéwalker est déjà appairé (le retour du Pokémon n'existe pas encore). Le remettre à zéro pour envoyer un nouveau Pokémon ? Les pas du Pokéwalker repartent de 0.", "Remettre à zéro", "Annuler");
+            if (!again) return;
+            if (!PokewalkerCore.Reset())
+            {
+                await DisplayAlertAsync("Pokéwalker", "Impossible de remettre le Pokéwalker à zéro.", "OK");
+                return;
+            }
         }
         var answer = await DisplayPromptAsync("Envoyer en balade", "Numéro du Pokédex ou nom du Pokémon", "Envoyer", "Annuler", "Pikachu");
         if (string.IsNullOrWhiteSpace(answer)) return;

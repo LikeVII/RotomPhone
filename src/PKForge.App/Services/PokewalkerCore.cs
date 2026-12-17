@@ -44,6 +44,20 @@ internal static class PokewalkerCore
         return _started;
     }
 
+    /// <summary>Forgets everything the walker holds (pairing, Pokémon, steps) and starts it blank again.</summary>
+    public static bool Reset()
+    {
+        if (!_started) return false;
+        pwa_virtual_cancel();
+        var folder = Path.Combine(FileSystem.AppDataDirectory, "pokewalker");
+        foreach (var name in new[] { "eeprom.bin", "runtime.bin", "device.bin" })
+        {
+            try { File.Delete(Path.Combine(folder, name)); } catch (IOException) { }
+        }
+        _started = false;
+        return Start();
+    }
+
     /// <summary>Runs what the walker owes by now; returns the microseconds until it wants to run again.</summary>
     public static ulong Tick() => _started ? pwa_tick() : 100_000;
 

@@ -60,29 +60,61 @@ bubbles = ('one', 'two', 'three')
 for i, n in enumerate(bubbles): put('radarIndicators', slot(f'radar.bubble-{n}-full'), i, 4)
 put('radarIndicators', slot('radar.reveal'), 3, 4)
 
-# messages (index from upstream/include/messages.h) taken from the game
-real = {23: 'dowsing-search', 24: 'dowsing-found', 25: 'dowsing-empty', 26: 'dowsing-near', 27: 'dowsing-far', 28: 'radar-search',
-        29: 'radar-response', 30: 'radar-escape', 31: 'battle-encounter', 32: 'battle-caught', 33: 'battle-escape', 34: 'battle-defeat',
-        35: 'battle-attack', 36: 'battle-dodge', 37: 'battle-critical', 38: 'battle-hit', 39: 'battle-throw', 40: 'battle-almost', 41: 'battle-stare'}
-for i, n in real.items(): put('messages', slot('message.' + n), i, 68)
-# the rest the cartridge draws itself; here a pixel face, in French
-text = {0: 'Connexion...', 1: 'Pas de lien', 2: 'Connexion', 3: 'refusée', 4: 'Échec', 13: 'Pokémon reçu !', 14: 'Pokémon de retour', 15: 'Reçu !',
-        16: 'Terminé !', 20: 'Pas assez de W', 21: 'Pas de Pokémon', 22: 'Pas d\'objet', 66: 'À bientôt !', 67: 'Bonne balade !'}
-font = ImageFont.truetype(ttf, 16)
-for i, t in text.items():
-    im = Image.new('1', (96, 16), 0); d = ImageDraw.Draw(im); d.fontmode = '1'
-    f = font
-    for size in (16, 14, 12, 10):
-        f = ImageFont.truetype(ttf, size)
-        if d.textlength(t, font=f) <= 94: break
-    w = d.textlength(t, font=f); d.text(((96 - w) / 2, (16 - size) / 2 - 1), t, font=f, fill=1)
-    put('messages', [[3 if im.getpixel((x, y)) else 0 for x in range(96)] for y in range(16)], i, 68)
-# labels the cartridge draws itself
-for field, t, w in (('hoursLabel', 'h', 40), ('trainerName', 'Rotom', 80), ('confirmationPrompt', 'OK ?', 80)):
-    im = Image.new('1', (w, 16), 0); d = ImageDraw.Draw(im); d.fontmode = '1'; d.text((0, 0), t, font=font, fill=1)
-    put(field, [[3 if im.getpixel((x, y)) else 0 for x in range(w)] for y in range(16)])
-open(out, 'wb').write(blob); print('wrote', out, len(blob))
+# Everything the walker says is French here. Pictures come from the game; words are drawn with the NDS12 pixel face.
+def face(size): return ImageFont.truetype(ttf, size)
+
+def text_px(t, w, h, align='left', box=False, size=10, pad=2):
+    im = Image.new('1', (w, h), 0); d = ImageDraw.Draw(im); d.fontmode = '1'
+    for size in range(size, 6, -1):
+        f = face(size)
+        if d.textlength(t, font=f) <= w - 2 * pad - (4 if box else 0): break
+    tw = d.textlength(t, font=f)
+    x = {'left': pad, 'center': (w - tw) / 2, 'right': w - pad - tw}[align]
+    d.text((x, (h - size) / 2 - 1 + (1 if box else 0)), t, font=f, fill=1)
+    px = [[3 if im.getpixel((xx, yy)) else 0 for xx in range(w)] for yy in range(h)]
+    if box:
+        for xx in range(1, w - 1): px[0][xx] = px[h - 1][xx] = 3
+        for yy in range(1, h - 1): px[yy][0] = px[yy][w - 1] = 3
+    return px
+
+def put_text(field, t, w, h, index=0, count=1, **k): put(field, text_px(t, w, h, **k), index, count)
+
+for i, t in enumerate(('POKÉRADAR', 'DÉTECTION', 'CONNEXION', 'CARTE DRESSEUR', 'INVENTAIRE', 'RÉGLAGES')):
+    put_text('menuLabels', t, 80, 16, i, 6, align='center', box=True)
+for field, t, w in (('steps', 'PAS', 40), ('timeLabel', 'HEURE', 32), ('daysLabel', 'JOURS', 40), ('totalDays', 'TOTAL:', 64), ('contrast', 'TON', 40), ('volume', 'SON', 40)):
+    put_text(field, t, w, 16, align='center', box=True)
+put_text('attemptsLabel', 'RESTE:', 32, 16)
+put_text('hoursLabel', 'h', 40, 16)
+put_text('trainerName', 'Rotom', 80, 16)
+put_text('confirmationPrompt', 'OK ?', 80, 16)
+
+# the battle menu keeps the game's frame and arrows; its three words are redrawn
+battle = [row[:] for row in slot('battle.actions')]
+for y in range(2, 30):
+    for x in range(9, 87): battle[y][x] = 0
+def paste(px, ox, oy):
+    for y, row in enumerate(px):
+        for x, v in enumerate(row):
+            if v: battle[oy + y][ox + x] = v
+paste(text_px('ATTAQUE', 38, 14, pad=0), 11, 2); paste(text_px('ESQUIVE', 38, 14, align='right', pad=0), 44, 2)
+paste(text_px('CAPTURE', 40, 14, pad=0), 36, 16)
+for dy in range(6):
+    for dx in range(6):
+        if (dx - 2.5) ** 2 + (dy - 2.5) ** 2 <= 7: battle[20 + dy][27 + dx] = 3
+put('battleMenu', battle)
+
+# messages, numbered as in upstream/include/messages.h
+msgs = {0: 'Connexion...', 1: 'Pas de lien', 2: 'Connexion', 3: 'refusée', 4: 'Échec', 7: 'Événement déjà', 8: 'reçu.', 9: 'Déjà rencontré', 10: 'aujourd\'hui.',
+        11: 'Événement non', 12: 'reçu.', 13: 'Pokémon reçu !', 14: 'Pokémon de retour', 15: 'Reçu !', 16: 'Terminé !', 17: 'Carte spéciale !',
+        18: 'Tampon obtenu !', 19: 'Route spéciale !', 20: 'Pas assez de W', 21: 'Pas de Pokémon', 22: 'Pas d\'objet',
+        23: 'Trouve un objet !', 24: 'trouvé !', 25: 'Rien trouvé.', 26: 'C\'est près !', 27: 'C\'est loin...', 28: 'Trouve un Pokémon !',
+        29: 'Quelque chose !', 30: 'Il s\'est enfui...', 31: 'est apparu !', 32: 'a été capturé !', 33: 'a fui...', 34: 'était trop fort.',
+        35: 'a attaqué !', 36: 'a esquivé !', 37: 'Coup critique !', 38: '', 39: 'Poké Ball lancée.', 40: 'Presque !', 41: 'Face à face !',
+        43: 'Salut !', 49: 'Un cadeau !', 66: 'À bientôt !', 67: 'Bonne balade !'}
+for i, t in msgs.items():
+    if t: put_text('messages', t, 96, 16, i, 68)
 
 # the first route's background picture (32x24), for the walk
 rows = [r.strip() for r in open(os.path.join(src, 'routes', 'background-1.txt')) if r.strip()]
 open(os.path.join(os.path.dirname(out), 'walker_route_bg.bin'), 'wb').write(raster([[int(c) if c.isdigit() else 0 for c in r] for r in rows]))
+open(out, 'wb').write(blob); print('wrote', out, len(blob))
