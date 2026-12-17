@@ -38,11 +38,21 @@ internal static class WalkerArt
         using var bitmap = new SKBitmap(w, h, SKColorType.Alpha8, SKAlphaType.Premul);
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
-        using var font = new SKFont(PixelFont.Face, size) { Edging = SKFontEdging.Alias, Subpixel = false };
         using var paint = new SKPaint { Color = SKColors.Black, IsAntialias = false };
-        var width = font.MeasureText(text);
-        var x = center ? (w - width) / 2f : 0f;
-        canvas.DrawText(text, MathF.Max(0f, x), h - 3f, SKTextAlign.Left, font, paint);
+        // the pixel face is cleanest at 10 and below: shrink until the line fits
+        SKFont? font = null;
+        for (var s = Math.Min(size, 10f); s >= 8f; s -= 1f)
+        {
+            font?.Dispose();
+            font = new SKFont(PixelFont.Face, s) { Edging = SKFontEdging.Alias, Subpixel = false };
+            if (font.MeasureText(text) <= w - 3f) break;
+        }
+        using (font)
+        {
+            var width = font!.MeasureText(text);
+            var x = center ? (w - width) / 2f : 2f;
+            canvas.DrawText(text, MathF.Max(0f, x), h / 2f + font.Size * 0.36f, SKTextAlign.Left, font, paint);
+        }
         return Quantize(bitmap, w, h);
     }
 
@@ -67,7 +77,7 @@ internal static class WalkerArt
         return small is null || large is null ? null : (small, large);
     }
 
-    public static Task<byte[]?> LoadBackgroundAsync() => ReadSlice("shiny/walker_route_bg.bin", 0, 192);
+    public static Task<byte[]?> LoadBackgroundAsync(int route) => ReadSlice("shiny/walker_route_bg.bin", (Math.Clamp(route, 1, 8) - 1) * 192L, 192);
 
     private static async Task<byte[]?> ReadSlice(string asset, long offset, int length)
     {
@@ -122,5 +132,61 @@ internal static class WalkerArt
         if (small is not null) Array.Copy(small, 0, course, PokemonImage, small.Length);
         if (large is not null) Array.Copy(large, 0, course, PokemonImageLarge, large.Length);
         return course;
+    }
+
+    // Offsets in CourseResources / Course (native/pokewalker/upstream/include/records.h, resources.h).
+    private const int Encounters = 82, EncounterSteps = 130, EncounterChance = 136, ItemIds = 140, ItemSteps = 160, ItemChance = 180,
+        EncounterImages = 2942, JoiningImageLarge = 4094, EncounterNames = 5630, ItemNames = 6590;
+
+    private static void Le16(byte[] b, int at, int v) { b[at] = (byte)v; b[at + 1] = (byte)(v >> 8); }
+    private static void Be16(byte[] b, int at, int v) { b[at] = (byte)(v >> 8); b[at + 1] = (byte)v; }
+
+    /// <summary>The whole walk: the Pokémon that leaves, the route's three encounters (one of two drawn per group) and its ten items.</summary>
+    public static async Task<byte[]> BuildRouteCourseAsync(WalkerPokemon mon, WalkerRoutes.Route route, int routeNumber, Random random)
+    {
+        await PixelFont.WarmAsync();
+        var sprites = await LoadSpritesAsync(mon.Species);
+        var background = await LoadBackgroundAsync(route.Background);
+        var name = mon.Name.Length > 10 ? mon.Name[..10] : mon.Name;
+        var course = BuildCourse(mon.Species, 0, 0, mon.Shiny, mon.Level, mon.Friendship, name, Ascii(route.Name), sprites?.Small, sprites?.Large, background);
+        var shown = TextPixels(route.Name, 80, 16, 10f, true);
+        Raster(course, CourseName, shown, 80, 16);
+        var french = PKHeX.Core.GameInfo.GetStrings("fr");
+        for (var g = 0; g < 3; g++)
+        {
+            var pick = route.Groups[g][random.Next(route.Groups[g].Length)];
+            var at = Encounters + g * 16;
+            Le16(course, at, pick.Species);
+            for (var m = 0; m < 4 && m < pick.Moves.Length; m++) Le16(course, at + 4 + m * 2, WalkerRoutes.MoveId(pick.Moves[m]));
+            course[at + 12] = (byte)pick.Level;
+            course[at + 13] = (byte)(pick.Sex << 5);
+            Be16(course, EncounterSteps + g * 2, pick.Steps);
+            course[EncounterChance + g] = (byte)pick.Chance;
+            var found = await LoadSpritesAsync(pick.Species);
+            if (found is not null)
+            {
+                Array.Copy(found.Value.Small, 0, course, EncounterImages + g * 384, 384);
+                if (g == 2) Array.Copy(found.Value.Large, 0, course, JoiningImageLarge, 1536);
+            }
+            var line = DexCatalog.All.FirstOrDefault(l => l.Number == pick.Species);
+            Raster(course, EncounterNames + g * 320, TextPixels(line?.NameFr ?? "?", 80, 16, 10f, true), 80, 16);
+        }
+        for (var i = 0; i < route.Items.Length; i++)
+        {
+            var (item, steps, chance) = route.Items[i];
+            var id = WalkerRoutes.ItemId(item);
+            Le16(course, ItemIds + i * 2, id);
+            Be16(course, ItemSteps + i * 2, steps);
+            course[ItemChance + i] = (byte)chance;
+            var label = id > 0 && id < french.itemlist.Length ? french.itemlist[id] : item;
+            Raster(course, ItemNames + i * 384, TextPixels(label, 96, 16, 10f), 96, 16);
+        }
+        return course;
+    }
+
+    private static string Ascii(string text)
+    {
+        var d = text.Normalize(System.Text.NormalizationForm.FormD);
+        return new string(d.Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark).ToArray());
     }
 }

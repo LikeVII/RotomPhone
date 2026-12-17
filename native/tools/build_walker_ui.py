@@ -114,7 +114,10 @@ msgs = {0: 'Connexion...', 1: 'Pas de lien', 2: 'Connexion', 3: 'refusée', 4: '
 for i, t in msgs.items():
     if t: put_text('messages', t, 96, 16, i, 68)
 
-# the first route's background picture (32x24), for the walk
-rows = [r.strip() for r in open(os.path.join(src, 'routes', 'background-1.txt')) if r.strip()]
-open(os.path.join(os.path.dirname(out), 'walker_route_bg.bin'), 'wb').write(raster([[int(c) if c.isdigit() else 0 for c in r] for r in rows]))
+# the eight route backgrounds (32x24 each), for the walk
+bgs = b''
+for n in range(1, 9):
+    rows = [r.strip() for r in open(os.path.join(src, 'routes', f'background-{n}.txt')) if r.strip()]
+    bgs += raster([[int(c) if c.isdigit() else 0 for c in r] for r in rows])
+open(os.path.join(os.path.dirname(out), 'walker_route_bg.bin'), 'wb').write(bgs)
 open(out, 'wb').write(blob); print('wrote', out, len(blob))

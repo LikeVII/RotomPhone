@@ -169,16 +169,18 @@ public sealed class PokewalkerPage : ContentPage
         }
         var mon = await ChoosePokemonAsync();
         if (mon is null) return;
+        var routeNames = WalkerRoutes.All.Select(r => r.Watts == 0 ? r.Name : $"{r.Name} ({r.Watts} W)").ToArray();
+        var routeChoice = await DisplayActionSheetAsync("Quelle route ?", "Annuler", null, routeNames);
+        var routeIndex = Array.IndexOf(routeNames, routeChoice);
+        if (routeIndex < 0) return;
+        var route = WalkerRoutes.All[routeIndex];
         _sending = true;
         try
         {
             _message = "Appairage en cours…";
             _canvas.InvalidateSurface();
-            var sprites = await WalkerArt.LoadSpritesAsync(mon.Species);
             var ui = await WalkerArt.LoadUiAsync();
-            var background = await WalkerArt.LoadBackgroundAsync();
-            var name = mon.Name.Length > 10 ? mon.Name[..10] : mon.Name;
-            var course = await Task.Run(() => WalkerArt.BuildCourse(mon.Species, 0, 0, mon.Shiny, mon.Level, mon.Friendship, name, "Balade", sprites?.Small, sprites?.Large, background));
+            var course = await WalkerArt.BuildRouteCourseAsync(mon, route, routeIndex, new Random());
             if (ui is null || !PokewalkerCore.ArmSend(ui, course))
             {
                 await DisplayAlertAsync("Pokéwalker", "Impossible de préparer l'envoi.", "OK");
