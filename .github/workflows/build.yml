@@ -20,6 +20,20 @@ jobs:
           dotnet-version: 10.0.x
       - name: Install MAUI Android workload
         run: dotnet workload install maui-android
+      - name: Check the Pokéwalker port
+        run: |
+          python3 native/pokewalker/port.py check
+          cmake -S native -B build/pw-host -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/pw-host -j4
+          python3 native/tests/smoke.py build/pw-host/libpokewalker.so
+      - name: Build the Pokéwalker library for Android
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          cmake -S native -B build/pw-arm64 -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26
+          cmake --build build/pw-arm64 -j4
+          mkdir -p src/PKForge.App/Platforms/Android/native/arm64-v8a
+          cp build/pw-arm64/libpokewalker.so src/PKForge.App/Platforms/Android/native/arm64-v8a/
       - name: Restore
         run: dotnet restore PKForge.sln
       - name: Test
