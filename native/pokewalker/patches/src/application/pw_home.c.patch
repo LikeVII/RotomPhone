@@ -1,0 +1,19 @@
+--- a/src/application/pw_home.c
++++ b/src/application/pw_home.c
+@@ -32,7 +32,7 @@
+ }
+ 
+ /* With MainTick in the foreground, prepare the two connection frames and start
+- * IR with interrupts masked. Registered walkers use uploaded artwork and a
++ * the exclusive foreground session. Registered walkers use uploaded artwork and a
+  * battery icon; unregistered walkers use the resident smile/signal images. */
+ void TryBeginIr(void)
+ {
+@@ -56,7 +56,6 @@
+       RenderBattery(0, 0);
+     }
+     DisplayToggleBank();
+-    set_ccr(0x80);
+     IrBegin();
+     InstallTask(IrProtocolTick);
+   }

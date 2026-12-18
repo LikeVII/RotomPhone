@@ -1,4 +1,4 @@
-using Microsoft.Maui.Controls.Shapes;
+using PKForge.App.Services;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -7,12 +7,22 @@ namespace PKForge.App.Views;
 
 /// <summary>
 /// The Pokéwalker screen, from the Figma frame "Pokéwalker" (1080 x 2400): the device drawn in the middle of the screen and the
-/// bottom bar with add, sort, back, edit and copy. The device is drawn in code from the shapes of the design.
+/// bottom bar with add and back. The device is drawn in code from the shapes of the design.
 /// </summary>
 public sealed class PokewalkerPage : ContentPage
 {
     private const float W = 1080f, H = 2400f;
-    private readonly SKCanvasView _canvas = new();
+    private readonly SKCanvasView _canvas = new() { EnableTouchEvents = true };
+    private readonly byte[] _pixels = new byte[PokewalkerCore.Width * PokewalkerCore.Height];
+    private readonly SKBitmap _lcd = new(PokewalkerCore.Width, PokewalkerCore.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+    private readonly Dictionary<long, byte> _touches = [];
+    private bool _asleep, _running, _hasFrame;
+    private int _generation;
+    private float _offsetY, _scale = 1f;
+    private string _message = "";
+#if ANDROID
+    private AndroidPedometer? _pedometer;
+#endif
 
     public PokewalkerPage()
     {
@@ -20,131 +30,303 @@ public sealed class PokewalkerPage : ContentPage
         BackgroundColor = Color.FromArgb("#23A04F");
         NavigationPage.SetHasNavigationBar(this, false);
         _canvas.PaintSurface += OnPaint;
+        _canvas.Touch += OnTouch;
+        _ = RotomAssets.WarmAsync(Pictures).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(_canvas.InvalidateSurface));
 
         var bar = new DesignCanvas(1080, 213) { VerticalOptions = LayoutOptions.End, CascadeInputTransparent = false };
-        bar.Place(new Border
-        {
-            StrokeThickness = 2,
-            Stroke = Color.FromArgb("#80FFFFFF"),
-            StrokeShape = new RoundRectangle { CornerRadius = 78 },
-            Background = new SolidColorBrush(Color.FromArgb("#33FFFFFF")),
-            InputTransparent = true,
-        }, 61, 0, 958, 157);
+        bar.Place(ShinyArt.Of("walker_bar.webp"), 61, 0, 958, 157);
         bar.Place(ShinyArt.Of("shiny_icon_plus.png"), 128, 51, 53, 53);
-        bar.Place(ShinyArt.Of("shiny_icon_sort.png"), 341, 51, 55, 53);
-        bar.Place(ShinyArt.Of("shiny_icon_edit.png"), 662, 48, 60, 60);
-        bar.Place(ShinyArt.Of("walker_icon_copy.png"), 897, 48, 62, 62);
-        bar.Place(ShinyArt.Of("walker_back.png"), 399, -3, 282, 213);
-        bar.Tap(95, 20, 120, 120, () => _ = Soon("Ajouter"));
-        bar.Tap(305, 20, 125, 120, () => _ = Soon("Trier"));
-        bar.Tap(630, 20, 125, 120, () => _ = Soon("Modifier"));
-        bar.Tap(860, 20, 125, 120, () => _ = Soon("Copier"));
+        bar.Tap(95, 20, 120, 120, () => _ = SendPokemonAsync());
         bar.Tap(440, 0, 200, 157, async () => await Navigation.PopAsync());
 
         Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { _canvas, bar } };
     }
 
-    private Task Soon(string what) => DisplayAlertAsync("Bientôt", $"« {what} » arrive avec le Pokéwalker.", "OK");
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        if (!PokewalkerCore.Start())
+        {
+            _message = "Le moteur du Pokéwalker n'est pas dans cette version.";
+            _canvas.InvalidateSurface();
+            return;
+        }
+#if ANDROID
+        var status = await Permissions.CheckStatusAsync<ActivityRecognitionPermission>();
+        if (status != PermissionStatus.Granted) status = await Permissions.RequestAsync<ActivityRecognitionPermission>();
+        if (status == PermissionStatus.Granted && _pedometer is null)
+        {
+            _pedometer = new AndroidPedometer();
+            if (!_pedometer.Start()) _message = "Ce téléphone n'a pas de compteur de pas.";
+        }
+        else if (status != PermissionStatus.Granted) _message = "Autorise l'activité physique pour compter tes pas.";
+#else
+        await Task.CompletedTask;
+#endif
+        _running = true;
+        Loop(++_generation);
+    }
 
-    private static SKPaint Fill(SKShader shader) => new() { Shader = shader, IsAntialias = true };
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _running = false;
+        _touches.Clear();
+        PokewalkerCore.Flush();
+#if ANDROID
+        _pedometer?.Stop();
+        _pedometer = null;
+#endif
+    }
+
+    /// <summary>Runs the walker about 30 times a second and repaints when its picture changed.</summary>
+    private void Loop(int generation)
+    {
+        if (!_running || generation != _generation) return;
+        PokewalkerCore.Tick();
+        if (PokewalkerCore.Frame(_pixels, out var asleep))
+        {
+            _asleep = asleep;
+            _hasFrame = true;
+            FillLcd();
+            _canvas.InvalidateSurface();
+        }
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(33), () => Loop(generation));
+    }
+
+    /// <summary>The four greys of the panel become dark pixels of growing strength over the glass.</summary>
+    private void FillLcd()
+    {
+        var strength = new byte[] { 0, 95, 185, 255 };
+        var colors = new SKColor[_pixels.Length];
+        for (var i = 0; i < _pixels.Length; i++)
+            colors[i] = new SKColor(0x1d, 0x1e, 0x1b, strength[_pixels[i] & 3]);
+        _lcd.Pixels = colors;
+    }
+
+    private static readonly (byte Button, float X, float Y, float R)[] ButtonAreas =
+    [
+        (PokewalkerCore.Left, 323.5f, 1426f, 62f), (PokewalkerCore.Center, 545.5f, 1461.5f, 76f), (PokewalkerCore.Right, 764.5f, 1426f, 62f),
+    ];
+
+    private void OnTouch(object? sender, SKTouchEventArgs e)
+    {
+        e.Handled = true;
+        var x = e.Location.X / _scale;
+        var y = e.Location.Y / _scale - _offsetY;
+        switch (e.ActionType)
+        {
+            case SKTouchAction.Pressed:
+                foreach (var (button, bx, by, r) in ButtonAreas)
+                {
+                    if ((x - bx) * (x - bx) + (y - by) * (y - by) > r * r) continue;
+                    _touches[e.Id] = button;
+                    PokewalkerCore.Button(button, true);
+                    _canvas.InvalidateSurface();
+                    break;
+                }
+                break;
+            case SKTouchAction.Released:
+            case SKTouchAction.Cancelled:
+                if (_touches.Remove(e.Id, out var released))
+                {
+                    PokewalkerCore.Button(released, false);
+                    _canvas.InvalidateSurface();
+                }
+                break;
+        }
+    }
+
+    private bool _sending;
+    private const uint TrainerId = 0x78563412;
+
+    /// <summary>The "+": the virtual console (the phone playing the HeartGold/SoulSilver side) sends a Pokémon, brings it back, or resets the walker.</summary>
+    private async Task SendPokemonAsync()
+    {
+        if (_sending) return;
+        if (!PokewalkerCore.Available || !PokewalkerCore.Start())
+        {
+            await DisplayAlertAsync("Pokéwalker", "Le moteur du Pokéwalker n'est pas dans cette version.", "OK");
+            return;
+        }
+        if (PokewalkerCore.HasPokemon || PokewalkerCore.Paired)
+        {
+            var buttons = PokewalkerCore.HasPokemon ? new[] { "Faire revenir le Pokémon", "Remettre à zéro" } : new[] { "Envoyer un Pokémon", "Remettre à zéro" };
+            var choice = await DisplayActionSheetAsync("Pokéwalker", "Annuler", null, buttons);
+            if (choice == "Faire revenir le Pokémon")
+            {
+                await ReturnPokemonAsync();
+                return;
+            }
+            if (choice == "Remettre à zéro")
+            {
+                if (!await DisplayAlertAsync("Pokéwalker", "Tout effacer dans le Pokéwalker (appairage, Pokémon, pas) ?", "Effacer", "Annuler")) return;
+                if (!PokewalkerCore.Reset())
+                    await DisplayAlertAsync("Pokéwalker", "Impossible de remettre le Pokéwalker à zéro.", "OK");
+                return;
+            }
+            if (choice != "Envoyer un Pokémon") return;
+        }
+        var mon = await ChoosePokemonAsync();
+        if (mon is null) return;
+        var routeNames = WalkerRoutes.All.Select(r => r.Watts == 0 ? r.Name : $"{r.Name} ({r.Watts} W)").ToArray();
+        var routeChoice = await DisplayActionSheetAsync("Quelle route ?", "Annuler", null, routeNames);
+        var routeIndex = Array.IndexOf(routeNames, routeChoice);
+        if (routeIndex < 0) return;
+        var route = WalkerRoutes.All[routeIndex];
+        _sending = true;
+        try
+        {
+            _message = "Appairage en cours…";
+            _canvas.InvalidateSurface();
+            var ui = await WalkerArt.LoadUiAsync();
+            var course = await WalkerArt.BuildRouteCourseAsync(mon, route, routeIndex, new Random());
+            if (ui is null || !PokewalkerCore.ArmSend(ui, course))
+            {
+                await DisplayAlertAsync("Pokéwalker", "Impossible de préparer l'envoi.", "OK");
+                return;
+            }
+            var before = PokewalkerCore.TotalSteps;
+            var result = await RunLinkAsync(1);
+            _message = "";
+            if (result == 15) Preferences.Default.Set("walker_steps_at_send", (long)before);
+            await DisplayAlertAsync("Pokéwalker", result switch
+            {
+                15 => $"{mon.Name} est parti en balade !",
+                4 => "Le Pokéwalker est déjà appairé.",
+                0 => "Rien ne s'est passé. Réessaie.",
+                _ => "La console a refusé l'envoi.",
+            }, "OK");
+        }
+        finally
+        {
+            _sending = false;
+            _message = "";
+        }
+    }
+
+    private async Task ReturnPokemonAsync()
+    {
+        _sending = true;
+        try
+        {
+            _message = "Retour en cours…";
+            _canvas.InvalidateSurface();
+            var steps = PokewalkerCore.TotalSteps;
+            PokewalkerCore.ArmReturn(TrainerId);
+            var result = await RunLinkAsync(2);
+            _message = "";
+            var walked = steps - (uint)Math.Max(0, Preferences.Default.Get("walker_steps_at_send", 0L));
+            await DisplayAlertAsync("Pokéwalker", result switch
+            {
+                15 => $"Ton Pokémon est de retour ! Il a fait {walked} pas pendant la balade.",
+                0 => "Rien ne s'est passé. Réessaie.",
+                _ => "La console a refusé le retour.",
+            }, "OK");
+        }
+        finally
+        {
+            _sending = false;
+            _message = "";
+        }
+    }
+
+    /// <summary>The player presses the walker's centre button (once to start a first link, twice from the menu to reach "Connexion"); here the phone does it, then waits for the answer.</summary>
+    private static async Task<int> RunLinkAsync(int presses)
+    {
+        for (var i = 0; i < presses; i++)
+        {
+            PokewalkerCore.Button(PokewalkerCore.Center, true);
+            await Task.Delay(150);
+            PokewalkerCore.Button(PokewalkerCore.Center, false);
+            await Task.Delay(800);
+        }
+        for (var i = 0; i < 60 && PokewalkerCore.SendResult == 0; i++) await Task.Delay(100);
+        var result = PokewalkerCore.SendResult;
+        PokewalkerCore.DisarmSend();
+        return result;
+    }
+
+    /// <summary>A Pokémon of the open save, or, without a save, one typed by number or name.</summary>
+    private async Task<WalkerPokemon?> ChoosePokemonAsync()
+    {
+        var session = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>()?.CurrentSession;
+        var slots = WalkerPickerPage.Candidates(session);
+        if (session is not null && slots.Count > 0)
+        {
+            var picker = new WalkerPickerPage(session, slots);
+            await Navigation.PushModalAsync(picker);
+            return await picker.Result;
+        }
+        var answer = await DisplayPromptAsync("Envoyer en balade", "Aucune sauvegarde ouverte. Numéro du Pokédex ou nom du Pokémon ?", "Envoyer", "Annuler", "Pikachu");
+        if (string.IsNullOrWhiteSpace(answer)) return null;
+        answer = answer.Trim();
+        var line = int.TryParse(answer, out var number)
+            ? DexCatalog.All.FirstOrDefault(l => l.Number == number)
+            : DexCatalog.All.FirstOrDefault(l => string.Equals(l.NameFr, answer, StringComparison.OrdinalIgnoreCase)
+                                              || string.Equals(l.NameEn, answer, StringComparison.OrdinalIgnoreCase));
+        if (line is null || line.Number > 493)
+        {
+            await DisplayAlertAsync("Pokéwalker", $"Je ne connais pas « {answer} » (le Pokéwalker porte les Pokémon 1 à 493).", "OK");
+            return null;
+        }
+        return new WalkerPokemon(line.Number, line.NameFr, 5, 70, false, 0);
+    }
+
+    private static readonly string[] Pictures = ["shiny/walker_background.webp", "shiny/walker_device.webp"];
 
     private void OnPaint(object? sender, SKPaintSurfaceEventArgs e)
     {
         var c = e.Surface.Canvas;
         var k = e.Info.Width / W;
-        c.Clear();
-        c.Scale(k);
+        _scale = k;
+        c.Clear(SKColor.Parse("#23A04F"));
         var height = e.Info.Height / k;
-
-        // Background: green wall with a teal band behind the device.
-        using (var wall = Fill(SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, height), [SKColor.Parse("#3CCB6E"), SKColor.Parse("#1E9446")], SKShaderTileMode.Clamp)))
-            c.DrawRect(0, 0, W, height, wall);
-        var bandTop = height * 0.3f;
-        using (var band = new SKPaint { Color = SKColor.Parse("#14B7A0"), IsAntialias = true }) c.DrawRect(0, bandTop, W, 980f, band);
-        using (var edge = new SKPaint { Color = SKColor.Parse("#2A66C8"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 10f })
-        {
-            c.DrawLine(0, bandTop, W, bandTop, edge);
-            c.DrawLine(0, bandTop + 980f, W, bandTop + 980f, edge);
-        }
-
-        // The device, centred on the screen. The design sits its middle at y 1198 of 2400.
         c.Save();
-        c.Translate(0, height / 2f - 1200f);
-        DrawWalker(c);
-        c.Restore();
-    }
+        c.Scale(k);
 
-    private static void DrawWalker(SKCanvas c)
-    {
-        var shell = new SKRect(4f, 665f, 1073f, 1731f);
-        float cx = shell.MidX, cy = shell.MidY;
-        using var clip = new SKPath();
-        clip.AddOval(shell);
-
-        using (var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(90), IsAntialias = true, ImageFilter = SKImageFilter.CreateBlur(26f, 26f) })
-            c.DrawOval(cx, cy + 22f, shell.Width / 2f, shell.Height / 2f, shadow);
-
-        c.Save();
-        c.ClipPath(clip, SKClipOperation.Intersect, true);
-        using (var top = Fill(SKShader.CreateLinearGradient(new SKPoint(0, 665f), new SKPoint(0, 1155f), [SKColor.Parse("#E4566B"), SKColor.Parse("#D32641")], SKShaderTileMode.Clamp)))
-            c.DrawRect(shell.Left, 665f, shell.Width, 490f, top);
-        using (var bottom = Fill(SKShader.CreateLinearGradient(new SKPoint(0, 1217f), new SKPoint(0, 1731f), [SKColor.Parse("#F7F7FC"), SKColor.Parse("#E9E9F2")], SKShaderTileMode.Clamp)))
-            c.DrawRect(shell.Left, 1217f, shell.Width, 520f, bottom);
-        using (var black = new SKPaint { Color = SKColors.Black, IsAntialias = true }) c.DrawRect(shell.Left, 1156f, shell.Width, 62f, black);
-        // A soft round shading, lighter at the top left, to make the shell look domed.
-        using (var dome = Fill(SKShader.CreateRadialGradient(new SKPoint(cx - 160f, cy - 330f), 760f, [SKColors.White.WithAlpha(60), SKColors.Transparent, SKColors.Black.WithAlpha(40)], [0f, 0.55f, 1f], SKShaderTileMode.Clamp)))
-            c.DrawRect(shell, dome);
-        c.Restore();
-
-        // Shine on the top left and a thin one on the right.
-        using (var shine = new SKPaint { Color = SKColors.White.WithAlpha(215), IsAntialias = true })
+        if (RotomAssets.Get(Pictures[0]) is { } wall)
         {
-            c.Save();
-            c.Translate(298f, 878f);
-            c.RotateDegrees(-38f);
-            c.DrawOval(0, 0, 52f, 16f, shine);
-            c.Restore();
-            shine.Color = SKColors.White.WithAlpha(150);
-            c.DrawOval(1024f, 1251f, 10f, 30f, shine);
+            // The wall fills the whole screen, whatever its shape.
+            var cover = Math.Max(W / wall.Width, height / wall.Height);
+            var w = wall.Width * cover;
+            var h = wall.Height * cover;
+            c.DrawImage(wall, new SKRect((W - w) / 2f, (height - h) / 2f, (W + w) / 2f, (height + h) / 2f), new SKSamplingOptions(SKFilterMode.Linear));
         }
 
-        // The screen.
-        using (var frame = new SKPaint { Color = SKColors.Black, IsAntialias = true }) c.DrawRoundRect(new SKRect(231f, 924f, 855f, 1367f), 38f, 38f, frame);
-        var glass = new SKRect(249f, 942f, 837f, 1349f);
-        using (var lcd = Fill(SKShader.CreateLinearGradient(new SKPoint(glass.Left, glass.Top), new SKPoint(glass.Right, glass.Bottom), [SKColor.Parse("#B7B7AE"), SKColor.Parse("#AEAEA6")], SKShaderTileMode.Clamp)))
-            c.DrawRoundRect(glass, 20f, 20f, lcd);
-        using (var inner = new SKPaint { Color = SKColors.Black.WithAlpha(60), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 10f })
+        // The device, centred on the screen. In the design its picture (3807 x 3459 px) puts the shell at x 4, y 665 of 2400.
+        _offsetY = height / 2f - 1200f;
+        c.Translate(0f, _offsetY);
+        if (RotomAssets.Get(Pictures[1]) is { } device)
         {
-            c.Save();
-            c.ClipRoundRect(new SKRoundRect(glass, 20f), SKClipOperation.Intersect, true);
-            c.DrawLine(glass.Left, glass.Top + 4f, glass.Right, glass.Top + 4f, inner);
-            c.DrawLine(glass.Left + 4f, glass.Top, glass.Left + 4f, glass.Bottom, inner);
-            c.Restore();
+            const float unit = (1073f - 4f) / (3665f - 142f); // design units per pixel of the original picture
+            var dest = new SKRect(4f - 142f * unit, 665f - 212f * unit, 4f - 142f * unit + 3807f * unit, 665f - 212f * unit + 3459f * unit);
+            c.DrawImage(device, dest, new SKSamplingOptions(SKFilterMode.Linear));
+        }
+        else
+        {
+            using var wait = new SKPaint { Color = SKColors.White.WithAlpha(60), IsAntialias = true };
+            c.DrawCircle(538f, 1198f, 534f, wait);
         }
 
-        // The three buttons.
-        DrawButton(c, 303f, 1485f, 67f, -1);
-        DrawButton(c, 787f, 1485f, 67f, 1);
-        DrawButton(c, 546f, 1522f, 81f, 0);
-    }
+        if (_hasFrame && !_asleep)
+        {
+            // 96 x 64 pixels at the panel's own 3:2 shape, centred in the glass (249,942,588,407).
+            var dest = new SKRect(287f, 950f, 809f, 1298f);
+            using var picture = SKImage.FromBitmap(_lcd);
+            c.DrawImage(picture, dest, new SKSamplingOptions(SKFilterMode.Nearest));
+        }
+        if (_message.Length > 0)
+        {
+            using var font = new SKFont { Size = 36f };
+            using var text = new SKPaint { Color = SKColor.Parse("#3A3A36"), IsAntialias = true };
+            c.DrawText(_message, 543f, 1150f, SKTextAlign.Center, font, text);
+        }
 
-    /// <summary>A round button; direction -1 / 1 draws a light arrow to the left / right.</summary>
-    private static void DrawButton(SKCanvas c, float x, float y, float r, int direction)
-    {
-        using (var shadow = new SKPaint { Color = SKColors.Black.WithAlpha(85), IsAntialias = true, ImageFilter = SKImageFilter.CreateBlur(5f, 5f) })
-            c.DrawCircle(x + 4f, y + 8f, r, shadow);
-        using (var body = Fill(SKShader.CreateLinearGradient(new SKPoint(x, y - r), new SKPoint(x, y + r), [SKColor.Parse("#FAFAFD"), SKColor.Parse("#E8E8EF")], SKShaderTileMode.Clamp)))
-            c.DrawCircle(x, y, r, body);
-        using (var rim = new SKPaint { Color = SKColor.Parse("#B9B9C2"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f })
-            c.DrawCircle(x, y, r - 1.5f, rim);
-        if (direction == 0) return;
-        using var arrow = new SKPaint { Color = SKColor.Parse("#DCDCE3"), IsAntialias = true };
-        using var path = new SKPath();
-        var s = r * 0.5f * direction;
-        path.MoveTo(x + s, y - r * 0.5f);
-        path.LineTo(x - s, y);
-        path.LineTo(x + s, y + r * 0.5f);
-        path.Close();
-        c.DrawPath(path, arrow);
+        // A pressed button darkens a little.
+        using var press = new SKPaint { Color = SKColors.Black.WithAlpha(38), IsAntialias = true };
+        foreach (var (button, x, y, r) in ButtonAreas)
+            if (_touches.ContainsValue(button)) c.DrawCircle(x, y, r - 4f, press);
+        c.Restore();
     }
 }
