@@ -8,6 +8,9 @@
 #include "project.h"
 #include "application/pw_power.h"
 #include "save.h"
+#include "records.h"
+#include "eeprom_map.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -344,3 +347,22 @@ PWA_EXPORT int pwa_virtual_armed(void) { return vds_armed() ? 1 : 0; }
 /* 15 = the walk started, 0 = nothing happened (yet), 4 = already paired, others = refusals of the console. */
 PWA_EXPORT int pwa_virtual_result(void) { return (int)last_ir_result; }
 PWA_EXPORT int pwa_has_pokemon(void) { return g_state.flags.bits.hasPokemon ? 1 : 0; }
+
+/* What the walk brought home, as it sits in the walker's memory: up to 3 Pokemon (species ids) and 3 items (item ids).
+ * Empty slots read 0. The Pokemon/items are still there after the return; the walker clears them when they are taken. */
+PWA_EXPORT int pwa_found(uint16_t *pokemon, uint16_t *items)
+{
+  int count = 0;
+  for (int i = 0; i < INVENTORY_SLOTS; i++) {
+    uint16_t id = 0, item = 0;
+    memcpy(&id, image + EEPROM_WALK + offsetof(WalkData, pokemon) + (size_t)i * sizeof(Pokemon), 2);
+    memcpy(&item, image + EEPROM_WALK + offsetof(WalkData, items) + (size_t)i * sizeof(Item), 2);
+    if (id == 0xffff || id > 1100) id = 0;
+    if (item == 0xffff || item > 1000) item = 0;
+    pokemon[i] = id;
+    items[i] = item;
+    if (id) count++;
+    if (item) count++;
+  }
+  return count;
+}

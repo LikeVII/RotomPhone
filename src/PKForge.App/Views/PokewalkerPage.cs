@@ -21,7 +21,6 @@ public sealed class PokewalkerPage : ContentPage
     private float _offsetY, _scale = 1f;
     private string _message = "";
 #if ANDROID
-    private AndroidPedometer? _pedometer;
 #endif
 
     public PokewalkerPage()
@@ -54,36 +53,64 @@ public sealed class PokewalkerPage : ContentPage
 #if ANDROID
         var status = await Permissions.CheckStatusAsync<ActivityRecognitionPermission>();
         if (status != PermissionStatus.Granted) status = await Permissions.RequestAsync<ActivityRecognitionPermission>();
-        if (status == PermissionStatus.Granted && _pedometer is null)
+        if (status == PermissionStatus.Granted)
         {
-            _pedometer = new AndroidPedometer();
-            if (!_pedometer.Start()) _message = "Ce téléphone n'a pas de compteur de pas.";
+            if (!AndroidPedometer.Shared.Start()) _message = "Ce téléphone n'a pas de compteur de pas.";
         }
         else if (status != PermissionStatus.Granted) _message = "Autorise l'activité physique pour compter tes pas.";
 #else
         await Task.CompletedTask;
 #endif
+        PokewalkerRunner.Ensure();
+        PokewalkerRunner.Interactive = true;
         _running = true;
         Loop(++_generation);
+        await SyncServiceAsync();
+    }
+
+    /// <summary>While a Pokémon is out on a walk, a foreground service keeps the walker going with the app closed.</summary>
+    private async Task SyncServiceAsync()
+    {
+#if ANDROID
+        try
+        {
+            if (!PokewalkerCore.HasPokemon)
+            {
+                WalkerService.End(Android.App.Application.Context);
+                return;
+            }
+            if (OperatingSystem.IsAndroidVersionAtLeast(33))
+            {
+                var status = await Permissions.CheckStatusAsync<NotificationPermission>();
+                if (status != PermissionStatus.Granted) await Permissions.RequestAsync<NotificationPermission>();
+            }
+            WalkerService.Begin(Android.App.Application.Context);
+        }
+        catch (Exception e)
+        {
+            AppLog.Warn("pokewalker", $"Service: {e.Message}");
+        }
+#else
+        await Task.CompletedTask;
+#endif
     }
 
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
         _running = false;
+        PokewalkerRunner.Interactive = false;
         _touches.Clear();
         PokewalkerCore.Flush();
 #if ANDROID
-        _pedometer?.Stop();
-        _pedometer = null;
+        if (!WalkerService.IsRunning) AndroidPedometer.Shared.Stop();
 #endif
     }
 
-    /// <summary>Runs the walker about 30 times a second and repaints when its picture changed.</summary>
+    /// <summary>Reads the walker's picture about 30 times a second (the engine itself runs in PokewalkerRunner) and repaints when its picture changed.</summary>
     private void Loop(int generation)
     {
         if (!_running || generation != _generation) return;
-        PokewalkerCore.Tick();
         if (PokewalkerCore.Frame(_pixels, out var asleep))
         {
             _asleep = asleep;
@@ -163,6 +190,7 @@ public sealed class PokewalkerPage : ContentPage
                 if (!await DisplayAlertAsync("Pokéwalker", "Tout effacer dans le Pokéwalker (appairage, Pokémon, pas) ?", "Effacer", "Annuler")) return;
                 if (!PokewalkerCore.Reset())
                     await DisplayAlertAsync("Pokéwalker", "Impossible de remettre le Pokéwalker à zéro.", "OK");
+                await SyncServiceAsync();
                 return;
             }
             if (choice != "Envoyer un Pokémon") return;
@@ -197,6 +225,7 @@ public sealed class PokewalkerPage : ContentPage
                 0 => "Rien ne s'est passé. Réessaie.",
                 _ => "La console a refusé l'envoi.",
             }, "OK");
+            await SyncServiceAsync();
         }
         finally
         {
@@ -213,22 +242,33 @@ public sealed class PokewalkerPage : ContentPage
             _message = "Retour en cours…";
             _canvas.InvalidateSurface();
             var steps = PokewalkerCore.TotalSteps;
+            var (foundSpecies, foundItems) = PokewalkerCore.Found();
             PokewalkerCore.ArmReturn(TrainerId);
             var result = await RunLinkAsync(2);
             _message = "";
             var walked = steps - (uint)Math.Max(0, Preferences.Default.Get("walker_steps_at_send", 0L));
             await DisplayAlertAsync("Pokéwalker", result switch
             {
-                15 => $"Ton Pokémon est de retour ! Il a fait {walked} pas pendant la balade.",
+                15 => $"Ton Pokémon est de retour ! Il a fait {walked} pas pendant la balade." + FoundText(foundSpecies, foundItems),
                 0 => "Rien ne s'est passé. Réessaie.",
                 _ => "La console a refusé le retour.",
             }, "OK");
+            await SyncServiceAsync();
         }
         finally
         {
             _sending = false;
             _message = "";
         }
+    }
+
+    /// <summary>"Rapporté de la balade : …" with the names of the Pokémon met and items found, or nothing when the walk found none.</summary>
+    private static string FoundText(int[] species, int[] items)
+    {
+        var french = PKHeX.Core.GameInfo.GetStrings("fr");
+        var names = species.Select(n => DexCatalog.All.FirstOrDefault(l => l.Number == n)?.NameFr ?? $"n°{n}")
+            .Concat(items.Select(i => i < french.itemlist.Length ? french.itemlist[i] : $"objet {i}")).ToArray();
+        return names.Length == 0 ? "" : "\n\nRapporté de la balade : " + string.Join(", ", names) + ".";
     }
 
     /// <summary>The player presses the walker's centre button (once to start a first link, twice from the menu to reach "Connexion"); here the phone does it, then waits for the answer.</summary>

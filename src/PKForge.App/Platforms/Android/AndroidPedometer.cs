@@ -5,6 +5,13 @@ using PKForge.App.Services;
 
 namespace PKForge.App;
 
+/// <summary>Asked once on Android 13 and newer: without it the notification of the walker stays hidden.</summary>
+public class NotificationPermission : Permissions.BasePlatformPermission
+{
+    public override (string androidPermission, bool isRuntime)[] RequiredPermissions =>
+        [("android.permission.POST_NOTIFICATIONS", true)];
+}
+
 /// <summary>Asked once: the phone's step counter needs this permission from Android 10.</summary>
 public class ActivityRecognitionPermission : Permissions.BasePlatformPermission
 {
@@ -20,15 +27,25 @@ internal sealed class AndroidPedometer : Java.Lang.Object, ISensorEventListener
 {
     private const string LastKey = "walker_step_counter";
     private SensorManager? _manager;
+    private bool _started;
+
+    /// <summary>One counter for the whole app: the screen and the background service share it so no step is counted twice.</summary>
+    public static AndroidPedometer Shared { get; } = new();
 
     public bool Start()
     {
+        if (_started) return true;
         _manager = Android.App.Application.Context.GetSystemService(Context.SensorService) as SensorManager;
         var sensor = _manager?.GetDefaultSensor(SensorType.StepCounter);
-        return sensor is not null && _manager!.RegisterListener(this, sensor, SensorDelay.Normal);
+        _started = sensor is not null && _manager!.RegisterListener(this, sensor, SensorDelay.Normal);
+        return _started;
     }
 
-    public void Stop() => _manager?.UnregisterListener(this);
+    public void Stop()
+    {
+        _manager?.UnregisterListener(this);
+        _started = false;
+    }
 
     public void OnAccuracyChanged(Sensor? sensor, [GeneratedEnum] SensorStatus accuracy)
     {
