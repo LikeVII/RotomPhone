@@ -8,6 +8,9 @@
 #include "project.h"
 #include "application/pw_power.h"
 #include "save.h"
+#include "records.h"
+#include "eeprom_map.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -83,11 +86,14 @@ void pw_host_present(const uint8_t pixels[PW_SCREEN_PIXELS])
 }
 void pw_host_display_sleep(bool sleeping) { asleep = sleeping; frame_new = true; }
 void pw_host_contrast(uint8_t setting) { contrast_setting = setting; frame_new = true; }
+/* The buzzer is a square wave: the app's audio thread reads what is playing through pwa_tone(). */
+static volatile uint32_t tone_millihz;
+static volatile uint8_t tone_volume;
 uint64_t pw_host_tone(uint32_t frequency_millihz, uint8_t volume)
 {
-  (void)frequency_millihz;
-  (void)volume;
-  return UINT64_MAX; /* no sound output yet */
+  tone_volume = volume;
+  tone_millihz = frequency_millihz;
+  return pw_host_now_us();
 }
 bool pw_host_battery_low(void) { return false; }
 
@@ -333,6 +339,12 @@ PWA_EXPORT int pwa_virtual_send(uint32_t trainer_id, uint8_t game_version, const
   vds_arm_send(trainer_id, game_version, ui, course, record);
   return 1;
 }
+PWA_EXPORT int pwa_virtual_update(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
+{
+  last_ir_result = 0;
+  vds_arm_update(trainer_id, game_version, ui, course, record);
+  return 1;
+}
 PWA_EXPORT int pwa_virtual_return(uint32_t trainer_id, uint8_t game_version)
 {
   last_ir_result = 0;
@@ -344,3 +356,30 @@ PWA_EXPORT int pwa_virtual_armed(void) { return vds_armed() ? 1 : 0; }
 /* 15 = the walk started, 0 = nothing happened (yet), 4 = already paired, others = refusals of the console. */
 PWA_EXPORT int pwa_virtual_result(void) { return (int)last_ir_result; }
 PWA_EXPORT int pwa_has_pokemon(void) { return g_state.flags.bits.hasPokemon ? 1 : 0; }
+
+/* What the walk brought home, as it sits in the walker's memory: up to 3 Pokemon (species ids and levels) and 3 items (item ids).
+ * Empty slots read 0. The Pokemon/items are still there after the return; the walker clears them when they are taken. */
+PWA_EXPORT int pwa_found(uint16_t *pokemon, uint16_t *items, uint8_t *levels)
+{
+  int count = 0;
+  for (int i = 0; i < INVENTORY_SLOTS; i++) {
+    uint16_t id = 0, item = 0;
+    memcpy(&id, image + EEPROM_WALK + offsetof(WalkData, pokemon) + (size_t)i * sizeof(Pokemon), 2);
+    memcpy(&item, image + EEPROM_WALK + offsetof(WalkData, items) + (size_t)i * sizeof(Item), 2);
+    if (id == 0xffff || id > 1100) id = 0;
+    if (item == 0xffff || item > 1000) item = 0;
+    pokemon[i] = id;
+    items[i] = item;
+    levels[i] = image[EEPROM_WALK + offsetof(WalkData, pokemon) + (size_t)i * sizeof(Pokemon) + offsetof(Pokemon, level)];
+    if (id) count++;
+    if (item) count++;
+  }
+  return count;
+}
+
+/* The note playing now: frequency in millihertz (0 = silence) and the walker's volume mode (0 off, 1 low, 2 loud). */
+PWA_EXPORT uint32_t pwa_tone(uint8_t *volume)
+{
+  *volume = tone_volume;
+  return tone_millihz;
+}
