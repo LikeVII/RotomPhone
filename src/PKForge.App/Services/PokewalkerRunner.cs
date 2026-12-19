@@ -16,6 +16,9 @@ internal static class PokewalkerRunner
     public static bool Ensure()
     {
         if (!PokewalkerCore.Start()) return false;
+#if ANDROID
+        WalkerAudio.Ensure();
+#endif
         lock (Gate)
         {
             if (_thread is { IsAlive: true }) return true;

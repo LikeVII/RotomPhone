@@ -86,11 +86,14 @@ void pw_host_present(const uint8_t pixels[PW_SCREEN_PIXELS])
 }
 void pw_host_display_sleep(bool sleeping) { asleep = sleeping; frame_new = true; }
 void pw_host_contrast(uint8_t setting) { contrast_setting = setting; frame_new = true; }
+/* The buzzer is a square wave: the app's audio thread reads what is playing through pwa_tone(). */
+static volatile uint32_t tone_millihz;
+static volatile uint8_t tone_volume;
 uint64_t pw_host_tone(uint32_t frequency_millihz, uint8_t volume)
 {
-  (void)frequency_millihz;
-  (void)volume;
-  return UINT64_MAX; /* no sound output yet */
+  tone_volume = volume;
+  tone_millihz = frequency_millihz;
+  return pw_host_now_us();
 }
 bool pw_host_battery_low(void) { return false; }
 
@@ -365,4 +368,11 @@ PWA_EXPORT int pwa_found(uint16_t *pokemon, uint16_t *items)
     if (item) count++;
   }
   return count;
+}
+
+/* The note playing now: frequency in millihertz (0 = silence) and the walker's volume mode (0 off, 1 low, 2 loud). */
+PWA_EXPORT uint32_t pwa_tone(uint8_t *volume)
+{
+  *volume = tone_volume;
+  return tone_millihz;
 }

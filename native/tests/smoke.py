@@ -73,6 +73,9 @@ assert lib.pwa_virtual_result() == 15, 'the Pokémon comes home (result %d)' % l
 assert lib.pwa_has_pokemon() == 0 and lib.pwa_registered() == 1, 'paired, no Pokémon out'
 assert not lib.pwa_fault(), lib.pwa_fault()
 assert os.path.getsize(os.path.join(folder, 'eeprom.bin')) == 65536
+lib.pwa_tone.restype = ctypes.c_uint32
+vol = ctypes.c_uint8()
+lib.pwa_tone(ctypes.byref(vol))
 found_mons = (ctypes.c_uint16 * 3)()
 found_items = (ctypes.c_uint16 * 3)()
 assert lib.pwa_found(found_mons, found_items) >= 0, 'the found list can be read'
