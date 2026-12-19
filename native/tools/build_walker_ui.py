@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Builds src/PKForge.App/Resources/Shiny/walker_ui.bin: the 0x8c50-byte block of screen graphics a console sends to the walker.
 Inputs: the unzipped OpenWalker-Extractor output (ui/*.txt) from the user's own ROM. Offsets come from tools/ui_offsets.txt.
-Usage: build_walker_ui.py <extractor_output_dir> <NDS12.ttf> <out.bin>"""
+Usage: build_walker_ui.py <extractor_output_dir> <NDS12.ttf> <out.bin>
+If the folder was made from a French ROM's overlay 112 (tools/extract_fr_ui.py), ui/msg-N.txt holds the game's own French messages and
+every label is the game's picture: nothing is drawn then, except the few texts the game builds at run time."""
 import sys, os
 from PIL import Image, ImageDraw, ImageFont
 
 src, ttf, out = sys.argv[1:4]
 off = {l.split()[0]: (int(l.split()[1]), int(l.split()[2])) for l in open(os.path.join(os.path.dirname(__file__), 'ui_offsets.txt')) if len(l.split()) == 3}
 blob = bytearray(0x8c50)
+GAME_TEXT = os.path.exists(os.path.join(src, 'ui', 'msg-0.txt'))
 
 def slot(name):
     rows = [r.strip() for r in open(os.path.join(src, 'ui', name + '.txt')) if r.strip()]
@@ -79,16 +82,18 @@ def text_px(t, w, h, align='left', box=False, size=10, pad=2):
 
 def put_text(field, t, w, h, index=0, count=1, **k): put(field, text_px(t, w, h, **k), index, count)
 
-for i, t in enumerate(('POKÉRADAR', 'DÉTECTION', 'CONNEXION', 'CARTE DRESSEUR', 'INVENTAIRE', 'RÉGLAGES')):
+if not GAME_TEXT:
+  for i, t in enumerate(('POKÉRADAR', 'DÉTECTION', 'CONNEXION', 'CARTE DRESSEUR', 'INVENTAIRE', 'RÉGLAGES')):
     put_text('menuLabels', t, 80, 16, i, 6, align='center', box=True)
-for field, t, w in (('steps', 'PAS', 40), ('timeLabel', 'HEURE', 32), ('daysLabel', 'JOURS', 40), ('totalDays', 'TOTAL:', 64), ('contrast', 'TON', 40), ('volume', 'SON', 40)):
+if not GAME_TEXT:
+ for field, t, w in (('steps', 'PAS', 40), ('timeLabel', 'HEURE', 32), ('daysLabel', 'JOURS', 40), ('totalDays', 'TOTAL:', 64), ('contrast', 'TON', 40), ('volume', 'SON', 40)):
     put_text(field, t, w, 16, align='center', box=True)
-put_text('attemptsLabel', 'RESTE:', 32, 16)
+if not GAME_TEXT: put_text('attemptsLabel', 'RESTE:', 32, 16)
 put_text('hoursLabel', 'h', 40, 16)
 put_text('trainerName', 'Rotom', 80, 16)
 put_text('confirmationPrompt', 'OK ?', 80, 16)
 
-# the battle menu keeps the game's frame and arrows; its three words are redrawn
+# the battle menu keeps the game's frame and arrows; its three words are redrawn (unless the game's French picture is used)
 battle = [row[:] for row in slot('battle.actions')]
 for y in range(2, 30):
     for x in range(9, 87): battle[y][x] = 0
@@ -101,7 +106,7 @@ paste(text_px('CAPTURE', 40, 14, pad=0), 36, 16)
 for dy in range(6):
     for dx in range(6):
         if (dx - 2.5) ** 2 + (dy - 2.5) ** 2 <= 7: battle[20 + dy][27 + dx] = 3
-put('battleMenu', battle)
+if not GAME_TEXT: put('battleMenu', battle)
 
 # messages, numbered as in upstream/include/messages.h
 msgs = {0: 'Connexion...', 1: 'Pas de lien', 2: 'Connexion', 3: 'refusée', 4: 'Échec', 7: 'Événement déjà', 8: 'reçu.', 9: 'Déjà rencontré', 10: 'aujourd\'hui.',
@@ -112,7 +117,10 @@ msgs = {0: 'Connexion...', 1: 'Pas de lien', 2: 'Connexion', 3: 'refusée', 4: '
         35: 'a attaqué !', 36: 'a esquivé !', 37: 'Coup critique !', 38: '', 39: 'Poké Ball lancée.', 40: 'Presque !', 41: 'Face à face !',
         43: 'Salut !', 49: 'Un cadeau !', 66: 'À bientôt !', 67: 'Bonne balade !'}
 for i, t in msgs.items():
-    if t: put_text('messages', t, 96, 16, i, 68)
+    if t and not (GAME_TEXT and i <= 46): put_text('messages', t, 96, 16, i, 68)
+if GAME_TEXT:
+    for i in range(47):
+        if i != 38: put('messages', slot(f'msg-{i}'), i, 68)
 
 # the eight route backgrounds (32x24 each), for the walk
 bgs = b''
