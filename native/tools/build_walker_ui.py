@@ -54,7 +54,7 @@ for v in range(3):
     put('cursorArrows', flip_h(right[v]), 2 * 3 + v, 12); put('cursorArrows', right[v], 3 * 3 + v, 12)
 for i, n in enumerate(('radar', 'dowsing', 'connect', 'trainer', 'inventory', 'settings')):
     put('menuLabels', slot(f'menu.label-{n}'), i, 6); put('menuIcons', slot(f'menu.{n}'), i, 6)
-for i, n in enumerate(('item', 'watts-50', 'watts-20', 'watts-10', 'bored', 'join', 'reserved')): put('feelings', slot(f'feeling.{n}'), i, 7)
+for i, n in enumerate(('item', 'watts-50', 'watts-20', 'watts-10', 'bored', 'reserved', 'join')): put('feelings', slot(f'feeling.{n}'), i, 7)
 for i, n in enumerate(('off', 'low', 'high')): put('soundLevels', slot(f'settings.volume-{n}'), i, 3)
 bubbles = ('one', 'two', 'three')
 for i, n in enumerate(bubbles): put('radarIndicators', slot(f'radar.bubble-{n}-full'), i, 4)
