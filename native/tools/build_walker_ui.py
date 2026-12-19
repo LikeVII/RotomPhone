@@ -121,3 +121,4 @@ for n in range(1, 9):
     bgs += raster([[int(c) if c.isdigit() else 0 for c in r] for r in rows])
 open(os.path.join(os.path.dirname(out), 'walker_route_bg.bin'), 'wb').write(bgs)
 open(out, 'wb').write(blob); print('wrote', out, len(blob))
+# Then run add_walker_sound.py <out> walker_sound_scores.json to fill the melodies.
