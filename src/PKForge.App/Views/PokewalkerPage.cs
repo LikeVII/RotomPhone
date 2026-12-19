@@ -178,9 +178,14 @@ public sealed class PokewalkerPage : ContentPage
         }
         if (PokewalkerCore.HasPokemon || PokewalkerCore.Paired)
         {
-            var buttons = PokewalkerCore.HasPokemon ? new[] { "Faire revenir le Pokémon", "Remettre à zéro" } : new[] { "Envoyer un Pokémon", "Remettre à zéro" };
+            var buttons = PokewalkerCore.HasPokemon ? new[] { "Changer de Pokémon", "Faire revenir le Pokémon", "Remettre à zéro" } : new[] { "Envoyer un Pokémon", "Remettre à zéro" };
             var choice = await DisplayActionSheetAsync("Pokéwalker", "Annuler", null, buttons);
-            if (choice == "Faire revenir le Pokémon")
+            if (choice == "Changer de Pokémon")
+            {
+                // The walker holds one Pokémon: bring it home first, then send the new one.
+                if (!await ReturnPokemonAsync() || PokewalkerCore.HasPokemon) return;
+            }
+            else if (choice == "Faire revenir le Pokémon")
             {
                 await ReturnPokemonAsync();
                 return;
@@ -193,7 +198,7 @@ public sealed class PokewalkerPage : ContentPage
                 await SyncServiceAsync();
                 return;
             }
-            if (choice != "Envoyer un Pokémon") return;
+            else if (choice != "Envoyer un Pokémon") return;
         }
         var mon = await ChoosePokemonAsync();
         if (mon is null) return;
@@ -215,7 +220,7 @@ public sealed class PokewalkerPage : ContentPage
                 return;
             }
             var before = PokewalkerCore.TotalSteps;
-            var result = await RunLinkAsync(1);
+            var result = await RunLinkAsync(PokewalkerCore.Paired ? 2 : 1, PokewalkerCore.Paired ? 4 : 1);
             _message = "";
             if (result == 15) Preferences.Default.Set("walker_steps_at_send", (long)before);
             await DisplayAlertAsync("Pokéwalker", result switch
@@ -234,7 +239,7 @@ public sealed class PokewalkerPage : ContentPage
         }
     }
 
-    private async Task ReturnPokemonAsync()
+    private async Task<bool> ReturnPokemonAsync()
     {
         _sending = true;
         try
@@ -244,7 +249,7 @@ public sealed class PokewalkerPage : ContentPage
             var steps = PokewalkerCore.TotalSteps;
             var (foundSpecies, foundItems) = PokewalkerCore.Found();
             PokewalkerCore.ArmReturn(TrainerId);
-            var result = await RunLinkAsync(2);
+            var result = await RunLinkAsync(2, 2);
             _message = "";
             var walked = steps - (uint)Math.Max(0, Preferences.Default.Get("walker_steps_at_send", 0L));
             await DisplayAlertAsync("Pokéwalker", result switch
@@ -254,6 +259,7 @@ public sealed class PokewalkerPage : ContentPage
                 _ => "La console a refusé le retour.",
             }, "OK");
             await SyncServiceAsync();
+            return result == 15;
         }
         finally
         {
@@ -272,16 +278,20 @@ public sealed class PokewalkerPage : ContentPage
     }
 
     /// <summary>The player presses the walker's centre button (once to start a first link, twice from the menu to reach "Connexion"); here the phone does it, then waits for the answer.</summary>
-    private static async Task<int> RunLinkAsync(int presses)
+    private static async Task<int> RunLinkAsync(int presses, int rounds)
     {
-        for (var i = 0; i < presses; i++)
+        // Just after a return the walker plays an arrival animation and ignores the buttons: press again until the link starts.
+        for (var round = 0; round < rounds && PokewalkerCore.SendResult == 0; round++)
         {
-            PokewalkerCore.Button(PokewalkerCore.Center, true);
-            await Task.Delay(150);
-            PokewalkerCore.Button(PokewalkerCore.Center, false);
-            await Task.Delay(800);
+            for (var i = 0; i < presses; i++)
+            {
+                PokewalkerCore.Button(PokewalkerCore.Center, true);
+                await Task.Delay(150);
+                PokewalkerCore.Button(PokewalkerCore.Center, false);
+                await Task.Delay(800);
+            }
+            for (var i = 0; i < (rounds > 1 ? 40 : 60) && PokewalkerCore.SendResult == 0; i++) await Task.Delay(100);
         }
-        for (var i = 0; i < 60 && PokewalkerCore.SendResult == 0; i++) await Task.Delay(100);
         var result = PokewalkerCore.SendResult;
         PokewalkerCore.DisarmSend();
         return result;

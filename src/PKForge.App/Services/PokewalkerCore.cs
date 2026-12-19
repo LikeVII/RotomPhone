@@ -22,6 +22,7 @@ internal static class PokewalkerCore
     [DllImport("pokewalker")] private static extern void pwa_virtual_cancel();
     [DllImport("pokewalker")] private static extern int pwa_virtual_result();
     [DllImport("pokewalker")] private static extern int pwa_found([In, Out] ushort[] pokemon, [In, Out] ushort[] items);
+    [DllImport("pokewalker")] private static extern int pwa_virtual_update(uint trainerId, byte version, byte[]? ui, byte[]? course, byte[]? record);
     [DllImport("pokewalker")] private static extern int pwa_registered();
     [DllImport("pokewalker")] private static extern int pwa_has_pokemon();
 
@@ -118,7 +119,12 @@ internal static class PokewalkerCore
     /// <summary>The virtual console sends a Pokémon on a walk (pairing the walker if it is not yet). Then press the centre button.</summary>
     public static bool ArmSend(byte[] ui, byte[] course)
     {
-        lock (Gate) return _started && pwa_virtual_send(0x78563412, 8, ui, course, null) == 1;
+        lock (Gate)
+        {
+            if (!_started) return false;
+            // A walker that is already paired takes its new Pokémon through an update, as the game does.
+            return (pwa_registered() == 1 ? pwa_virtual_update(0x78563412, 8, ui, course, null) : pwa_virtual_send(0x78563412, 8, ui, course, null)) == 1;
+        }
     }
     public static bool ArmReturn(uint trainerId)
     {

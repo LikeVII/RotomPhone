@@ -18,10 +18,10 @@ static void fill_trainer(uint32_t trainer_id, uint8_t game_version)
   for (unsigned i = 0; i < 4; ++i) t[96 + i] = (uint8_t)(trainer_id >> (8 * i));
 }
 
-void vds_arm_send(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
+static void arm_course(DsMode mode, uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
 {
   memset(&job, 0, sizeof(job));
-  job.mode = DS_SEND;
+  job.mode = mode;
   fill_trainer(trainer_id, game_version);
   const uint8_t *t = job.trainer;
   if (ui) memcpy(job.resources, ui, sizeof(job.resources));
@@ -31,6 +31,17 @@ void vds_arm_send(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, 
   if (record) memcpy(job.record + 48, record + 48, sizeof(job.record) - 48);
   memset(&ds, 0, sizeof(ds));
   armed = true;
+}
+
+void vds_arm_send(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
+{
+  arm_course(DS_SEND, trainer_id, game_version, ui, course, record);
+}
+
+/* A walker that is already paired and has no Pokémon takes a new one through an update, as the game does. */
+void vds_arm_update(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
+{
+  arm_course(DS_UPDATE, trainer_id, game_version, ui, course, record);
 }
 
 /* Bring the Pokémon home: the same trainer as at the send, the walker hands back its walk. */

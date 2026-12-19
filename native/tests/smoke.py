@@ -2,6 +2,7 @@
 """Boots the walker from a blank EEPROM on the computer: it draws, counts steps, and keeps them across a restart."""
 import ctypes, os, sys, tempfile, time
 
+PRESSES = int(os.environ.get('PRESSES', '2'))
 lib = ctypes.CDLL(os.path.abspath(sys.argv[1]))
 lib.pwa_start.argtypes = [ctypes.c_char_p]
 lib.pwa_tick.restype = ctypes.c_uint64
@@ -79,4 +80,16 @@ lib.pwa_tone(ctypes.byref(vol))
 found_mons = (ctypes.c_uint16 * 3)()
 found_items = (ctypes.c_uint16 * 3)()
 assert lib.pwa_found(found_mons, found_items) >= 0, 'the found list can be read'
+# A paired walker without a Pokémon takes a new one by an update, not by a second pairing
+lib.pwa_virtual_update.argtypes = lib.pwa_virtual_send.argtypes
+run(12)  # the walker ignores the buttons while it plays the arrival of the returned Pokémon
+assert lib.pwa_virtual_update(0x78563412, 8, None, bytes(course), None) == 1
+for _ in range(PRESSES):
+    lib.pwa_set_button(2, 1)
+    run(0.15)
+    lib.pwa_set_button(2, 0)
+    run(0.8)
+run(3.0)
+assert lib.pwa_virtual_result() == 15, 'the update sends the new Pokémon (result %d)' % lib.pwa_virtual_result()
+assert lib.pwa_has_pokemon() == 1 and not lib.pwa_fault(), 'a new Pokémon is out'
 print('Pokéwalker native smoke test passed')

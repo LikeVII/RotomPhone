@@ -339,6 +339,12 @@ PWA_EXPORT int pwa_virtual_send(uint32_t trainer_id, uint8_t game_version, const
   vds_arm_send(trainer_id, game_version, ui, course, record);
   return 1;
 }
+PWA_EXPORT int pwa_virtual_update(uint32_t trainer_id, uint8_t game_version, const uint8_t *ui, const uint8_t *course, const uint8_t *record)
+{
+  last_ir_result = 0;
+  vds_arm_update(trainer_id, game_version, ui, course, record);
+  return 1;
+}
 PWA_EXPORT int pwa_virtual_return(uint32_t trainer_id, uint8_t game_version)
 {
   last_ir_result = 0;
