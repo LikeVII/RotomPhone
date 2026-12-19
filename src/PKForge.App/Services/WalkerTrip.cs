@@ -1,6 +1,7 @@
 using System.Text.Json;
 using PKForge.App.Views;
 using PKForge.Domain;
+using PKForge.Engine;
 
 namespace PKForge.App.Services;
 
@@ -39,9 +40,26 @@ internal sealed class WalkerTrip
     /// <summary>The open save is the one the Pokémon left.</summary>
     public bool Matches(ISaveSessionService? sessions) => sessions?.CurrentSession is not null && sessions.Current?.Document.DocumentId == DocumentId;
 
-    /// <summary>Copies the Pokémon, then empties its slot. Null when there is no open save or the Pokémon did not come from a box.</summary>
-    public static WalkerTrip? Begin(ISaveSessionService? sessions, WalkerPokemon mon, long stepsNow)
+    public const string BankDocument = "bank";
+
+    public bool FromBank => DocumentId == BankDocument;
+
+    /// <summary>Copies the Pokémon, then empties its slot. Null when the Pokémon did not come from a box of a save or of the bank.</summary>
+    public static WalkerTrip? Begin(ISaveSessionService? sessions, IBankService? bank, WalkerPokemon mon, long stepsNow)
     {
+        if (mon.BankId is { } bankId && bank is not null)
+        {
+            var entry = bank.GetAll().FirstOrDefault(e => e.Id == bankId);
+            if (entry is null) return null;
+            var bankTrip = new WalkerTrip
+            {
+                DocumentId = BankDocument, Box = entry.Box, Slot = entry.Slot, Species = mon.Species, Name = mon.Name,
+                Data = Convert.ToBase64String(bank.GetData(bankId)), Format = entry.Info.Format, StepsAtSend = stepsNow,
+            };
+            Preferences.Default.Set(Key, JsonSerializer.Serialize(bankTrip));
+            bank.Remove(bankId);
+            return bankTrip;
+        }
         var session = sessions?.CurrentSession;
         var document = sessions?.Current?.Document.DocumentId;
         if (session is null || document is null || mon.Box < 0) return null;
@@ -56,83 +74,73 @@ internal sealed class WalkerTrip
         return trip;
     }
 
-    /// <summary>Puts the Pokémon back, with the walk's rewards when <paramref name="walk"/> is given (a reset gives it back unchanged).</summary>
-    public (bool Ok, string Text) Complete(ISaveEngineSession session, ILegalizerService? legalizer, long stepsNow,
-        (int[] Species, int[] Levels, int[] Items)? walk)
+    /// <summary>
+    /// Puts the Pokémon back (into its save, or into the app's boxes), with the walk's rewards when <paramref name="walk"/> is given
+    /// (a reset gives it back unchanged). Experience and friendship are added; items and caught Pokémon go to the walker's bag and,
+    /// for a save, straight on into it when they fit.
+    /// </summary>
+    public (bool Ok, string Text) Complete(ISaveEngineSession? session, IBankService? bank, ISaveEngine? engine, ILegalizerService? legalizer,
+        long stepsNow, (int[] Species, int[] Levels, int[] Items)? walk)
     {
         var bytes = Convert.FromBase64String(Data);
         var lines = new List<string>();
-        var box = Box;
-        var slot = Slot;
-        var here = session.ReadEntity(box, slot);
-        var alreadyThere = !here.IsEmpty && session.ExportSlot(box, slot).Data.AsSpan(0, 4).SequenceEqual(bytes.AsSpan(0, 4));
-        if (!alreadyThere)
+        var walked = stepsNow - StepsAtSend;
+        if (walk is not null && WalkerGrowth.Apply(bytes, Format, walked) is { } grown)
         {
-            if (!here.IsEmpty)
+            bytes = grown.Data;
+            if (grown.ExpGained > 0) lines.Add(grown.LeveledUp ? $"{Name} a gagné {grown.ExpGained} points d'expérience et passe niveau {grown.NewLevel} !" : $"{Name} a gagné {grown.ExpGained} points d'expérience.");
+            if (grown.FriendshipRaised) lines.Add($"Bonheur +1 ({walked} pas).");
+        }
+
+        if (FromBank)
+        {
+            if (bank is null || engine is null) return (false, "Les boîtes de l'app ne sont pas disponibles.");
+            var info = engine.TryDescribeEntity(bytes, "Pokéwalker", Format);
+            if (info is null) return (false, "Impossible de remettre le Pokémon dans les boîtes.");
+            var entry = bank.Add(bytes, info);
+            try { bank.Move(entry.Id, Box, Slot); }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException)
             {
-                var free = FreeSlot(session, []);
-                if (free is null) return (false, "Il n'y a plus de place dans les boîtes pour le Pokémon.");
-                (box, slot) = free.Value;
+                // the old place is taken: it stays where the bank put it
             }
-            if (!session.ImportSlot(box, slot, bytes, Format)) return (false, "Impossible de remettre le Pokémon dans la boîte.");
-            lines.Add($"{Name} est revenu dans la boîte {box + 1}.");
+            lines.Insert(0, $"{Name} est revenu dans les boîtes de l'app.");
+        }
+        else
+        {
+            if (session is null) return (false, "La save n'est pas ouverte.");
+            var box = Box;
+            var slot = Slot;
+            var here = session.ReadEntity(box, slot);
+            var alreadyThere = !here.IsEmpty && session.ExportSlot(box, slot).Data.AsSpan(0, 4).SequenceEqual(bytes.AsSpan(0, 4));
+            if (!alreadyThere)
+            {
+                if (!here.IsEmpty)
+                {
+                    var free = WalkerBag.FreeSlot(session, []);
+                    if (free is null) return (false, "Il n'y a plus de place dans les boîtes pour le Pokémon.");
+                    (box, slot) = free.Value;
+                }
+                if (!session.ImportSlot(box, slot, bytes, Format)) return (false, "Impossible de remettre le Pokémon dans la boîte.");
+                lines.Insert(0, $"{Name} est revenu dans la boîte {box + 1}.");
+            }
         }
         if (walk is null) return (true, string.Join("\n", lines));
 
-        var walked = stepsNow - StepsAtSend;
-        if (walked >= 5000)
-        {
-            var friendship = session.ReadEntity(box, slot).Friendship;
-            session.ApplyEdit(box, slot, new EntityEdit(Friendship: Math.Min(255, friendship + 1)));
-            lines.Add($"Bonheur +1 ({walked} pas).");
-        }
-
-        var found = new List<string>();
-        var missed = new List<string>();
-        var french = PKHeX.Core.GameInfo.GetStrings("fr");
-        foreach (var id in walk.Value.Items)
-        {
-            var name = id < french.itemlist.Length ? french.itemlist[id] : $"objet {id}";
-            var pouch = session.Generation == 4 ? session.GetBag().FirstOrDefault(p => session.GetPouchLegalItems(p.Name).Contains(id)) : null;
-            if (pouch is null)
-            {
-                missed.Add(name);
-                continue;
-            }
-            var count = pouch.Items.FirstOrDefault(i => i.Id == id)?.Count ?? 0;
-            session.SetItemCount(pouch.Name, id, count + 1);
-            found.Add(name);
-        }
-        var used = new List<(int, int)> { (box, slot) };
+        var pending = WalkerBag.Load();
+        pending.Items.AddRange(walk.Value.Items);
         for (var i = 0; i < walk.Value.Species.Length; i++)
+            pending.Mons.Add(new BagMon { Species = walk.Value.Species[i], Level = i < walk.Value.Levels.Length ? walk.Value.Levels[i] : 0 });
+        pending.Save();
+        if (session is not null && !FromBank)
         {
-            var species = walk.Value.Species[i];
-            var name = DexCatalog.All.FirstOrDefault(l => l.Number == species)?.NameFr ?? $"n°{species}";
-            var free = FreeSlot(session, used);
-            if (free is null || legalizer is null || species > session.MaxSpeciesId)
-            {
-                missed.Add(name);
-                continue;
-            }
-            var level = walk.Value.Levels[i] is > 0 and <= 100 ? walk.Value.Levels[i] : (int?)null;
-            // Poké Ball, no shiny, as the game gives a Pokémon caught on the walker.
-            var outcome = legalizer.Generate(session, free.Value.Box, free.Value.Slot, new GenerationRequest(species, level, false, null, null, 4, null));
-            if (outcome.Success)
-            {
-                found.Add($"{name} (boîte {free.Value.Box + 1})");
-                used.Add(free.Value);
-            }
-            else missed.Add(name);
+            var (placed, left) = pending.PlaceInto(session, legalizer);
+            if (placed.Count > 0) lines.Add("Rapporté : " + string.Join(", ", placed) + ".");
+            if (left.Count > 0) lines.Add("Resté dans le sac : " + string.Join(", ", left) + ".");
         }
-        if (found.Count > 0) lines.Add("Rapporté : " + string.Join(", ", found) + ".");
-        if (missed.Count > 0) lines.Add("Pas pu être ajouté : " + string.Join(", ", missed) + ".");
+        else if (pending.Count > 0)
+        {
+            lines.Add("Rangé dans le sac du Pokéwalker : " + string.Join(", ", pending.Describe().Split('\n')) + ".");
+        }
         return (true, string.Join("\n", lines));
-    }
-
-    private static (int Box, int Slot)? FreeSlot(ISaveEngineSession session, IReadOnlyCollection<(int, int)> used)
-    {
-        foreach (var s in session.Snapshot.Slots)
-            if (s.Species is null && s.Box >= 0 && !used.Contains((s.Box, s.Slot)) && session.ReadEntity(s.Box, s.Slot).IsEmpty) return (s.Box, s.Slot);
-        return null;
     }
 }

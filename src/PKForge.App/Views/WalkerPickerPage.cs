@@ -4,14 +4,13 @@ using PKForge.Domain;
 namespace PKForge.App.Views;
 
 /// <summary>What the Pokéwalker needs to know about the Pokémon it leaves with.</summary>
-internal sealed record WalkerPokemon(int Species, string Name, int Level, int Friendship, bool Shiny, int Form, int Box = -1, int Slot = -1);
+internal sealed record WalkerPokemon(int Species, string Name, int Level, int Friendship, bool Shiny, int Form, int Box = -1, int Slot = -1, Guid? BankId = null);
 
 /// <summary>The Pokémon of the open save, to choose who goes for the walk. The Pokémon leaves its box once the walk starts (see WalkerTrip).</summary>
 internal sealed class WalkerPickerPage : ContentPage
 {
     private readonly TaskCompletionSource<WalkerPokemon?> _result = new();
-    private readonly ISaveEngineSession _session;
-    private readonly List<SlotSummary> _slots;
+    private readonly List<(string Label, Func<WalkerPokemon> Make)> _rows = [];
     private readonly VerticalStackLayout _list = new() { Spacing = 6, Padding = new Thickness(16, 8) };
 
     public Task<WalkerPokemon?> Result => _result.Task;
@@ -20,10 +19,38 @@ internal sealed class WalkerPickerPage : ContentPage
     public static List<SlotSummary> Candidates(ISaveEngineSession? session) =>
         session?.Snapshot.Slots.Where(s => s.Species is >= 1 and <= 493 && !s.IsEgg).ToList() ?? [];
 
+    /// <summary>The Pokémon of the app's own boxes (the bank), gen 1-4 species only.</summary>
+    public static List<BankEntry> BankCandidates(IBankService bank) =>
+        bank.GetAll().Where(e => e.Info.Species is >= 1 and <= 493).OrderBy(e => e.Box).ThenBy(e => e.Slot).ToList();
+
+    public WalkerPickerPage(IBankService bank, List<BankEntry> entries)
+    {
+        foreach (var entry in entries)
+        {
+            var name = DexCatalog.All.FirstOrDefault(l => l.Number == entry.Info.Species)?.NameFr ?? $"#{entry.Info.Species}";
+            var nick = string.IsNullOrWhiteSpace(entry.Info.Nickname) ? name : entry.Info.Nickname;
+            var label = nick == name ? name : $"{nick} ({name})";
+            var captured = entry;
+            _rows.Add(($"{label}{(entry.Info.Shiny ? "  ★" : "")}   ·   niv. {entry.Info.Level}   ·   boîte {entry.Box + 1}",
+                () => new WalkerPokemon(captured.Info.Species, nick, Math.Max(1, captured.Info.Level), 70, captured.Info.Shiny, captured.Info.Form, -1, -1, captured.Id)));
+        }
+        Build();
+    }
+
     public WalkerPickerPage(ISaveEngineSession session, List<SlotSummary> slots)
     {
-        _session = session;
-        _slots = slots;
+        foreach (var slot in slots)
+        {
+            var name = NameOf(slot);
+            var label = string.IsNullOrWhiteSpace(slot.Nickname) || slot.Nickname == name ? name : $"{slot.Nickname} ({name})";
+            var captured = slot;
+            _rows.Add(($"{label}{(slot.IsShiny ? "  ★" : "")}   ·   boîte {slot.Box + 1}", () => MakeFromSlot(session, captured)));
+        }
+        Build();
+    }
+
+    private void Build()
+    {
         BackgroundColor = Color.FromArgb("#1D1E1B");
         var search = new SearchBar { Placeholder = "Chercher un Pokémon", TextColor = Colors.White, PlaceholderColor = Color.FromArgb("#9A9A90") };
         search.TextChanged += (_, e) => Fill(e.NewTextValue ?? "");
@@ -48,10 +75,8 @@ internal sealed class WalkerPickerPage : ContentPage
     {
         _list.Children.Clear();
         var shown = 0;
-        foreach (var slot in _slots)
+        foreach (var (label, make) in _rows)
         {
-            var name = NameOf(slot);
-            var label = string.IsNullOrWhiteSpace(slot.Nickname) || slot.Nickname == name ? name : $"{slot.Nickname} ({name})";
             if (filter.Length > 0 && !label.Contains(filter, StringComparison.OrdinalIgnoreCase)) continue;
             if (++shown > 150) break;
             var row = new Border
@@ -59,27 +84,22 @@ internal sealed class WalkerPickerPage : ContentPage
                 BackgroundColor = Color.FromArgb("#2B2C28"),
                 Padding = new Thickness(14, 10),
                 StrokeThickness = 0,
-                Content = new Label
-                {
-                    Text = $"{label}{(slot.IsShiny ? "  ★" : "")}   ·   boîte {slot.Box + 1}",
-                    TextColor = Colors.White,
-                    FontSize = 16,
-                },
+                Content = new Label { Text = label, TextColor = Colors.White, FontSize = 16 },
             };
-            var captured = slot;
-            row.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await Choose(captured)) });
+            var captured = make;
+            row.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await Close(captured())) });
             _list.Children.Add(row);
         }
         if (shown == 0) _list.Children.Add(new Label { Text = "Aucun Pokémon trouvé.", TextColor = Colors.White, Margin = new Thickness(0, 20) });
     }
 
-    private async Task Choose(SlotSummary slot)
+    private static WalkerPokemon MakeFromSlot(ISaveEngineSession session, SlotSummary slot)
     {
         var level = 5;
         var friendship = 70;
         try
         {
-            var detail = _session.ReadEntity(slot.Box, slot.Slot);
+            var detail = session.ReadEntity(slot.Box, slot.Slot);
             level = detail.Level;
             friendship = detail.Friendship;
         }
@@ -89,7 +109,7 @@ internal sealed class WalkerPickerPage : ContentPage
         }
         var name = NameOf(slot);
         var chosen = string.IsNullOrWhiteSpace(slot.Nickname) ? name : slot.Nickname!;
-        await Close(new WalkerPokemon(slot.Species!.Value, chosen, level, Math.Clamp(friendship, 0, 255), slot.IsShiny, slot.Form, slot.Box, slot.Slot));
+        return new WalkerPokemon(slot.Species!.Value, chosen, level, Math.Clamp(friendship, 0, 255), slot.IsShiny, slot.Form, slot.Box, slot.Slot);
     }
 
     private async Task Close(WalkerPokemon? pokemon)

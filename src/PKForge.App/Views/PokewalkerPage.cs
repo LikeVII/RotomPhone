@@ -1,4 +1,5 @@
 using PKForge.App.Services;
+using PKForge.Domain;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -38,12 +39,31 @@ public sealed class PokewalkerPage : ContentPage
         bar.Tap(95, 20, 120, 120, () => _ = SendPokemonAsync());
         bar.Tap(440, 0, 200, 157, async () => await Navigation.PopAsync());
 
-        Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { _canvas, bar } };
+        _bagButton.Clicked += async (_, _) =>
+        {
+            var page = new WalkerBagPage();
+            page.Disappearing += (_, _) => ShowBagCount();
+            await Navigation.PushModalAsync(page);
+        };
+        Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { _canvas, bar, _bagButton } };
+    }
+
+    private readonly Button _bagButton = new()
+    {
+        Text = "Sac", BackgroundColor = Color.FromArgb("#CC1D1E1B"), TextColor = Colors.White, CornerRadius = 20,
+        HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.Start, Margin = new Thickness(0, 56, 16, 0), Padding = new Thickness(22, 0),
+    };
+
+    private void ShowBagCount()
+    {
+        var count = WalkerBag.Load().Count;
+        _bagButton.Text = count > 0 ? $"Sac ({count})" : "Sac";
     }
 
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        ShowBagCount();
         if (!PokewalkerCore.Start())
         {
             _message = "Le moteur du Pokéwalker n'est pas dans cette version.";
@@ -194,12 +214,11 @@ public sealed class PokewalkerPage : ContentPage
             {
                 if (!await DisplayAlertAsync("Pokéwalker", "Tout effacer dans le Pokéwalker (appairage, Pokémon, pas) ?", "Effacer", "Annuler")) return;
                 var pending = WalkerTrip.Load();
-                var openSessions = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>();
-                if (pending is not null && pending.Matches(openSessions))
+                if (pending is not null)
                 {
-                    var restored = pending.Complete(openSessions!.CurrentSession!, null, 0, null);
-                    if (restored.Ok) WalkerTrip.Clear();
-                    await DisplayAlertAsync("Pokéwalker", restored.Text.Length > 0 ? restored.Text : $"{pending.Name} est déjà dans sa boîte.", "OK");
+                    var (restoredOk, restoredText) = await FinishTripAsync(pending, null);
+                    await DisplayAlertAsync("Pokéwalker", restoredText.Length > 0 ? restoredText : $"{pending.Name} est déjà dans sa boîte.", "OK");
+                    if (!restoredOk) return;
                 }
                 if (!PokewalkerCore.Reset())
                     await DisplayAlertAsync("Pokéwalker", "Impossible de remettre le Pokéwalker à zéro.", "OK");
@@ -230,12 +249,16 @@ public sealed class PokewalkerPage : ContentPage
             var before = PokewalkerCore.TotalSteps;
             var result = await RunLinkAsync(PokewalkerCore.Paired ? 2 : 1, PokewalkerCore.Paired ? 4 : 1);
             _message = "";
-            var sessions = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>();
-            var leftBox = result == 15 && WalkerTrip.Begin(sessions, mon, before) is not null;
+            var services = IPlatformApplication.Current!.Services;
+            var sessions = services.GetService<ISaveSessionService>();
+            var started = result == 15 ? WalkerTrip.Begin(sessions, services.GetService<IBankService>(), mon, before) : null;
+            var leftBox = started is not null;
+            string? saveError = null;
+            if (started is { FromBank: false }) saveError = await WalkerSaves.SaveAsync(services);
             if (result == 15) Preferences.Default.Set("walker_steps_at_send", (long)before);
             await DisplayAlertAsync("Pokéwalker", result switch
             {
-                15 => $"{mon.Name} est parti en balade !" + (leftBox ? "\n\nIl a quitté sa boîte : enregistre ta save pour que ça compte." : ""),
+                15 => $"{mon.Name} est parti en balade !" + (leftBox ? (saveError is null ? "\n\nIl a quitté sa boîte (la save est enregistrée)." : "\n\nIl a quitté sa boîte, mais " + saveError) : ""),
                 4 => "Le Pokéwalker est déjà appairé.",
                 0 => "Rien ne s'est passé. Réessaie.",
                 _ => "La console a refusé l'envoi.",
@@ -254,11 +277,10 @@ public sealed class PokewalkerPage : ContentPage
         _sending = true;
         try
         {
-            var sessions = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>();
             var trip = WalkerTrip.Load();
-            if (trip is not null && !trip.Matches(sessions))
+            if (trip is not null && !trip.FromBank && !await EnsureOpenAsync(trip))
             {
-                await DisplayAlertAsync("Pokéwalker", $"{trip.Name} vient d'une autre save. Ouvre d'abord cette save, puis fais-le revenir.", "OK");
+                await DisplayAlertAsync("Pokéwalker", $"{trip.Name} vient d'une save que je n'arrive pas à rouvrir. Ouvre-la d'abord, puis fais-le revenir.", "OK");
                 return false;
             }
             _message = "Retour en cours…";
@@ -269,12 +291,16 @@ public sealed class PokewalkerPage : ContentPage
             var result = await RunLinkAsync(2, 2);
             _message = "";
             var walked = steps - (uint)Math.Max(0, Preferences.Default.Get("walker_steps_at_send", 0L));
+            var report = "";
+            if (result == 15 && trip is not null) report = "\n\n" + (await FinishTripAsync(trip, found)).Text;
+            else if (result == 15) report = FoundText(found.Species, found.Items);
             await DisplayAlertAsync("Pokéwalker", result switch
             {
-                15 => $"Ton Pokémon est de retour ! Il a fait {walked} pas pendant la balade." + (trip is null ? FoundText(found.Species, found.Items) : "\n\n" + HomeTrip(trip, sessions, found)),
+                15 => $"Ton Pokémon est de retour ! Il a fait {walked} pas pendant la balade." + report,
                 0 => "Rien ne s'est passé. Réessaie.",
                 _ => "La console a refusé le retour.",
             }, "OK");
+            ShowBagCount();
             await SyncServiceAsync();
             return result == 15;
         }
@@ -285,13 +311,46 @@ public sealed class PokewalkerPage : ContentPage
         }
     }
 
-    /// <summary>Puts the box Pokémon back with its rewards, and says what happened.</summary>
-    private static string HomeTrip(WalkerTrip trip, PKForge.Domain.ISaveSessionService? sessions, (int[] Species, int[] Levels, int[] Items) found)
+    /// <summary>Opens the save the Pokémon left from when it is not the open one (a save of the app's library opens by itself).</summary>
+    private static async Task<bool> EnsureOpenAsync(WalkerTrip trip)
     {
-        var legalizer = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ILegalizerService>();
-        var (ok, text) = trip.Complete(sessions!.CurrentSession!, legalizer, PokewalkerCore.TotalSteps, found);
-        if (ok) WalkerTrip.Clear();
-        return text + (ok ? "\n\nEnregistre ta save pour garder les changements." : "");
+        var services = IPlatformApplication.Current?.Services;
+        var sessions = services?.GetService<ISaveSessionService>();
+        if (sessions is null) return false;
+        if (trip.Matches(sessions)) return true;
+        try
+        {
+            var entry = services!.GetService<SaveLibrary>()?.All.FirstOrDefault(e => LibrarySaveAccess.IdFor(e) == trip.DocumentId);
+            await sessions.OpenAsync(new PickedDocument(trip.DocumentId, entry?.EngineHint ?? entry?.SourceName ?? trip.Name));
+        }
+        catch (Exception e)
+        {
+            AppLog.Warn("pokewalker", $"Réouverture: {e.Message}");
+            return false;
+        }
+        return trip.Matches(sessions);
+    }
+
+    /// <summary>Puts the Pokémon back where it came from with the walk's rewards, and writes the save.</summary>
+    private static async Task<(bool Ok, string Text)> FinishTripAsync(WalkerTrip trip, (int[] Species, int[] Levels, int[] Items)? found)
+    {
+        var services = IPlatformApplication.Current!.Services;
+        ISaveEngineSession? session = null;
+        if (!trip.FromBank)
+        {
+            if (!await EnsureOpenAsync(trip)) return (false, $"Ouvre d'abord la save de {trip.Name}.");
+            session = services.GetService<ISaveSessionService>()!.CurrentSession;
+        }
+        var (ok, text) = trip.Complete(session, services.GetService<IBankService>(), services.GetService<ISaveEngine>(),
+            services.GetService<ILegalizerService>(), PokewalkerCore.TotalSteps, found);
+        if (!ok) return (false, text);
+        WalkerTrip.Clear();
+        if (!trip.FromBank)
+        {
+            var error = await WalkerSaves.SaveAsync(services);
+            text += error is null ? "\n\nSave enregistrée." : "\n\n" + error;
+        }
+        return (true, text);
     }
 
     /// <summary>"Rapporté de la balade : …" with the names of the Pokémon met and items found, or nothing when the walk found none.</summary>
@@ -323,30 +382,59 @@ public sealed class PokewalkerPage : ContentPage
         return result;
     }
 
-    /// <summary>A Pokémon of the open save, or, without a save, one typed by number or name.</summary>
+    /// <summary>The "+" asks where the walker's Pokémon comes from: the app's own boxes, or one of the HeartGold/SoulSilver saves kept by the app.</summary>
     private async Task<WalkerPokemon?> ChoosePokemonAsync()
     {
-        var session = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>()?.CurrentSession;
-        var slots = WalkerPickerPage.Candidates(session);
-        if (session is not null && slots.Count > 0)
+        var services = IPlatformApplication.Current!.Services;
+        var choice = await DisplayActionSheetAsync("D'où part le Pokémon ?", "Annuler", null, "Prendre un Pokémon des boîtes", "Ouvrir une save HGSS de l'app");
+        if (choice == "Prendre un Pokémon des boîtes")
         {
-            var picker = new WalkerPickerPage(session, slots);
+            var bank = services.GetService<IBankService>();
+            List<BankEntry> entries = bank is null ? [] : WalkerPickerPage.BankCandidates(bank);
+            if (bank is null || entries.Count == 0)
+            {
+                await DisplayAlertAsync("Pokéwalker", "Les boîtes de l'app ne contiennent aucun Pokémon des 4 premières générations.", "OK");
+                return null;
+            }
+            var picker = new WalkerPickerPage(bank, entries);
             await Navigation.PushModalAsync(picker);
             return await picker.Result;
         }
-        var answer = await DisplayPromptAsync("Envoyer en balade", "Aucune sauvegarde ouverte. Numéro du Pokédex ou nom du Pokémon ?", "Envoyer", "Annuler", "Pikachu");
-        if (string.IsNullOrWhiteSpace(answer)) return null;
-        answer = answer.Trim();
-        var line = int.TryParse(answer, out var number)
-            ? DexCatalog.All.FirstOrDefault(l => l.Number == number)
-            : DexCatalog.All.FirstOrDefault(l => string.Equals(l.NameFr, answer, StringComparison.OrdinalIgnoreCase)
-                                              || string.Equals(l.NameEn, answer, StringComparison.OrdinalIgnoreCase));
-        if (line is null || line.Number > 493)
+        if (choice != "Ouvrir une save HGSS de l'app") return null;
+
+        var saves = services.GetService<SaveLibrary>()?.All
+            .Where(e => e.Game is "heartgold" or "soulsilver").OrderByDescending(e => e.UpdatedUtc).ToList() ?? [];
+        if (saves.Count == 0)
         {
-            await DisplayAlertAsync("Pokéwalker", $"Je ne connais pas « {answer} » (le Pokéwalker porte les Pokémon 1 à 493).", "OK");
+            await DisplayAlertAsync("Pokéwalker", "L'app n'a aucune save HeartGold ou SoulSilver. Importe-en une depuis l'écran des saves.", "OK");
             return null;
         }
-        return new WalkerPokemon(line.Number, line.NameFr, 5, 70, false, 0);
+        var labels = saves.Select((e, i) => $"{i + 1}. {e.DisplayName} · {e.GameLabel}").ToArray();
+        var picked = await DisplayActionSheetAsync("Quelle save ?", "Annuler", null, labels);
+        var index = Array.IndexOf(labels, picked);
+        if (index < 0) return null;
+        var sessions = services.GetRequiredService<ISaveSessionService>();
+        var entry = saves[index];
+        try
+        {
+            await sessions.OpenAsync(new PickedDocument(LibrarySaveAccess.IdFor(entry), entry.EngineHint ?? entry.SourceName));
+        }
+        catch (Exception e)
+        {
+            AppLog.Warn("pokewalker", $"Ouverture: {e.Message}");
+            await DisplayAlertAsync("Pokéwalker", "Cette save n'a pas pu être ouverte.", "OK");
+            return null;
+        }
+        var session = sessions.CurrentSession;
+        var slots = WalkerPickerPage.Candidates(session);
+        if (session is null || slots.Count == 0)
+        {
+            await DisplayAlertAsync("Pokéwalker", "Cette save n'a aucun Pokémon que le Pokéwalker peut porter (1 à 493).", "OK");
+            return null;
+        }
+        var slotPicker = new WalkerPickerPage(session, slots);
+        await Navigation.PushModalAsync(slotPicker);
+        return await slotPicker.Result;
     }
 
     private static readonly string[] Pictures = ["shiny/walker_background.webp", "shiny/walker_device.webp"];
