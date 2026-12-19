@@ -4,9 +4,9 @@ using PKForge.Domain;
 namespace PKForge.App.Views;
 
 /// <summary>What the Pokéwalker needs to know about the Pokémon it leaves with.</summary>
-internal sealed record WalkerPokemon(int Species, string Name, int Level, int Friendship, bool Shiny, int Form);
+internal sealed record WalkerPokemon(int Species, string Name, int Level, int Friendship, bool Shiny, int Form, int Box = -1, int Slot = -1);
 
-/// <summary>The Pokémon of the open save, to choose who goes for the walk. The save itself is not changed.</summary>
+/// <summary>The Pokémon of the open save, to choose who goes for the walk. The Pokémon leaves its box once the walk starts (see WalkerTrip).</summary>
 internal sealed class WalkerPickerPage : ContentPage
 {
     private readonly TaskCompletionSource<WalkerPokemon?> _result = new();
@@ -89,7 +89,7 @@ internal sealed class WalkerPickerPage : ContentPage
         }
         var name = NameOf(slot);
         var chosen = string.IsNullOrWhiteSpace(slot.Nickname) ? name : slot.Nickname!;
-        await Close(new WalkerPokemon(slot.Species!.Value, chosen, level, Math.Clamp(friendship, 0, 255), slot.IsShiny, slot.Form));
+        await Close(new WalkerPokemon(slot.Species!.Value, chosen, level, Math.Clamp(friendship, 0, 255), slot.IsShiny, slot.Form, slot.Box, slot.Slot));
     }
 
     private async Task Close(WalkerPokemon? pokemon)

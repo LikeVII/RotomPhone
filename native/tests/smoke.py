@@ -79,7 +79,8 @@ vol = ctypes.c_uint8()
 lib.pwa_tone(ctypes.byref(vol))
 found_mons = (ctypes.c_uint16 * 3)()
 found_items = (ctypes.c_uint16 * 3)()
-assert lib.pwa_found(found_mons, found_items) >= 0, 'the found list can be read'
+found_levels = (ctypes.c_uint8 * 3)()
+assert lib.pwa_found(found_mons, found_items, found_levels) >= 0, 'the found list can be read'
 # A paired walker without a Pokémon takes a new one by an update, not by a second pairing
 lib.pwa_virtual_update.argtypes = lib.pwa_virtual_send.argtypes
 run(12)  # the walker ignores the buttons while it plays the arrival of the returned Pokémon

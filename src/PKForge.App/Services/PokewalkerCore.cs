@@ -21,7 +21,7 @@ internal static class PokewalkerCore
     [DllImport("pokewalker")] private static extern int pwa_virtual_return(uint trainerId, byte gameVersion);
     [DllImport("pokewalker")] private static extern void pwa_virtual_cancel();
     [DllImport("pokewalker")] private static extern int pwa_virtual_result();
-    [DllImport("pokewalker")] private static extern int pwa_found([In, Out] ushort[] pokemon, [In, Out] ushort[] items);
+    [DllImport("pokewalker")] private static extern int pwa_found([In, Out] ushort[] pokemon, [In, Out] ushort[] items, [In, Out] byte[] levels);
     [DllImport("pokewalker")] private static extern int pwa_virtual_update(uint trainerId, byte version, byte[]? ui, byte[]? course, byte[]? record);
     [DllImport("pokewalker")] private static extern int pwa_registered();
     [DllImport("pokewalker")] private static extern int pwa_has_pokemon();
@@ -175,16 +175,18 @@ internal static class PokewalkerCore
         }
     }
 
-    /// <summary>The Pokémon (species) and items (item ids) the walk brought home; empty slots are left out.</summary>
-    public static (int[] Species, int[] Items) Found()
+    /// <summary>The Pokémon (species and level) and items (item ids) the walk brought home; empty slots are left out.</summary>
+    public static (int[] Species, int[] Levels, int[] Items) Found()
     {
         var mons = new ushort[3];
         var items = new ushort[3];
+        var levels = new byte[3];
         lock (Gate)
         {
-            if (!_started) return ([], []);
-            pwa_found(mons, items);
+            if (!_started) return ([], [], []);
+            pwa_found(mons, items, levels);
         }
-        return (mons.Where(m => m > 0).Select(m => (int)m).ToArray(), items.Where(i => i > 0).Select(i => (int)i).ToArray());
+        var kept = Enumerable.Range(0, 3).Where(i => mons[i] > 0).ToArray();
+        return (kept.Select(i => (int)mons[i]).ToArray(), kept.Select(i => (int)levels[i]).ToArray(), items.Where(i => i > 0).Select(i => (int)i).ToArray());
     }
 }

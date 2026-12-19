@@ -193,6 +193,14 @@ public sealed class PokewalkerPage : ContentPage
             if (choice == "Remettre à zéro")
             {
                 if (!await DisplayAlertAsync("Pokéwalker", "Tout effacer dans le Pokéwalker (appairage, Pokémon, pas) ?", "Effacer", "Annuler")) return;
+                var pending = WalkerTrip.Load();
+                var openSessions = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>();
+                if (pending is not null && pending.Matches(openSessions))
+                {
+                    var restored = pending.Complete(openSessions!.CurrentSession!, null, 0, null);
+                    if (restored.Ok) WalkerTrip.Clear();
+                    await DisplayAlertAsync("Pokéwalker", restored.Text.Length > 0 ? restored.Text : $"{pending.Name} est déjà dans sa boîte.", "OK");
+                }
                 if (!PokewalkerCore.Reset())
                     await DisplayAlertAsync("Pokéwalker", "Impossible de remettre le Pokéwalker à zéro.", "OK");
                 await SyncServiceAsync();
@@ -222,10 +230,12 @@ public sealed class PokewalkerPage : ContentPage
             var before = PokewalkerCore.TotalSteps;
             var result = await RunLinkAsync(PokewalkerCore.Paired ? 2 : 1, PokewalkerCore.Paired ? 4 : 1);
             _message = "";
+            var sessions = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>();
+            var leftBox = result == 15 && WalkerTrip.Begin(sessions, mon, before) is not null;
             if (result == 15) Preferences.Default.Set("walker_steps_at_send", (long)before);
             await DisplayAlertAsync("Pokéwalker", result switch
             {
-                15 => $"{mon.Name} est parti en balade !",
+                15 => $"{mon.Name} est parti en balade !" + (leftBox ? "\n\nIl a quitté sa boîte : enregistre ta save pour que ça compte." : ""),
                 4 => "Le Pokéwalker est déjà appairé.",
                 0 => "Rien ne s'est passé. Réessaie.",
                 _ => "La console a refusé l'envoi.",
@@ -244,17 +254,24 @@ public sealed class PokewalkerPage : ContentPage
         _sending = true;
         try
         {
+            var sessions = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ISaveSessionService>();
+            var trip = WalkerTrip.Load();
+            if (trip is not null && !trip.Matches(sessions))
+            {
+                await DisplayAlertAsync("Pokéwalker", $"{trip.Name} vient d'une autre save. Ouvre d'abord cette save, puis fais-le revenir.", "OK");
+                return false;
+            }
             _message = "Retour en cours…";
             _canvas.InvalidateSurface();
             var steps = PokewalkerCore.TotalSteps;
-            var (foundSpecies, foundItems) = PokewalkerCore.Found();
+            var found = PokewalkerCore.Found();
             PokewalkerCore.ArmReturn(TrainerId);
             var result = await RunLinkAsync(2, 2);
             _message = "";
             var walked = steps - (uint)Math.Max(0, Preferences.Default.Get("walker_steps_at_send", 0L));
             await DisplayAlertAsync("Pokéwalker", result switch
             {
-                15 => $"Ton Pokémon est de retour ! Il a fait {walked} pas pendant la balade." + FoundText(foundSpecies, foundItems),
+                15 => $"Ton Pokémon est de retour ! Il a fait {walked} pas pendant la balade." + (trip is null ? FoundText(found.Species, found.Items) : "\n\n" + HomeTrip(trip, sessions, found)),
                 0 => "Rien ne s'est passé. Réessaie.",
                 _ => "La console a refusé le retour.",
             }, "OK");
@@ -266,6 +283,15 @@ public sealed class PokewalkerPage : ContentPage
             _sending = false;
             _message = "";
         }
+    }
+
+    /// <summary>Puts the box Pokémon back with its rewards, and says what happened.</summary>
+    private static string HomeTrip(WalkerTrip trip, PKForge.Domain.ISaveSessionService? sessions, (int[] Species, int[] Levels, int[] Items) found)
+    {
+        var legalizer = IPlatformApplication.Current?.Services.GetService<PKForge.Domain.ILegalizerService>();
+        var (ok, text) = trip.Complete(sessions!.CurrentSession!, legalizer, PokewalkerCore.TotalSteps, found);
+        if (ok) WalkerTrip.Clear();
+        return text + (ok ? "\n\nEnregistre ta save pour garder les changements." : "");
     }
 
     /// <summary>"Rapporté de la balade : …" with the names of the Pokémon met and items found, or nothing when the walk found none.</summary>
