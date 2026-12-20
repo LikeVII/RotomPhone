@@ -389,15 +389,14 @@ public sealed class PokewalkerPage : ContentPage
         if (choice == "Prendre un Pokémon des boîtes")
         {
             var bank = services.GetService<IBankService>();
-            List<BankEntry> entries = bank is null ? [] : WalkerPickerPage.BankCandidates(bank);
-            if (bank is null || entries.Count == 0)
+            if (bank is null || bank.GetAll().Count == 0)
             {
-                await DisplayAlertAsync("Pokéwalker", "Les boîtes de l'app ne contiennent aucun Pokémon que le Pokéwalker sait dessiner.", "OK");
+                await DisplayAlertAsync("Pokéwalker", "Les boîtes de l'app sont vides.", "OK");
                 return null;
             }
-            var picker = new WalkerPickerPage(bank, entries);
-            await Navigation.PushModalAsync(picker);
-            return await picker.Result;
+            var boxes = new WalkerBoxesPage(bank, services.GetRequiredService<ISpriteService>());
+            await Navigation.PushAsync(boxes);
+            return await boxes.Result;
         }
         if (choice != "Ouvrir une save HGSS de l'app") return null;
 
@@ -424,16 +423,14 @@ public sealed class PokewalkerPage : ContentPage
             await DisplayAlertAsync("Pokéwalker", "Cette save n'a pas pu être ouverte.", "OK");
             return null;
         }
-        var session = sessions.CurrentSession;
-        var slots = WalkerPickerPage.Candidates(session);
-        if (session is null || slots.Count == 0)
+        if (sessions.CurrentSession is null)
         {
-            await DisplayAlertAsync("Pokéwalker", "Cette save n'a aucun Pokémon que le Pokéwalker peut porter (1 à 493).", "OK");
+            await DisplayAlertAsync("Pokéwalker", "Cette save n'a pas pu être ouverte.", "OK");
             return null;
         }
-        var slotPicker = new WalkerPickerPage(session, slots);
-        await Navigation.PushModalAsync(slotPicker);
-        return await slotPicker.Result;
+        var saveBoxes = new WalkerBoxesPage(services.GetRequiredService<IBankService>(), services.GetRequiredService<ISpriteService>(), sessions);
+        await Navigation.PushAsync(saveBoxes);
+        return await saveBoxes.Result;
     }
 
     private static readonly string[] Pictures = ["shiny/walker_background.webp", "shiny/walker_device.webp"];

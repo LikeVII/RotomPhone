@@ -51,6 +51,7 @@ internal sealed class WalkerTrip
         {
             var entry = bank.GetAll().FirstOrDefault(e => e.Id == bankId);
             if (entry is null) return null;
+            if (EntityBytes.Parse(bank.GetData(bankId), entry.Info.Format) is not { IsEgg: false }) return null;
             var bankTrip = new WalkerTrip
             {
                 DocumentId = BankDocument, Box = entry.Box, Slot = entry.Slot, Species = mon.Species, Name = mon.Name,
@@ -64,6 +65,7 @@ internal sealed class WalkerTrip
         var document = sessions?.Current?.Document.DocumentId;
         if (session is null || document is null || mon.Box < 0) return null;
         var export = session.ExportSlot(mon.Box, mon.Slot);
+        if (EntityBytes.Parse(export.Data, export.Format) is not { IsEgg: false }) return null;
         var trip = new WalkerTrip
         {
             DocumentId = document, Box = mon.Box, Slot = mon.Slot, Species = mon.Species, Name = mon.Name,

@@ -16,8 +16,8 @@ from PIL import Image, ImageSequence
 # PokeAPI identifier -> form number in the games (PKHeX). Forms not listed here are not drawn.
 ALOLA = "rattata raticate raichu sandshrew sandslash vulpix ninetales diglett dugtrio persian geodude graveler golem grimer muk exeggutor marowak".split()
 HISUI = "growlithe arcanine voltorb electrode typhlosion qwilfish sneasel samurott lilligant zorua zoroark braviary sliggoo goodra avalugg decidueye".split()
-GALAR1 = "ponyta rapidash slowpoke slowbro farfetchd weezing mr-mime articuno zapdos moltres slowking corsola zigzagoon linoone darumaka yamask stunfisk".split()
-FORMS = {"meowth-alola": 1, "meowth-galar": 2, "darmanitan-galar-standard": 2, "darmanitan-galar-zen": 3,
+GALAR1 = "ponyta rapidash slowpoke farfetchd weezing mr-mime articuno zapdos moltres slowking corsola zigzagoon linoone darumaka yamask stunfisk".split()
+FORMS = {"slowbro-galar": 2, "meowth-alola": 1, "meowth-galar": 2, "darmanitan-galar-standard": 2, "darmanitan-galar-zen": 3,
     "basculin-white-striped": 2, "dialga-origin": 1, "palkia-origin": 1, "enamorus-therian": 1,
     "tauros-paldea-combat-breed": 1, "tauros-paldea-blaze-breed": 2, "tauros-paldea-aqua-breed": 3, "wooper-paldea": 1,
     "deoxys-attack": 1, "deoxys-defense": 2, "deoxys-speed": 3, "wormadam-sandy": 1, "wormadam-trash": 2, "shaymin-sky": 1,
@@ -46,22 +46,22 @@ def bbox(a):
     ys, xs = np.where(a[..., 3] >= 128)
     return (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1) if len(xs) else None
 
-def shade(r, g, b):
-    lum = 0.299 * r + 0.587 * g + 0.114 * b
-    return 0 if lum > 205 else 1 if lum > 145 else 2 if lum > 85 else 3
-
 def values(img):
-    """RGBA PIL image -> 2D list of 0..3; transparent = 0, outline of the shape = 3."""
+    """RGBA PIL image -> 2D array of 0..3; transparent = 0, outline of the shape = 3.
+    The inside is shaded by rank, like the game's pictures (about 45% white, 25% light, 25% dark, a little black),
+    so a dark Pokémon keeps a readable inside instead of turning into a black patch."""
     a = np.array(img)
-    h, w = a.shape[:2]
     solid = a[..., 3] >= 128
     pad = np.pad(solid, 1)
     edge = solid & ~(pad[:-2, 1:-1] & pad[2:, 1:-1] & pad[1:-1, :-2] & pad[1:-1, 2:])
-    out = np.zeros((h, w), dtype=np.uint8)
-    for y in range(h):
-        for x in range(w):
-            if edge[y, x]: out[y, x] = 3
-            elif solid[y, x]: out[y, x] = shade(*a[y, x, :3])
+    inside = solid & ~edge
+    lum = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
+    out = np.zeros(solid.shape, dtype=np.uint8)
+    if inside.any():
+        t1, t2, t3 = np.quantile(lum[inside], [0.06, 0.30, 0.55])
+        shade = np.where(lum <= t1, 3, np.where(lum <= t2, 2, np.where(lum <= t3, 1, 0)))
+        out[inside] = shade[inside]
+    out[edge] = 3
     return out
 
 def pack(v):

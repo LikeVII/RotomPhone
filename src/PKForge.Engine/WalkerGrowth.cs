@@ -11,7 +11,7 @@ public static class WalkerGrowth
     public static Outcome? Apply(byte[] data, string? format, long steps)
     {
         var pk = EntityBytes.Parse(data, format);
-        if (pk is null || pk.Species == 0 || steps <= 0) return null;
+        if (pk is null || pk.Species == 0 || pk.IsEgg || steps <= 0) return null;
         var level = pk.CurrentLevel;
         var gained = 0;
         var leveled = false;
