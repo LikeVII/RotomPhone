@@ -8,7 +8,8 @@ and a big one fills the 64x48 screen (up to 12% more, the screen cuts the rest),
 Output (one slot per line of walker_extra.txt, "species form"):
   walker_extra_small.bin  n x 384  = 2 frames of 32x24 (icon: whole picture kept, 1px margin, bobs by 1px up)
   walker_extra_large.bin  n x 1536 = 2 frames of 64x48 (walking animation)
-Usage: build_walker_extra.py <sprites>/sprites/pokemon <pokeapi>/data/v2/csv/pokemon.csv <out_dir>"""
+Hand-made pixel art (extract_pixel_sheet.py output, map.json) is used first when a (species, form) has one; PokeAPI sprites fill the gaps.
+Usage: build_walker_extra.py <sprites>/sprites/pokemon <pokeapi>/data/v2/csv/pokemon.csv <out_dir> [<pixel_dir>]"""
 import csv, os, sys
 import numpy as np
 from PIL import Image, ImageSequence
@@ -78,12 +79,16 @@ def pack(v):
     return bytes(out)
 
 def place(frame, box, k, w, h, dy=0):
-    """Crops, scales by k (box filter down, nearest up), bottom-centres on a w x h sheet; whatever leaves the sheet is cut."""
+    """Crops, scales by k (box filter down, nearest up), centres it on a w x h sheet. Bottom-aligned, but a picture taller than the
+    sheet keeps its top (the head and chest, as in the game's own pictures of big Pokémon) and loses its lower part."""
     im = Image.fromarray(frame).crop(box)
+    return compose(im, k, w, h, dy)
+
+def compose(im, k, w, h, dy=0):
     nw, nh = max(1, round(im.width * k)), max(1, round(im.height * k))
     im = im.resize((nw, nh), Image.NEAREST if k >= 1 else Image.BOX)
     sheet = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    sheet.paste(im, ((w - nw) // 2, h - nh + dy))
+    sheet.paste(im, ((w - nw) // 2, (0 if nh > h else h - nh) + dy))
     return sheet
 
 def large_and_icon(base, icon_path, pid):
@@ -94,8 +99,7 @@ def large_and_icon(base, icon_path, pid):
     boxes = [b for b in (bbox(first), bbox(second) if second is not None else None) if b]
     box = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
     bw, bh = box[2] - box[0], box[3] - box[1]
-    fit = min(64 / bw, 48 / bh)
-    k = min(0.8, fit * 1.12)   # small ones keep their size, big ones fill the screen and may be cut a little
+    k = min(0.8, 64 / bw)   # small ones keep their size; a big one gets the width of the screen and loses its lower part
     f1 = place(first, box, k, 64, 48)
     f2 = place(second, box, k, 64, 48) if second is not None else place(first, box, k, 64, 48, dy=-1)
     large = pack(values(f1)) + pack(values(f2))
@@ -103,15 +107,57 @@ def large_and_icon(base, icon_path, pid):
         ic = Image.open(icon_path).convert("RGBA")
         pose = ic.resize((30, 22), Image.BOX)           # the whole 40x30 picture at 0.75: its own margins stay
     else:
-        pose = place(first, box, min(k, 28 / bw, 20 / bh), 30, 22)   # drawn from the big picture, never touching the edge
+        pose = place(first, box, min(28 / bw, 20 / bh), 30, 22)   # drawn from the big picture, never touching the edge
     a = Image.new("RGBA", (32, 24), (0, 0, 0, 0)); a.paste(pose, (1, 1))
     b = Image.new("RGBA", (32, 24), (0, 0, 0, 0)); b.paste(pose, (1, 0))
     small = pack(values(a)) + pack(values(b))
     return small, large
 
+PIXEL = {}   # "species:form" -> RGBA image of the hand-made pixel art
+RATIO = 1.0  # pixel-art picture size / PokeAPI animated sprite size
+
+def crop_solid(img):
+    box = img.getchannel("A").point(lambda a: 255 if a >= 128 else 0).getbbox()
+    return img.crop(box)
+
+def solid_ratio(img):
+    a = np.array(img)[..., 3] >= 128
+    ys, xs = np.where(a)
+    return a.sum() / ((xs.max() - xs.min() + 1) * (ys.max() - ys.min() + 1)) if len(xs) else 0
+
+def from_pixel(img):
+    """Walker pictures from one still pixel-art picture: the big one (second frame breathes) and the icon."""
+    img = crop_solid(img)
+    bw, bh = img.width / RATIO, img.height / RATIO
+    k = min(0.8, 64 / bw) / RATIO
+    f1 = compose(img, k, 64, 48)
+    squashed = img.resize((img.width, max(1, round(img.height * 0.94))), Image.NEAREST)
+    f2 = compose(squashed, k, 64, 48)
+    large = pack(values(f1)) + pack(values(f2))
+    ik = min(30 / img.width, 22 / img.height)
+    pose = compose(img, ik, 30, 22)
+    a = Image.new("RGBA", (32, 24), (0, 0, 0, 0)); a.paste(pose, (1, 1))
+    b = Image.new("RGBA", (32, 24), (0, 0, 0, 0)); b.paste(pose, (1, 0))
+    return pack(values(a)) + pack(values(b)), large
+
 def main():
+    global RATIO
     base, table, out = sys.argv[1:4]
     rows = list(csv.DictReader(open(table)))
+    if len(sys.argv) > 4:
+        import json
+        pix = sys.argv[4]
+        for key, file in json.load(open(os.path.join(pix, "map.json"))).items():
+            PIXEL[key] = Image.open(os.path.join(pix, file)).convert("RGBA")
+        # the pixel art is smaller than the animated sprites: measure by how much on the generation 5 Pokémon that have both
+        ratios = []
+        for sp in range(494, 650):
+            gif = os.path.join(base, "other/showdown", f"{sp}.gif")
+            if f"{sp}:0" in PIXEL and os.path.exists(gif):
+                g = bbox(frames_of(gif)[0])
+                if g: ratios.append(crop_solid(PIXEL[f"{sp}:0"]).width / (g[2] - g[0]))
+        RATIO = float(np.median(ratios)) if ratios else 1.0
+        print("pixel art / animated sprite size:", round(RATIO, 3), "from", len(ratios), "Pokémon")
     wanted = []
     for r in rows:
         i, ident, sp = int(r["id"]), r["identifier"], int(r["species_id"])
@@ -119,7 +165,15 @@ def main():
         if i == sp and sp > 493: wanted.append((i, sp, 0))
         elif i > 10000 and ident in FORMS: wanted.append((i, sp, FORMS[ident]))
     small, large, lines = bytearray(), bytearray(), []
+    used = 0
     for pid, sp, form in wanted:
+        if f"{sp}:{form}" in PIXEL and solid_ratio(PIXEL[f"{sp}:{form}"]) < 0.24:
+            print("pixel art looks hollow (white body lost to the background), using the animated sprite:", sp, form)
+        elif f"{sp}:{form}" in PIXEL:
+            s, l = from_pixel(PIXEL[f"{sp}:{form}"])
+            small += s; large += l; lines.append(f"{sp} {form}")
+            used += 1
+            continue
         try:
             s, l = large_and_icon(base, os.path.join(base, "versions/generation-vii/icons", f"{pid}.png"), pid)
         except (FileNotFoundError, ValueError) as e:
@@ -129,6 +183,6 @@ def main():
     open(os.path.join(out, "walker_extra_small.bin"), "wb").write(small)
     open(os.path.join(out, "walker_extra_large.bin"), "wb").write(large)
     open(os.path.join(out, "walker_extra.txt"), "w").write("\n".join(lines) + "\n")
-    print(len(lines), "pictures")
+    print(len(lines), "pictures,", used, "from pixel art")
 
 main()
