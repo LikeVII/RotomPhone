@@ -68,27 +68,54 @@ internal static class WalkerArt
     /// <summary>The screen graphics the console sends (digits, icons, menus, messages), from the game, built by native/tools/build_walker_ui.py.</summary>
     public static Task<byte[]?> LoadUiAsync() => ReadSlice("shiny/walker_ui.bin", 0, UiBytes);
 
-    public const int Gen5First = 494, Gen5Last = 649;
+    // The pictures not in the game's own tables (generation 5 to 9 and alternate forms): one slot per line of walker_extra.txt ("species form").
+    private static Dictionary<(int Species, int Form), int>? _extra;
 
-    /// <summary>The generation 5 species drawn so far (native/tools/build_walker_gen5.py): Victini, Snivy, Tepig, Oshawott, Patrat, Pidove, Woobat, Timburr.</summary>
-    private static readonly HashSet<int> Gen5Ready = [494, 495, 498, 501, 504, 519, 527, 532];
-
-    /// <summary>A species the walker has pictures for: generations 1 to 4 from the game, plus the generation 5 ones drawn so far.</summary>
-    public static bool Supported(int species) => species is >= 1 and <= 493 || Gen5Ready.Contains(species);
-
-    /// <summary>The game's own pictures of a species for the walker: two small frames (32x24) and two large ones (64x48), already in the walker's format.</summary>
-    public static async Task<(byte[] Small, byte[] Large)?> LoadSpritesAsync(int species)
+    /// <summary>Reads the list of extra pictures; call it before <see cref="Supported"/>.</summary>
+    public static async Task WarmAsync()
     {
-        if (species is >= Gen5First and <= Gen5Last)
+        if (_extra is not null) return;
+        var map = new Dictionary<(int, int), int>();
+        try
         {
-            if (!Gen5Ready.Contains(species)) return null;
-            var small5 = await ReadSlice("shiny/walker_gen5_small.bin", (species - Gen5First) * 384L, 384);
-            var large5 = await ReadSlice("shiny/walker_gen5_large.bin", (species - Gen5First) * 1536L, 1536);
-            return small5 is null || large5 is null ? null : (small5, large5);
+            await using var stream = await FileSystem.OpenAppPackageFileAsync("shiny/walker_extra.txt");
+            using var reader = new StreamReader(stream);
+            var index = 0;
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 2 && int.TryParse(parts[0], out var sp) && int.TryParse(parts[1], out var form)) map[(sp, form)] = index++;
+            }
         }
-        if (species is < 1 or > 493) return null;
-        var small = await ReadSlice("shiny/walker_small.bin", species * 384L, 384);
-        var large = await ReadSlice("shiny/walker_large.bin", (species - 1) * 1536L, 1536);
+        catch (Exception e)
+        {
+            AppLog.Warn("pokewalker", $"Liste des images: {e.Message}");
+        }
+        _extra = map;
+    }
+
+    /// <summary>A species the walker has pictures for: the game's own 493, and the extra ones.</summary>
+    public static bool Supported(int species) => species is >= 1 and <= 493 || (_extra?.ContainsKey((species, 0)) ?? false);
+
+    /// <summary>The game's own pictures of a species for the walker: two small frames (32x24) and two large ones (64x48), already in the walker's format.
+    /// An alternate form (Alola, Galar, Rotom Heat...) has its own pictures when drawn, else the plain form's.</summary>
+    public static async Task<(byte[] Small, byte[] Large)?> LoadSpritesAsync(int species, int form = 0)
+    {
+        await WarmAsync();
+        if (form > 0 && _extra!.TryGetValue((species, form), out var formSlot)) return await ExtraAsync(formSlot);
+        if (species is >= 1 and <= 493)
+        {
+            var small = await ReadSlice("shiny/walker_small.bin", species * 384L, 384);
+            var large = await ReadSlice("shiny/walker_large.bin", (species - 1) * 1536L, 1536);
+            return small is null || large is null ? null : (small, large);
+        }
+        return _extra!.TryGetValue((species, 0), out var slot) ? await ExtraAsync(slot) : null;
+    }
+
+    private static async Task<(byte[] Small, byte[] Large)?> ExtraAsync(int slot)
+    {
+        var small = await ReadSlice("shiny/walker_extra_small.bin", slot * 384L, 384);
+        var large = await ReadSlice("shiny/walker_extra_large.bin", slot * 1536L, 1536);
         return small is null || large is null ? null : (small, large);
     }
 
@@ -160,7 +187,7 @@ internal static class WalkerArt
     public static async Task<byte[]> BuildRouteCourseAsync(WalkerPokemon mon, WalkerRoutes.Route route, int routeNumber, Random random)
     {
         await PixelFont.WarmAsync();
-        var sprites = await LoadSpritesAsync(mon.Species);
+        var sprites = await LoadSpritesAsync(mon.Species, mon.Form);
         var background = await LoadBackgroundAsync(route.Background);
         var name = mon.Name.Length > 10 ? mon.Name[..10] : mon.Name;
         var course = BuildCourse(mon.Species, 0, 0, mon.Shiny, mon.Level, mon.Friendship, name, Ascii(route.Name), sprites?.Small, sprites?.Large, background);

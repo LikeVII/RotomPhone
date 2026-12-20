@@ -39,25 +39,23 @@ public sealed class PokewalkerPage : ContentPage
         bar.Tap(95, 20, 120, 120, () => _ = SendPokemonAsync());
         bar.Tap(440, 0, 200, 157, async () => await Navigation.PopAsync());
 
-        _bagButton.Clicked += async (_, _) =>
+        _bagLabel = bar.Text("Sac", 730, 50, 240, 60, 40, true);
+        _bagLabel.TextColor = Colors.White;
+        bar.Tap(730, 20, 260, 120, async () =>
         {
             var page = new WalkerBagPage();
             page.Disappearing += (_, _) => ShowBagCount();
             await Navigation.PushModalAsync(page);
-        };
-        Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { _canvas, bar, _bagButton } };
+        });
+        Content = new Grid { SafeAreaEdges = SafeAreaEdges.None, Children = { _canvas, bar } };
     }
 
-    private readonly Button _bagButton = new()
-    {
-        Text = "Sac", BackgroundColor = Color.FromArgb("#CC1D1E1B"), TextColor = Colors.White, CornerRadius = 20,
-        HorizontalOptions = LayoutOptions.End, VerticalOptions = LayoutOptions.Start, Margin = new Thickness(0, 56, 16, 0), Padding = new Thickness(22, 0),
-    };
+    private Label _bagLabel = new();
 
     private void ShowBagCount()
     {
         var count = WalkerBag.Load().Count;
-        _bagButton.Text = count > 0 ? $"Sac ({count})" : "Sac";
+        _bagLabel.Text = count > 0 ? $"Sac ({count})" : "Sac";
     }
 
     protected override async void OnAppearing()
@@ -385,6 +383,7 @@ public sealed class PokewalkerPage : ContentPage
     /// <summary>The "+" asks where the walker's Pokémon comes from: the app's own boxes, or one of the HeartGold/SoulSilver saves kept by the app.</summary>
     private async Task<WalkerPokemon?> ChoosePokemonAsync()
     {
+        await WalkerArt.WarmAsync();
         var services = IPlatformApplication.Current!.Services;
         var choice = await DisplayActionSheetAsync("D'où part le Pokémon ?", "Annuler", null, "Prendre un Pokémon des boîtes", "Ouvrir une save HGSS de l'app");
         if (choice == "Prendre un Pokémon des boîtes")
