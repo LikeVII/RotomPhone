@@ -68,12 +68,70 @@ internal static class WalkerArt
     /// <summary>The screen graphics the console sends (digits, icons, menus, messages), from the game, built by native/tools/build_walker_ui.py.</summary>
     public static Task<byte[]?> LoadUiAsync() => ReadSlice("shiny/walker_ui.bin", 0, UiBytes);
 
-    /// <summary>The game's own pictures of a species for the walker: two small frames (32x24) and two large ones (64x48), already in the walker's format.</summary>
-    public static async Task<(byte[] Small, byte[] Large)?> LoadSpritesAsync(int species)
+    // The pictures not in the game's own tables (generation 5 to 9 and alternate forms): one slot per line of walker_extra.txt ("species form").
+    private static Dictionary<(int Species, int Form), int>? _extra;
+
+    /// <summary>Reads the list of extra pictures; call it before <see cref="Supported"/>.</summary>
+    public static async Task WarmAsync()
     {
-        if (species is < 1 or > 493) return null;
-        var small = await ReadSlice("shiny/walker_small.bin", species * 384L, 384);
-        var large = await ReadSlice("shiny/walker_large.bin", (species - 1) * 1536L, 1536);
+        if (_extra is not null) return;
+        var map = new Dictionary<(int, int), int>();
+        try
+        {
+            await using var stream = await FileSystem.OpenAppPackageFileAsync("shiny/walker_extra.txt");
+            using var reader = new StreamReader(stream);
+            var index = 0;
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 2 && int.TryParse(parts[0], out var sp) && int.TryParse(parts[1], out var form)) map[(sp, form)] = index++;
+            }
+        }
+        catch (Exception e)
+        {
+            AppLog.Warn("pokewalker", $"Liste des images: {e.Message}");
+        }
+        _extra = map;
+    }
+
+    /// <summary>A species the walker has pictures for: the game's own 493, and the extra ones.</summary>
+    public static bool Supported(int species) => species is >= 1 and <= 493 || (_extra?.ContainsKey((species, 0)) ?? false);
+
+    // Pokémon that stay in a transformed state in a box: Mega Evolutions, Primal Reversions. Species -> the forms that are one.
+    private static readonly Dictionary<int, int[]> Transformed = new()
+    {
+        [3] = [1], [6] = [1, 2], [9] = [1], [15] = [1], [18] = [1], [65] = [1], [80] = [1], [94] = [1], [115] = [1], [127] = [1], [130] = [1],
+        [142] = [1], [150] = [1, 2], [181] = [1], [208] = [1], [212] = [1], [214] = [1], [229] = [1], [248] = [1], [254] = [1], [257] = [1],
+        [260] = [1], [282] = [1], [302] = [1], [303] = [1], [306] = [1], [308] = [1], [310] = [1], [319] = [1], [323] = [1], [334] = [1],
+        [354] = [1], [359] = [1], [362] = [1], [373] = [1], [376] = [1], [380] = [1], [381] = [1], [382] = [1], [383] = [1], [384] = [1],
+        [428] = [1], [445] = [1], [448] = [1], [460] = [1], [475] = [1], [531] = [1], [719] = [1],
+    };
+
+    /// <summary>A Pokémon still in a Mega, Primal or Gigantamax-only state (it cannot walk).</summary>
+    public static bool IsTransformed(int species, int form) => Transformed.TryGetValue(species, out var forms) && forms.Contains(form);
+
+    /// <summary>Who can leave with the walker: a hatched Pokémon with pictures, not in a Mega or Primal state.</summary>
+    public static bool CanWalk(int species, int form, bool isEgg) => !isEgg && Supported(species) && !IsTransformed(species, form);
+
+    /// <summary>The game's own pictures of a species for the walker: two small frames (32x24) and two large ones (64x48), already in the walker's format.
+    /// An alternate form (Alola, Galar, Rotom Heat...) has its own pictures when drawn, else the plain form's.</summary>
+    public static async Task<(byte[] Small, byte[] Large)?> LoadSpritesAsync(int species, int form = 0)
+    {
+        await WarmAsync();
+        if (form > 0 && _extra!.TryGetValue((species, form), out var formSlot)) return await ExtraAsync(formSlot);
+        if (species is >= 1 and <= 493)
+        {
+            var small = await ReadSlice("shiny/walker_small.bin", species * 384L, 384);
+            var large = await ReadSlice("shiny/walker_large.bin", (species - 1) * 1536L, 1536);
+            return small is null || large is null ? null : (small, large);
+        }
+        return _extra!.TryGetValue((species, 0), out var slot) ? await ExtraAsync(slot) : null;
+    }
+
+    private static async Task<(byte[] Small, byte[] Large)?> ExtraAsync(int slot)
+    {
+        var small = await ReadSlice("shiny/walker_extra_small.bin", slot * 384L, 384);
+        var large = await ReadSlice("shiny/walker_extra_large.bin", slot * 1536L, 1536);
         return small is null || large is null ? null : (small, large);
     }
 
@@ -145,7 +203,7 @@ internal static class WalkerArt
     public static async Task<byte[]> BuildRouteCourseAsync(WalkerPokemon mon, WalkerRoutes.Route route, int routeNumber, Random random)
     {
         await PixelFont.WarmAsync();
-        var sprites = await LoadSpritesAsync(mon.Species);
+        var sprites = await LoadSpritesAsync(mon.Species, mon.Form);
         var background = await LoadBackgroundAsync(route.Background);
         var name = mon.Name.Length > 10 ? mon.Name[..10] : mon.Name;
         var course = BuildCourse(mon.Species, 0, 0, mon.Shiny, mon.Level, mon.Friendship, name, Ascii(route.Name), sprites?.Small, sprites?.Large, background);

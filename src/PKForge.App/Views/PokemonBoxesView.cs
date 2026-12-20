@@ -115,17 +115,41 @@ public sealed class PokemonBoxesView : SKCanvasView
     /// <summary>Save mode: the name of a box was tapped (-1 is the team).</summary>
     public Action<int>? SaveBoxTapped { get; set; }
 
+    private readonly HashSet<Guid> _eggs = [];
+
+    /// <summary>The id the view gives to a Pokémon of a save (save mode).</summary>
+    public static Guid SaveCellId(int box, int slot) => new(box + 2, (short)slot, 0, new byte[8]);
+
+    /// <summary>An egg, drawn as one (the species picture would give away nothing about it being an egg).</summary>
+    private static void DrawEgg(SKCanvas canvas, SKRect box, bool black)
+    {
+        var w = box.Width * 0.5f;
+        var h = box.Height * 0.64f;
+        var rect = new SKRect(box.MidX - w / 2f, box.MidY - h / 2f + box.Height * 0.04f, box.MidX + w / 2f, box.MidY + h / 2f + box.Height * 0.04f);
+        using var fill = new SKPaint { Color = black ? SKColors.Black : SKColor.Parse("#FBF3D6"), IsAntialias = true };
+        using var edge = new SKPaint { Color = black ? SKColors.Black : SKColor.Parse("#7A6C45"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4f };
+        canvas.DrawOval(rect, fill);
+        canvas.DrawOval(rect, edge);
+        if (black) return;
+        using var spot = new SKPaint { Color = SKColor.Parse("#8CC9A0"), IsAntialias = true };
+        canvas.DrawCircle(rect.Left + w * 0.32f, rect.Top + h * 0.38f, w * 0.1f, spot);
+        canvas.DrawCircle(rect.Left + w * 0.66f, rect.Top + h * 0.55f, w * 0.13f, spot);
+        canvas.DrawCircle(rect.Left + w * 0.38f, rect.Top + h * 0.72f, w * 0.08f, spot);
+    }
+
     /// <summary>Shows a game save instead of the Bank: nothing can be moved, only tapped to be cloned.</summary>
     public void SetSave(IReadOnlyList<SlotSummary> slots, int generation, string source)
     {
         _saveMode = true;
         _cells.Clear();
+        _eggs.Clear();
         var boxes = 0;
         foreach (var slot in slots)
         {
             if (slot.Box >= 0) boxes = Math.Max(boxes, slot.Box + 1);
             if (slot.Species is not > 0) continue;
-            var id = new Guid(slot.Box + 2, (short)slot.Slot, 0, new byte[8]);
+            var id = SaveCellId(slot.Box, slot.Slot);
+            if (slot.IsEgg) _eggs.Add(id);
             var info = new BankEntryInfo(slot.Species.Value, slot.Form, slot.IsShiny, slot.Nickname ?? "", 0, generation, source, null,
                 slot.HeldItem > 0 ? slot.HeldItem : null, slot.Traits);
             _cells[(slot.Box, slot.Slot)] = new BankEntry(id, slot.Box, slot.Slot, info, DateTimeOffset.UtcNow);
@@ -575,8 +599,10 @@ public sealed class PokemonBoxesView : SKCanvasView
                 if (!_cells.TryGetValue((box, slot), out var entry)) continue;
                 if (_carried is not null && _carried.Id == entry.Id) continue;
                 var cell = CellRect(box, slot);
-                var icon = ThumbFor(_big, entry, ref budget);
+                var egg = _eggs.Contains(entry.Id);
+                var icon = egg ? null : ThumbFor(_big, entry, ref budget);
                 var hit = _matches is null || _matches.Contains(entry.Id);
+                if (egg) DrawEgg(canvas, new SKRect(cell.Left - 3f, cell.Top - 3f, cell.Left - 3f + IconSize, cell.Top - 3f + IconSize), !hit);
                 if (icon is not null)
                 {
                     var iconRect = new SKRect(cell.Left - 3f, cell.Top - 3f, cell.Left - 3f + IconSize, cell.Top - 3f + IconSize);
@@ -793,13 +819,19 @@ public sealed class PokemonBoxesView : SKCanvasView
                 for (var slot = 0; slot < Columns * Rows && !_picker; slot++)
                 {
                     if (!_cells.TryGetValue((box, slot), out var entry)) continue;
-                    var icon = ThumbFor(_tiny, entry, ref budget);
-                    if (icon is null) continue;
+                    var tinyEgg = _eggs.Contains(entry.Id);
+                    var icon = tinyEgg ? null : ThumbFor(_tiny, entry, ref budget);
+                    if (icon is null && !tinyEgg) continue;
                     var x = r.Left + slot % Columns * CellW * scale;
                     var y = r.Top + (GridTop + slot / Columns * CellH) * scale;
                     var dest = new SKRect(x - 1f, y - 1f, x - 1f + IconSize * scale, y - 1f + IconSize * scale);
-                    if (_matches is null || _matches.Contains(entry.Id)) canvas.DrawImage(icon, dest, Smooth);
-                    else canvas.DrawImage(icon, dest, Smooth, BlackPaint);
+                    if (tinyEgg)
+                    {
+                        DrawEgg(canvas, dest, _matches is not null && !_matches.Contains(entry.Id));
+                        continue;
+                    }
+                    if (_matches is null || _matches.Contains(entry.Id)) canvas.DrawImage(icon!, dest, Smooth);
+                    else canvas.DrawImage(icon!, dest, Smooth, BlackPaint);
                 }
                 if (_picker) continue;
                 var label = BoxName(box);
@@ -852,10 +884,18 @@ public sealed class PokemonBoxesView : SKCanvasView
         for (var slot = 0; slot < 6; slot++)
         {
             if (!_cells.TryGetValue((-1, slot), out var entry)) continue;
+            var x = FrameLeft + slot * CellW;
+            var partyRect = new SKRect(x - 3f, top + 87f, x - 3f + IconSize, top + 87f + IconSize);
+            var partyHit = _matches is null || _matches.Contains(entry.Id);
+            if (_eggs.Contains(entry.Id))
+            {
+                DrawEgg(canvas, partyRect, !partyHit);
+                continue;
+            }
             var icon = ThumbFor(_big, entry, ref budget);
             if (icon is null) continue;
-            var x = FrameLeft + slot * CellW;
-            canvas.DrawImage(icon, new SKRect(x - 3f, top + 87f, x - 3f + IconSize, top + 87f + IconSize), Smooth);
+            if (partyHit) canvas.DrawImage(icon, partyRect, Smooth);
+            else canvas.DrawImage(icon, partyRect, Smooth, BlackPaint);
         }
     }
 
