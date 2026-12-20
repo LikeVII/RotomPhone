@@ -393,7 +393,7 @@ public sealed class PokewalkerPage : ContentPage
             List<BankEntry> entries = bank is null ? [] : WalkerPickerPage.BankCandidates(bank);
             if (bank is null || entries.Count == 0)
             {
-                await DisplayAlertAsync("Pokéwalker", "Les boîtes de l'app ne contiennent aucun Pokémon des 4 premières générations.", "OK");
+                await DisplayAlertAsync("Pokéwalker", "Les boîtes de l'app ne contiennent aucun Pokémon que le Pokéwalker sait dessiner.", "OK");
                 return null;
             }
             var picker = new WalkerPickerPage(bank, entries);

@@ -15,13 +15,13 @@ internal sealed class WalkerPickerPage : ContentPage
 
     public Task<WalkerPokemon?> Result => _result.Task;
 
-    /// <summary>The Pokémon the Pokéwalker can carry (species 1 to 493, no eggs) of the open save; empty when no save is open.</summary>
+    /// <summary>The Pokémon the Pokéwalker can carry (species with pictures, no eggs) of the open save; empty when no save is open.</summary>
     public static List<SlotSummary> Candidates(ISaveEngineSession? session) =>
-        session?.Snapshot.Slots.Where(s => s.Species is >= 1 and <= 493 && !s.IsEgg).ToList() ?? [];
+        session?.Snapshot.Slots.Where(s => s.Species is { } sp && WalkerArt.Supported(sp) && !s.IsEgg).ToList() ?? [];
 
     /// <summary>The Pokémon of the app's own boxes (the bank), gen 1-4 species only.</summary>
     public static List<BankEntry> BankCandidates(IBankService bank) =>
-        bank.GetAll().Where(e => e.Info.Species is >= 1 and <= 493).OrderBy(e => e.Box).ThenBy(e => e.Slot).ToList();
+        bank.GetAll().Where(e => WalkerArt.Supported(e.Info.Species)).OrderBy(e => e.Box).ThenBy(e => e.Slot).ToList();
 
     public WalkerPickerPage(IBankService bank, List<BankEntry> entries)
     {

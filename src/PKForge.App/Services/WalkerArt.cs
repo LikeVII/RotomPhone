@@ -68,9 +68,24 @@ internal static class WalkerArt
     /// <summary>The screen graphics the console sends (digits, icons, menus, messages), from the game, built by native/tools/build_walker_ui.py.</summary>
     public static Task<byte[]?> LoadUiAsync() => ReadSlice("shiny/walker_ui.bin", 0, UiBytes);
 
+    public const int Gen5First = 494, Gen5Last = 649;
+
+    /// <summary>The generation 5 species drawn so far (native/tools/build_walker_gen5.py): Victini, Snivy, Tepig, Oshawott, Patrat, Pidove, Woobat, Timburr.</summary>
+    private static readonly HashSet<int> Gen5Ready = [494, 495, 498, 501, 504, 519, 527, 532];
+
+    /// <summary>A species the walker has pictures for: generations 1 to 4 from the game, plus the generation 5 ones drawn so far.</summary>
+    public static bool Supported(int species) => species is >= 1 and <= 493 || Gen5Ready.Contains(species);
+
     /// <summary>The game's own pictures of a species for the walker: two small frames (32x24) and two large ones (64x48), already in the walker's format.</summary>
     public static async Task<(byte[] Small, byte[] Large)?> LoadSpritesAsync(int species)
     {
+        if (species is >= Gen5First and <= Gen5Last)
+        {
+            if (!Gen5Ready.Contains(species)) return null;
+            var small5 = await ReadSlice("shiny/walker_gen5_small.bin", (species - Gen5First) * 384L, 384);
+            var large5 = await ReadSlice("shiny/walker_gen5_large.bin", (species - Gen5First) * 1536L, 1536);
+            return small5 is null || large5 is null ? null : (small5, large5);
+        }
         if (species is < 1 or > 493) return null;
         var small = await ReadSlice("shiny/walker_small.bin", species * 384L, 384);
         var large = await ReadSlice("shiny/walker_large.bin", (species - 1) * 1536L, 1536);
