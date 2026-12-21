@@ -206,7 +206,7 @@ public sealed class AutoCounterService : Service
 
     private int RotationDegrees()
     {
-        var display = (GetSystemService(WindowService) as IWindowManager)?.DefaultDisplay;
+        var display = GetSystemService(WindowService)?.JavaCast<IWindowManager>()?.DefaultDisplay;
         var turned = display?.Rotation switch { SurfaceOrientation.Rotation90 => 90, SurfaceOrientation.Rotation180 => 180, SurfaceOrientation.Rotation270 => 270, _ => 0 };
         return (_sensorRotation - turned + 360) % 360;
     }
@@ -303,7 +303,7 @@ public sealed class AutoCounterService : Service
         }
         try
         {
-            _windows = GetSystemService(WindowService) as IWindowManager;
+            _windows = GetSystemService(WindowService)?.JavaCast<IWindowManager>() ?? throw new InvalidOperationException("Pas de gestionnaire de fenêtres.");
             _floating = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             _floating.SetGravity(GravityFlags.Center);
             _floatingParams = new WindowManagerLayoutParams(
