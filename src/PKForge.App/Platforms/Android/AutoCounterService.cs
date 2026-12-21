@@ -229,13 +229,21 @@ public sealed class AutoCounterService : Service
             owner._busy = false;
         }
 
+        // The binding hides Text.getText() behind a name that clashes with the class, so it is called directly.
+        private static string TextOf(Java.Lang.Object text)
+        {
+            var method = JNIEnv.GetMethodID(text.Class.Handle, "getText", "()Ljava/lang/String;");
+            var value = JNIEnv.CallObjectMethod(text.Handle, method);
+            return JNIEnv.GetString(value, JniHandleOwnership.TransferLocalRef) ?? "";
+        }
+
         public void OnSuccess(Java.Lang.Object? result)
         {
             try
             {
                 if (result is Xamarin.Google.MLKit.Vision.Text.Text text)
                 {
-                    var counted = AutoCounter.Read(text.TextValue ?? "");
+                    var counted = AutoCounter.Read(TextOf(text));
                     if (counted) owner._main?.Post(owner.Flash);
                 }
             }
