@@ -95,12 +95,7 @@ public sealed class AutoCounterService : Service
     {
         IsRunning = false;
         AutoCounter.Counted -= OnCounted;
-        try { _session?.Close(); } catch (Exception) { /* already closed */ }
-        try { _device?.Close(); } catch (Exception) { /* already closed */ }
-        try { _reader?.Close(); } catch (Exception) { /* already closed */ }
-        _session = null;
-        _device = null;
-        _reader = null;
+        CloseCamera();
         try { _recognizer?.Close(); } catch (Exception) { /* already closed */ }
         _recognizer = null;
         _thread?.QuitSafely();
@@ -135,11 +130,34 @@ public sealed class AutoCounterService : Service
         }
     }
 
+    private bool _retryPending;
+
+    /// <summary>The camera was refused or cut: say so in the floating window and try again shortly (the service stays up).</summary>
     private void Fail(string message)
     {
         Problem = message;
         AppLog.Warn("autocounter", message);
-        _main?.Post(() => StopSelf());
+        _main?.Post(UpdateFloating);
+        if (_retryPending || !IsRunning) return;
+        _retryPending = true;
+        _main?.PostDelayed(() =>
+        {
+            _retryPending = false;
+            if (!IsRunning) return;
+            CloseCamera();
+            OpenCamera();
+        }, 2000);
+    }
+
+    private void CloseCamera()
+    {
+        try { _session?.Close(); } catch (Exception) { /* already closed */ }
+        try { _device?.Close(); } catch (Exception) { /* already closed */ }
+        try { _reader?.Close(); } catch (Exception) { /* already closed */ }
+        _session = null;
+        _device = null;
+        _reader = null;
+        _busy = false;
     }
 
     private sealed class DeviceCallback(AutoCounterService owner) : CameraDevice.StateCallback
@@ -165,6 +183,8 @@ public sealed class AutoCounterService : Service
         public override void OnConfigured(CameraCaptureSession session)
         {
             owner._session = session;
+            Problem = null;
+            owner._main?.Post(owner.UpdateFloating);
             try
             {
                 var request = owner._device!.CreateCaptureRequest(CameraTemplate.Preview)!;
@@ -362,7 +382,7 @@ public sealed class AutoCounterService : Service
     {
         var hunt = AutoCounter.Hunt;
         if (_countView is not null) _countView.Text = (hunt?.Encounters ?? 0).ToString();
-        if (_nameView is not null) _nameView.Text = hunt?.Name ?? "";
+        if (_nameView is not null) _nameView.Text = Problem is null ? hunt?.Name ?? "" : "⚠ caméra occupée…";
         if (GetSystemService(NotificationService) is NotificationManager manager) manager.Notify(NotificationId, Build());
     }
 

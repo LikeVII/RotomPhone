@@ -1,5 +1,3 @@
-using CommunityToolkit.Maui.Core;
-using CommunityToolkit.Maui.Views;
 using PKForge.App.Services;
 using PKForge.Domain;
 
@@ -13,7 +11,6 @@ namespace PKForge.App.Views;
 public sealed class AutoCounterPage : ContentPage
 {
     private readonly ShinyStore _store;
-    private readonly CameraView _camera = new() { HeightRequest = 220, HorizontalOptions = LayoutOptions.Fill };
     private readonly Button _huntButton = Pill("");
     private readonly VerticalStackLayout _keywordList = new() { Spacing = 6 };
     private readonly Entry _entry = new() { Placeholder = "Un mot ou une phrase de l'écran", TextColor = Colors.White, PlaceholderColor = ShinyUi.Muted, FontFamily = ShinyUi.FontName };
@@ -22,7 +19,6 @@ public sealed class AutoCounterPage : ContentPage
     private readonly Label _count = ShinyUi.Txt("", 40, Colors.White, bold: true, align: TextAlignment.Center);
     private readonly Button _go = Pill("");
     private IDispatcherTimer? _timer;
-    private bool _preview;
 
     public AutoCounterPage(ShinyStore store)
     {
@@ -62,7 +58,6 @@ public sealed class AutoCounterPage : ContentPage
                     _keywordList,
                     keywordRow,
                     example,
-                    new Border { StrokeThickness = 0, BackgroundColor = Colors.Black, Content = _camera, HeightRequest = 220 },
                     _count,
                     _go,
                     _status,
@@ -88,7 +83,6 @@ public sealed class AutoCounterPage : ContentPage
         _go.Text = running ? "Arrêter" : "Démarrer";
         _go.BackgroundColor = running ? ShinyUi.Danger : ShinyUi.Accent;
         _count.Text = (Hunt?.Encounters ?? 0).ToString();
-        _camera.IsVisible = !running;
         _read.Text = running && AutoCounter.LastText.Length > 0 ? "Lu à l'écran : " + AutoCounter.LastText.Replace('\n', ' ') : "";
         _status.Text = running ? (AutoCounterService.Problem ?? "En marche. Tu peux fermer l'app : la fenêtre flottante garde le compte.") : (AutoCounterService.Problem ?? "");
     }
@@ -146,7 +140,6 @@ public sealed class AutoCounterPage : ContentPage
             AutoCounterService.End(context);
             await Task.Delay(300);
             RefreshState();
-            await StartPreviewAsync();
             return;
         }
         if (Hunt is null || AutoCounterSettings.KeywordsOf(Hunt.Id).Count == 0)
@@ -171,41 +164,12 @@ public sealed class AutoCounterPage : ContentPage
                 return;
             }
         }
-        await StopPreviewAsync();
-        await Task.Delay(500); // let the camera go before the service takes it
         AutoCounterService.Begin(context);
         await Task.Delay(1200);
         RefreshState();
     }
 
-    private async Task StartPreviewAsync()
-    {
-        if (_preview || AutoCounterService.IsRunning) return;
-        try
-        {
-            if (await Permissions.CheckStatusAsync<Permissions.Camera>() != PermissionStatus.Granted) return;
-            var cameras = await _camera.GetAvailableCameras(CancellationToken.None);
-            var rear = cameras.FirstOrDefault(c => c.Position == CameraPosition.Rear) ?? cameras.FirstOrDefault();
-            if (rear is null) return;
-            _camera.SelectedCamera = rear;
-            await _camera.StartCameraPreview(CancellationToken.None);
-            _preview = true;
-        }
-        catch (Exception error)
-        {
-            AppLog.Warn("autocounter", $"Preview: {error.Message}");
-        }
-    }
-
-    private Task StopPreviewAsync()
-    {
-        if (!_preview) return Task.CompletedTask;
-        try { _camera.StopCameraPreview(); } catch (Exception) { /* already stopped */ }
-        _preview = false;
-        return Task.CompletedTask;
-    }
-
-    protected override async void OnAppearing()
+    protected override void OnAppearing()
     {
         base.OnAppearing();
         AutoCounter.Counted += RefreshState;
@@ -214,14 +178,12 @@ public sealed class AutoCounterPage : ContentPage
         _timer.Tick += (_, _) => RefreshState();
         _timer.Start();
         RefreshState();
-        await StartPreviewAsync();
     }
 
-    protected override async void OnDisappearing()
+    protected override void OnDisappearing()
     {
         base.OnDisappearing();
         AutoCounter.Counted -= RefreshState;
         _timer?.Stop();
-        await StopPreviewAsync();
     }
 }
