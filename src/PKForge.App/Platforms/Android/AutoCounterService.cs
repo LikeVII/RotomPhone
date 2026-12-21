@@ -52,6 +52,9 @@ public sealed class AutoCounterService : Service
 
     public static bool IsRunning { get; private set; }
 
+    /// <summary>What happened to the floating window (kept apart from the camera problems, which clear themselves).</summary>
+    public static string FloatingStatus { get; private set; } = "";
+
     /// <summary>Why the camera could not start, for the screen.</summary>
     public static string? Problem { get; private set; }
 
@@ -295,7 +298,7 @@ public sealed class AutoCounterService : Service
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(26) || !CanDrawOverStuff(this))
         {
-            Problem = "Fenêtre flottante refusée : autorise « Afficher par-dessus les autres applis » pour Rotom Phone dans les réglages.";
+            FloatingStatus = "Fenêtre refusée : autorisation « Afficher par-dessus les autres applis » absente.";
             return;
         }
         try
@@ -311,12 +314,19 @@ public sealed class AutoCounterService : Service
             Drag(_floating);
             Render();
             _windows?.AddView(_floating, _floatingParams);
+            FloatingStatus = "Fenêtre ajoutée.";
+            _main?.PostDelayed(() =>
+            {
+                if (_floating is null) return;
+                FloatingStatus = $"Fenêtre : {(_floating.IsAttachedToWindow ? "affichée" : "non attachée")}, {_floating.Width}×{_floating.Height}px, visible={_floating.Visibility}, alpha={_floating.Alpha}, position {_floatingParams?.X},{_floatingParams?.Y}.";
+            }, 800);
         }
         catch (Exception error)
         {
-            Problem = $"Fenêtre flottante impossible : {error.Message}";
-            AppLog.Warn("autocounter", Problem);
+            FloatingStatus = $"Fenêtre impossible : {error.GetType().Name} {error.Message}";
+            AppLog.Warn("autocounter", FloatingStatus);
             _floating = null;
+            Toast.MakeText(this, FloatingStatus, ToastLength.Long)?.Show();
         }
     }
 

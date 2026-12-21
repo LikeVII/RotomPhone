@@ -84,7 +84,9 @@ public sealed class AutoCounterPage : ContentPage
         _go.BackgroundColor = running ? ShinyUi.Danger : ShinyUi.Accent;
         _count.Text = (Hunt?.Encounters ?? 0).ToString();
         _read.Text = running && AutoCounter.LastText.Length > 0 ? "Lu à l'écran : " + AutoCounter.LastText.Replace('\n', ' ') : "";
-        _status.Text = running ? (AutoCounterService.Problem ?? "En marche. Tu peux fermer l'app : la fenêtre flottante garde le compte.") : (AutoCounterService.Problem ?? "");
+        _status.Text = running
+            ? (AutoCounterService.Problem ?? "En marche. Tu peux fermer l'app : la fenêtre flottante garde le compte.") + "\n" + AutoCounterService.FloatingStatus
+            : (AutoCounterService.Problem ?? "");
     }
 
     private void RefreshKeywords()
