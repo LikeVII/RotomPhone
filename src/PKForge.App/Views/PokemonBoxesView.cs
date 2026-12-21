@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using PKForge.App.Services;
 using PKForge.Domain;
+using PKForge.Engine;
 using SkiaSharp;
 using SkiaSharp.Views.Maui;
 using SkiaSharp.Views.Maui.Controls;
@@ -120,21 +121,79 @@ public sealed class PokemonBoxesView : SKCanvasView
     /// <summary>The id the view gives to a Pokémon of a save (save mode).</summary>
     public static Guid SaveCellId(int box, int slot) => new(box + 2, (short)slot, 0, new byte[8]);
 
-    /// <summary>An egg, drawn as one (the species picture would give away nothing about it being an egg).</summary>
-    private static void DrawEgg(SKCanvas canvas, SKRect box, bool black)
+    private static SKImage? _eggPicture;
+    private static bool _eggRequested;
+
+    /// <summary>The app's egg picture (the egg of the PKHeX sprite set, same pixel art as the other Pokémon), loaded once.</summary>
+    private SKImage? EggPicture()
     {
+        if (_eggPicture is not null) return _eggPicture;
+        if (_eggRequested) return null;
+        _eggRequested = true;
+        _ = Task.Run(async () =>
+        {
+            SKBitmap? bitmap;
+            try { bitmap = await DecodeAsset("sprites/b_egg.png").ConfigureAwait(false); }
+            catch (Exception) { return; }
+            if (bitmap is null) return;
+            using (bitmap)
+            {
+                var opaque = bitmap.Info.Rect;
+                var (minX, minY, maxX, maxY) = (bitmap.Width, bitmap.Height, -1, -1);
+                for (var y = 0; y < bitmap.Height; y++)
+                    for (var x = 0; x < bitmap.Width; x++)
+                        if (bitmap.GetPixel(x, y).Alpha > 8) { minX = Math.Min(minX, x); minY = Math.Min(minY, y); maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y); }
+                if (maxX >= minX) opaque = new SKRectI(minX, minY, maxX + 1, maxY + 1);
+                using var cut = new SKBitmap();
+                if (!bitmap.ExtractSubset(cut, opaque)) return;
+                _eggPicture = MakeThumb(cut, true, 160);
+            }
+            MainThread.BeginInvokeOnMainThread(InvalidateSurface);
+        });
+        return null;
+    }
+
+    /// <summary>An egg, drawn as the app's egg (a plain oval only while the picture loads).</summary>
+    private void DrawEgg(SKCanvas canvas, SKRect box, bool black)
+    {
+        if (EggPicture() is { } picture)
+        {
+            if (black) canvas.DrawImage(picture, box, Smooth, BlackPaint);
+            else canvas.DrawImage(picture, box, Smooth);
+            return;
+        }
         var w = box.Width * 0.5f;
         var h = box.Height * 0.64f;
         var rect = new SKRect(box.MidX - w / 2f, box.MidY - h / 2f + box.Height * 0.04f, box.MidX + w / 2f, box.MidY + h / 2f + box.Height * 0.04f);
         using var fill = new SKPaint { Color = black ? SKColors.Black : SKColor.Parse("#FBF3D6"), IsAntialias = true };
-        using var edge = new SKPaint { Color = black ? SKColors.Black : SKColor.Parse("#7A6C45"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4f };
         canvas.DrawOval(rect, fill);
-        canvas.DrawOval(rect, edge);
-        if (black) return;
-        using var spot = new SKPaint { Color = SKColor.Parse("#8CC9A0"), IsAntialias = true };
-        canvas.DrawCircle(rect.Left + w * 0.32f, rect.Top + h * 0.38f, w * 0.1f, spot);
-        canvas.DrawCircle(rect.Left + w * 0.66f, rect.Top + h * 0.55f, w * 0.13f, spot);
-        canvas.DrawCircle(rect.Left + w * 0.38f, rect.Top + h * 0.72f, w * 0.08f, spot);
+    }
+
+    // The eggs of the Bank: the index keeps no egg flag, so the files are read once, in the background.
+    private readonly HashSet<Guid> _eggsScanned = [];
+
+    private void ScanBankEggs()
+    {
+        var todo = _cells.Values.Where(e => _eggsScanned.Add(e.Id)).ToList();
+        if (todo.Count == 0) return;
+        _ = Task.Run(() =>
+        {
+            var found = new List<Guid>();
+            foreach (var entry in todo)
+            {
+                try
+                {
+                    if (EntityBytes.Parse(_bank.GetData(entry.Id), entry.Info.Format) is { IsEgg: true }) found.Add(entry.Id);
+                }
+                catch (Exception) { /* unreadable: drawn as its species */ }
+            }
+            if (found.Count == 0) return;
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                foreach (var id in found) _eggs.Add(id);
+                InvalidateSurface();
+            });
+        });
     }
 
     /// <summary>Shows a game save instead of the Bank: nothing can be moved, only tapped to be cloned.</summary>
@@ -320,6 +379,7 @@ public sealed class PokemonBoxesView : SKCanvasView
         _cells.Clear();
         foreach (var e in _bank.GetAll()) _cells[(e.Box, e.Slot)] = e;
         _boxCount = Math.Max(1, _bank.BoxCount);
+        ScanBankEggs();
         UpdateMatchBoxes();
     }
 
@@ -404,6 +464,7 @@ public sealed class PokemonBoxesView : SKCanvasView
 
     private SKImage? ThumbFor(ThumbCache cache, BankEntry entry, ref int budget)
     {
+        if (_eggs.Contains(entry.Id)) return EggPicture();
         var look = entry.Info.Look;
         if (cache.Map.TryGetValue(entry.Id, out var cached) && (cached.Home || _sprites.HomeUnavailable(look)))
         {
@@ -475,18 +536,25 @@ public sealed class PokemonBoxesView : SKCanvasView
 
     // ── Names written with the letter pictures ───────────────────────────────
 
+    /// <summary>The accented French letters: picture name (made by native/tools/build_french_glyphs.py).</summary>
+    private static readonly Dictionary<char, string> FrenchGlyphs = new()
+    {
+        ['à'] = "lower_agrave", ['â'] = "lower_acirc", ['ä'] = "lower_auml", ['é'] = "lower_eacute", ['è'] = "lower_egrave",
+        ['ê'] = "lower_ecirc", ['ë'] = "lower_euml", ['î'] = "lower_icirc", ['ï'] = "lower_iuml", ['ô'] = "lower_ocirc",
+        ['ö'] = "lower_ouml", ['ù'] = "lower_ugrave", ['û'] = "lower_ucirc", ['ü'] = "lower_uuml", ['ÿ'] = "lower_yuml",
+        ['ç'] = "lower_ccedil", ['œ'] = "lower_oe", ['æ'] = "lower_ae",
+        ['À'] = "upper_Agrave", ['Â'] = "upper_Acirc", ['Ä'] = "upper_Auml", ['É'] = "upper_Eacute", ['È'] = "upper_Egrave",
+        ['Ê'] = "upper_Ecirc", ['Ë'] = "upper_Euml", ['Î'] = "upper_Icirc", ['Ï'] = "upper_Iuml", ['Ô'] = "upper_Ocirc",
+        ['Ö'] = "upper_Ouml", ['Ù'] = "upper_Ugrave", ['Û'] = "upper_Ucirc", ['Ü'] = "upper_Uuml", ['Ÿ'] = "upper_Yuml",
+        ['Ç'] = "upper_Ccedil", ['Œ'] = "upper_OE", ['Æ'] = "upper_AE",
+    };
+
     private static string? GlyphFile(char c)
     {
         if (c is >= 'a' and <= 'z') return $"{Folder}glyph_lower_{c}.png";
         if (c is >= 'A' and <= 'Z') return $"{Folder}glyph_upper_{c}.png";
         if (c is >= '0' and <= '9') return $"{Folder}glyph_digit_{c}.png";
-        switch (c)
-        {
-            case 'è': return Folder + "glyph_lower_egrave.png";
-            case 'é': return Folder + "glyph_lower_eacute.png";
-            case 'î': return Folder + "glyph_lower_icirc.png";
-            case 'É': return Folder + "glyph_upper_Eacute.png";
-        }
+        if (FrenchGlyphs.TryGetValue(c, out var stem)) return $"{Folder}glyph_{stem}.png";
         // Other accented letters: the plain letter stands in.
         var plain = c.ToString().Normalize(NormalizationForm.FormD);
         return plain.Length > 0 && plain[0] != c && plain[0] < 128 ? GlyphFile(plain[0]) : null;
@@ -495,7 +563,7 @@ public sealed class PokemonBoxesView : SKCanvasView
     /// <summary>Distance from the top of a letter picture to the baseline (ascender line to baseline, 38 units).</summary>
     private const float Baseline = 38f;
 
-    private static bool HasDescender(char c) => c is 'g' or 'j' or 'p' or 'q' or 'y';
+    private static bool HasDescender(char c) => c is 'g' or 'j' or 'p' or 'q' or 'y' or 'ç' or 'Ç' or 'ÿ';
 
     private static void DrawName(SKCanvas canvas, string name, float centreX, float centreY)
     {

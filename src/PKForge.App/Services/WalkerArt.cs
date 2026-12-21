@@ -68,6 +68,19 @@ internal static class WalkerArt
     /// <summary>The screen graphics the console sends (digits, icons, menus, messages), from the game, built by native/tools/build_walker_ui.py.</summary>
     public static Task<byte[]?> LoadUiAsync() => ReadSlice("shiny/walker_ui.bin", 0, UiBytes);
 
+    private const int TrainerNameAt = 4048, TrainerNameBytes = 320;
+
+    /// <summary>
+    /// The name on the walker's "Carte dresseur": a picture inside the screen graphics (80 x 16), so it is drawn here from the trainer's name.
+    /// An empty name keeps the one built in ("Rotom").
+    /// </summary>
+    public static void PutTrainerName(byte[] ui, string? name)
+    {
+        name = name?.Trim();
+        if (string.IsNullOrEmpty(name) || ui.Length < TrainerNameAt + TrainerNameBytes) return;
+        Raster(ui, TrainerNameAt, TextPixels(name, 80, 16, 10f), 80, 16);
+    }
+
     // The pictures not in the game's own tables (generation 5 to 9 and alternate forms): one slot per line of walker_extra.txt ("species form").
     private static Dictionary<(int Species, int Form), int>? _extra;
 

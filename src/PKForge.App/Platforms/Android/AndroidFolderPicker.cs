@@ -13,8 +13,9 @@ public sealed class AndroidFolderPicker : Java.Lang.Object, IFolderPicker
 
     public ValueTask<PickedFolder?> PickFolderAsync(CancellationToken cancellationToken = default)
     {
-        if (_pending is not null)
-            throw new InvalidOperationException("A folder picker is already open.");
+        _cancellationRegistration.Dispose();
+        _pending?.TrySetResult(null);
+        _pending = null;
 
         var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("No foreground Android activity is available.");
         _pending = new TaskCompletionSource<PickedFolder?>(TaskCreationOptions.RunContinuationsAsynchronously);

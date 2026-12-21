@@ -13,8 +13,10 @@ public sealed class AndroidDocumentPicker : Java.Lang.Object, IDocumentPicker
 
     public ValueTask<PickedDocument?> PickSaveAsync(CancellationToken cancellationToken = default)
     {
-        if (_pending is not null)
-            throw new InvalidOperationException("A save picker is already open.");
+        // A picker left open when the app was closed never answers: drop it instead of refusing the next one.
+        _cancellationRegistration.Dispose();
+        _pending?.TrySetResult(null);
+        _pending = null;
 
         var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("No foreground Android activity is available.");
         _pending = new TaskCompletionSource<PickedDocument?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -37,8 +39,8 @@ public sealed class AndroidDocumentPicker : Java.Lang.Object, IDocumentPicker
 
     public ValueTask<IReadOnlyList<PickedDocument>> PickManyAsync(CancellationToken cancellationToken = default)
     {
-        if (_pendingMany is not null)
-            throw new InvalidOperationException("A file picker is already open.");
+        _pendingMany?.TrySetResult([]);
+        _pendingMany = null;
 
         var activity = Platform.CurrentActivity ?? throw new InvalidOperationException("No foreground Android activity is available.");
         _pendingMany = new TaskCompletionSource<IReadOnlyList<PickedDocument>>(TaskCreationOptions.RunContinuationsAsynchronously);
