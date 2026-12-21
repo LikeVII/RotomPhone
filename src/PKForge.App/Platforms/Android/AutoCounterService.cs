@@ -169,7 +169,7 @@ public sealed class AutoCounterService : Service
             {
                 var request = owner._device!.CreateCaptureRequest(CameraTemplate.Preview)!;
                 request.AddTarget(owner._reader!.Surface!);
-                request.Set(CaptureRequest.ControlAfMode, (int)ControlAFMode.ContinuousPicture);
+                request.Set(CaptureRequest.ControlAfMode!, (int)ControlAFMode.ContinuousPicture);
                 session.SetRepeatingRequest(request.Build()!, null, owner._handler);
             }
             catch (Exception error) { owner.Fail($"La caméra ne démarre pas : {error.Message}"); }
@@ -235,7 +235,7 @@ public sealed class AutoCounterService : Service
             {
                 if (result is Xamarin.Google.MLKit.Vision.Text.Text text)
                 {
-                    var counted = AutoCounter.Read(text.Text_ ?? "");
+                    var counted = AutoCounter.Read(text.TextValue ?? "");
                     if (counted) owner._main?.Post(owner.Flash);
                 }
             }
@@ -265,7 +265,7 @@ public sealed class AutoCounterService : Service
             var box = new GradientDrawable();
             box.SetColor(Color.ParseColor("#E61B1F2A"));
             box.SetCornerRadius(Dp(16));
-            _floating = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            _floating = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
             _floating.SetGravity(GravityFlags.Center);
             _floating.Background = box;
             _floating.SetPadding(Dp(6), Dp(4), Dp(6), Dp(4));
@@ -279,7 +279,7 @@ public sealed class AutoCounterService : Service
             _countView.SetPadding(Dp(8), 0, Dp(8), 0);
             var minus = MakeButton("−", () => AutoCounter.Add(-1));
             var plus = MakeButton("+", () => AutoCounter.Add(1));
-            var middle = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var middle = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             middle.SetGravity(GravityFlags.Center);
             middle.AddView(_nameView);
             middle.AddView(_countView);
