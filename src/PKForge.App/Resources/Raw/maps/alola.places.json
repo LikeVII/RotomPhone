@@ -1,0 +1,397 @@
+{
+ "map": "alola.webp",
+ "width": 4755,
+ "height": 2784,
+ "places": {
+  "trainers-school": {
+   "x": 0.38486,
+   "y": 0.23348,
+   "sure": false
+  },
+  "alola-route-1": {
+   "x": 0.3449,
+   "y": 0.21193,
+   "sure": true
+  },
+  "alola-route-3": {
+   "x": 0.35752,
+   "y": 0.25144,
+   "sure": false
+  },
+  "alola-route-2": {
+   "x": 0.24395,
+   "y": 0.16882,
+   "sure": false
+  },
+  "kalae-bay": {
+   "x": 0.32387,
+   "y": 0.28376,
+   "sure": false
+  },
+  "melemele-sea": {
+   "x": 0.42061,
+   "y": 0.28736,
+   "sure": false
+  },
+  "iki-town": {
+   "x": 0.31125,
+   "y": 0.15805,
+   "sure": true
+  },
+  "mahalo-trail": {
+   "x": 0.37014,
+   "y": 0.1796,
+   "sure": false
+  },
+  "ruins-of-conflict": {
+   "x": 0.27971,
+   "y": 0.11853,
+   "sure": false
+  },
+  "ten-carat-hill": {
+   "x": 0.27971,
+   "y": 0.17241,
+   "sure": false
+  },
+  "hauoli-cemetery": {
+   "x": 0.29863,
+   "y": 0.12572,
+   "sure": false
+  },
+  "melemele-meadow": {
+   "x": 0.33649,
+   "y": 0.09698,
+   "sure": false
+  },
+  "seaward-cave": {
+   "x": 0.34069,
+   "y": 0.27299,
+   "sure": false
+  },
+  "alola-berry-fields": {
+   "x": 0.551,
+   "y": 0.43103,
+   "sure": false
+  },
+  "verdant-cavern--trial-site": {
+   "x": 0.30915,
+   "y": 0.09339,
+   "sure": false
+  },
+  "alola-route-4": {
+   "x": 0.56782,
+   "y": 0.11853,
+   "sure": false
+  },
+  "alola-route-5": {
+   "x": 0.58044,
+   "y": 0.16882,
+   "sure": false
+  },
+  "alola-route-6": {
+   "x": 0.60358,
+   "y": 0.28017,
+   "sure": false
+  },
+  "alola-route-7": {
+   "x": 0.59516,
+   "y": 0.34124,
+   "sure": false
+  },
+  "alola-route-8": {
+   "x": 0.55521,
+   "y": 0.37716,
+   "sure": false
+  },
+  "alola-route-9": {
+   "x": 0.63091,
+   "y": 0.3592,
+   "sure": false
+  },
+  "hano-beach": {
+   "x": 0.63091,
+   "y": 0.38075,
+   "sure": false
+  },
+  "paniola-town": {
+   "x": 0.57203,
+   "y": 0.2658,
+   "sure": false
+  },
+  "heahea-city": {
+   "x": 0.52156,
+   "y": 0.35201,
+   "sure": false
+  },
+  "konikoni-city": {
+   "x": 0.61619,
+   "y": 0.28017,
+   "sure": false
+  },
+  "royal-avenue": {
+   "x": 0.59727,
+   "y": 0.34483,
+   "sure": false
+  },
+  "memorial-hill": {
+   "x": 0.39958,
+   "y": 0.20115,
+   "sure": false
+  },
+  "paniola-ranch": {
+   "x": 0.58044,
+   "y": 0.22989,
+   "sure": false
+  },
+  "wela-volcano-park": {
+   "x": 0.6204,
+   "y": 0.15086,
+   "sure": false
+  },
+  "brooklet-hill": {
+   "x": 0.53628,
+   "y": 0.24425,
+   "sure": false
+  },
+  "lush-jungle": {
+   "x": 0.54679,
+   "y": 0.41307,
+   "sure": false
+  },
+  "ruins-of-life": {
+   "x": 0.56782,
+   "y": 0.21552,
+   "sure": false
+  },
+  "akala-outskirts": {
+   "x": 0.60988,
+   "y": 0.11853,
+   "sure": false
+  },
+  "digletts-tunnel": {
+   "x": 0.59937,
+   "y": 0.20115,
+   "sure": false
+  },
+  "alola-route-10": {
+   "x": 0.76761,
+   "y": 0.61063,
+   "sure": false
+  },
+  "alola-route-11": {
+   "x": 0.70032,
+   "y": 0.53879,
+   "sure": false
+  },
+  "secluded-shore": {
+   "x": 0.6877,
+   "y": 0.70402,
+   "sure": false
+  },
+  "alola-route-13": {
+   "x": 0.80336,
+   "y": 0.77227,
+   "sure": false
+  },
+  "tapu-village": {
+   "x": 0.74869,
+   "y": 0.79023,
+   "sure": false
+  },
+  "alola-route-15": {
+   "x": 0.71924,
+   "y": 0.83693,
+   "sure": false
+  },
+  "alola-route-16": {
+   "x": 0.74448,
+   "y": 0.85489,
+   "sure": false
+  },
+  "alola-route-17": {
+   "x": 0.73607,
+   "y": 0.83693,
+   "sure": false
+  },
+  "alola-route-12": {
+   "x": 0.81598,
+   "y": 0.63218,
+   "sure": false
+  },
+  "haina-desert": {
+   "x": 0.79706,
+   "y": 0.7148,
+   "sure": true
+  },
+  "alola-route-14": {
+   "x": 0.71924,
+   "y": 0.61063,
+   "sure": false
+  },
+  "ulaula-meadow": {
+   "x": 0.69401,
+   "y": 0.63218,
+   "sure": false
+  },
+  "malie-garden": {
+   "x": 0.8286,
+   "y": 0.58908,
+   "sure": false
+  },
+  "mount-hokulani": {
+   "x": 0.7571,
+   "y": 0.56034,
+   "sure": false
+  },
+  "blush-mountain": {
+   "x": 0.79706,
+   "y": 0.6681,
+   "sure": false
+  },
+  "ruins-of-abundance": {
+   "x": 0.79495,
+   "y": 0.73994,
+   "sure": false
+  },
+  "lake-of-the-sunne": {
+   "x": 0.74448,
+   "y": 0.69325,
+   "sure": false
+  },
+  "lake-of-the-moone": {
+   "x": 0.76551,
+   "y": 0.69325,
+   "sure": false
+  },
+  "mount-lanakila": {
+   "x": 0.75499,
+   "y": 0.70043,
+   "sure": true
+  },
+  "poni-meadow": {
+   "x": 0.12618,
+   "y": 0.4454,
+   "sure": false
+  },
+  "poni-wilds": {
+   "x": 0.14721,
+   "y": 0.44181,
+   "sure": false
+  },
+  "ancient-poni-path": {
+   "x": 0.22082,
+   "y": 0.33405,
+   "sure": false
+  },
+  "poni-breaker-coast": {
+   "x": 0.2103,
+   "y": 0.48132,
+   "sure": false
+  },
+  "poni-grove": {
+   "x": 0.17245,
+   "y": 0.47414,
+   "sure": false
+  },
+  "poni-plains": {
+   "x": 0.23344,
+   "y": 0.44899,
+   "sure": false
+  },
+  "poni-coast": {
+   "x": 0.10305,
+   "y": 0.44181,
+   "sure": false
+  },
+  "poni-gauntlet": {
+   "x": 0.16404,
+   "y": 0.34124,
+   "sure": false
+  },
+  "seafolk-village": {
+   "x": 0.11777,
+   "y": 0.50287,
+   "sure": true
+  },
+  "vast-poni-canyon": {
+   "x": 0.17876,
+   "y": 0.39511,
+   "sure": false
+  },
+  "altar-of-the-sunne": {
+   "x": 0.75499,
+   "y": 0.67529,
+   "sure": false
+  },
+  "altar-of-the-moone": {
+   "x": 0.75499,
+   "y": 0.67529,
+   "sure": false
+  },
+  "ruins-of-hope": {
+   "x": 0.18927,
+   "y": 0.37716,
+   "sure": false
+  },
+  "resolution-cave": {
+   "x": 0.22082,
+   "y": 0.4921,
+   "sure": false
+  },
+  "exeggutor-island": {
+   "x": 0.05468,
+   "y": 0.47773,
+   "sure": true
+  },
+  "aether-paradise": {
+   "x": 0.35752,
+   "y": 0.58369,
+   "sure": true
+  },
+  "hauoli-city": {
+   "x": 0.27971,
+   "y": 0.25144,
+   "sure": true
+  },
+  "verdant-cavern": {
+   "x": 0.30915,
+   "y": 0.09339,
+   "sure": false
+  },
+  "thrifty-megamart": {
+   "x": 0.53417,
+   "y": 0.3592,
+   "sure": false
+  },
+  "malie-city": {
+   "x": 0.77813,
+   "y": 0.59626,
+   "sure": true
+  },
+  "dividing-peak-tunnel": {
+   "x": 0.64564,
+   "y": 0.21911,
+   "sure": false
+  },
+  "heahea-beach": {
+   "x": 0.50894,
+   "y": 0.32328,
+   "sure": false
+  },
+  "sandy-cave": {
+   "x": 0.50894,
+   "y": 0.33405,
+   "sure": false
+  },
+  "ulaula-beach": {
+   "x": 0.6898,
+   "y": 0.70402,
+   "sure": false
+  },
+  "team-rockets-castle": {
+   "x": 0.53417,
+   "y": 0.37716,
+   "sure": false
+  }
+ }
+}
