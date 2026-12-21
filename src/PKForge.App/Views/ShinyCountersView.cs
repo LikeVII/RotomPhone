@@ -40,7 +40,7 @@ public sealed class ShinyCountersView : ContentView
             Rebuild();
             ShowSortName();
         });
-        bar.Tap(640, 25, 125, 120, async () => await _page.NoticeAsync("Compteur automatique", "Le comptage automatique par caméra arrive bientôt."));
+        bar.Tap(640, 25, 125, 120, async () => await _page.Navigation.PushAsync(new AutoCounterPage(_page.Store)));
         bar.Tap(860, 25, 125, 120, async () => await _page.NoticeAsync("Guide Shiny Hunting", "Le guide arrive bientôt."));
         bar.Tap(470, 0, 140, 157, async () => await _page.Navigation.PopAsync());
 
