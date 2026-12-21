@@ -100,6 +100,7 @@ public sealed class AutoCounterService : Service
         _recognizer = null;
         _thread?.QuitSafely();
         _thread = null;
+        _main?.RemoveCallbacks(_collapse);
         HideFloating();
         base.OnDestroy();
     }
@@ -279,6 +280,12 @@ public sealed class AutoCounterService : Service
     }
 
     // ---- floating window --------------------------------------------------------------------------------------------------------
+    // Like the Samsung stopwatch pop-up: a big card (count, − and +, a button to reopen the app, a cross to stop) that shrinks by itself
+    // after a few seconds to a small pill with only the count. A tap on the pill opens the big card again. Both can be dragged.
+
+    private const int CollapseAfterMs = 4000;
+    private bool _expanded = true;
+    private Java.Lang.Runnable? _collapse;
 
     private void OnCounted() => _main?.Post(UpdateFloating);
 
@@ -286,60 +293,108 @@ public sealed class AutoCounterService : Service
 
     private void ShowFloating()
     {
-        if (!OperatingSystem.IsAndroidVersionAtLeast(26) || !CanDrawOverStuff(this)) return;
+        if (!OperatingSystem.IsAndroidVersionAtLeast(26) || !CanDrawOverStuff(this))
+        {
+            Problem = "Fenêtre flottante refusée : autorise « Afficher par-dessus les autres applis » pour Rotom Phone dans les réglages.";
+            return;
+        }
         try
         {
             _windows = GetSystemService(WindowService) as IWindowManager;
-            var box = new GradientDrawable();
-            box.SetColor(Color.ParseColor("#E61B1F2A"));
-            box.SetCornerRadius(Dp(16));
-            _floating = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
+            _floating = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
             _floating.SetGravity(GravityFlags.Center);
-            _floating.Background = box;
-            _floating.SetPadding(Dp(6), Dp(4), Dp(6), Dp(4));
-            _nameView = new TextView(this) { Text = "" };
-            _nameView.SetTextColor(Color.ParseColor("#9AA3B5"));
-            _nameView.SetTextSize(ComplexUnitType.Sp, 10);
-            _countView = new TextView(this);
-            _countView.SetTextColor(Color.White);
-            _countView.SetTextSize(ComplexUnitType.Sp, 22);
-            _countView.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-            _countView.SetPadding(Dp(8), 0, Dp(8), 0);
-            var minus = MakeButton("−", () => AutoCounter.Add(-1));
-            var plus = MakeButton("+", () => AutoCounter.Add(1));
-            var middle = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Vertical };
-            middle.SetGravity(GravityFlags.Center);
-            middle.AddView(_nameView);
-            middle.AddView(_countView);
-            _floating.AddView(minus);
-            _floating.AddView(middle);
-            _floating.AddView(plus);
             _floatingParams = new WindowManagerLayoutParams(
                 ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, WindowManagerTypes.ApplicationOverlay,
                 WindowManagerFlags.NotFocusable, Format.Translucent)
-            { Gravity = GravityFlags.Top | GravityFlags.Start, X = Dp(16), Y = Dp(120) };
-            Drag(middle);
+            { Gravity = GravityFlags.Top | GravityFlags.Start, X = Dp(24), Y = Dp(160) };
+            _collapse = new Java.Lang.Runnable(() => { _expanded = false; Render(); });
+            Drag(_floating);
+            Render();
             _windows?.AddView(_floating, _floatingParams);
-            UpdateFloating();
         }
         catch (Exception error)
         {
-            AppLog.Warn("autocounter", $"Floating window: {error.Message}");
+            Problem = $"Fenêtre flottante impossible : {error.Message}";
+            AppLog.Warn("autocounter", Problem);
             _floating = null;
         }
     }
 
-    private TextView MakeButton(string label, Action action)
+    private static GradientDrawable Rounded(string color, float radiusDp, Func<float, int> dp)
     {
-        var view = new TextView(this) { Text = label, Gravity = GravityFlags.Center };
-        view.SetTextColor(Color.White);
-        view.SetTextSize(ComplexUnitType.Sp, 22);
-        view.SetPadding(Dp(12), Dp(4), Dp(12), Dp(4));
-        view.Click += (_, _) => action();
+        var shape = new GradientDrawable();
+        shape.SetColor(Color.ParseColor(color));
+        shape.SetCornerRadius(dp(radiusDp));
+        return shape;
+    }
+
+    private TextView Label(string text, float sp, string color, bool bold = false)
+    {
+        var view = new TextView(this) { Text = text, Gravity = GravityFlags.Center };
+        view.SetTextColor(Color.ParseColor(color));
+        view.SetTextSize(ComplexUnitType.Sp, sp);
+        if (bold) view.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         return view;
     }
 
-    /// <summary>Drag the window by its number; a tap on it reopens the app.</summary>
+    /// <summary>Draws the big card or the small pill.</summary>
+    private void Render()
+    {
+        if (_floating is null) return;
+        _floating.RemoveAllViews();
+        var hunt = AutoCounter.Hunt;
+        var count = (hunt?.Encounters ?? 0).ToString();
+        _main?.RemoveCallbacks(_collapse);
+        if (_expanded)
+        {
+            _floating.Background = Rounded("#000000", 28, Dp);
+            _floating.SetPadding(Dp(18), Dp(12), Dp(18), Dp(12));
+            var top = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
+            var stop = Label("×", 26, "#FFFFFF");
+            stop.SetPadding(Dp(6), 0, Dp(6), 0);
+            stop.Click += (_, _) => StopSelf();
+            var spacer = new View(this);
+            var open = Label("↗", 24, "#FFFFFF");
+            open.SetPadding(Dp(6), 0, Dp(6), 0);
+            open.Click += (_, _) => OpenApp();
+            top.AddView(stop);
+            top.AddView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            top.AddView(open);
+            _floating.AddView(top, new LinearLayout.LayoutParams(Dp(220), ViewGroup.LayoutParams.WrapContent));
+            _nameView = Label(Problem is null ? hunt?.Name ?? "" : "⚠ caméra occupée…", 12, "#9AA3B5");
+            _floating.AddView(_nameView);
+            _countView = Label(count, 46, "#FFFFFF", bold: true);
+            _floating.AddView(_countView);
+            var bar = new View(this);
+            bar.Background = Rounded("#6EA8F0", 3, Dp);
+            _floating.AddView(bar, new LinearLayout.LayoutParams(Dp(150), Dp(4)) { TopMargin = Dp(4), BottomMargin = Dp(10) });
+            var buttons = new LinearLayout(this) { Orientation = Android.Widget.Orientation.Horizontal };
+            var minus = Label("−", 26, "#7DB3F5", bold: true);
+            minus.SetPadding(Dp(30), Dp(2), Dp(30), Dp(2));
+            minus.Click += (_, _) => { AutoCounter.Add(-1); _main?.PostDelayed(_collapse, CollapseAfterMs); };
+            var plus = Label("+", 26, "#F0605D", bold: true);
+            plus.SetPadding(Dp(30), Dp(2), Dp(30), Dp(2));
+            plus.Click += (_, _) => { AutoCounter.Add(1); _main?.PostDelayed(_collapse, CollapseAfterMs); };
+            var divider = new View(this);
+            divider.SetBackgroundColor(Color.ParseColor("#555555"));
+            buttons.AddView(minus);
+            buttons.AddView(divider, new LinearLayout.LayoutParams(Dp(1), Dp(28)) { Gravity = GravityFlags.Center });
+            buttons.AddView(plus);
+            _floating.AddView(buttons);
+            _main?.PostDelayed(_collapse, CollapseAfterMs);
+        }
+        else
+        {
+            _floating.Background = Rounded("#6EA8F0", 24, Dp);
+            _floating.SetPadding(Dp(22), Dp(4), Dp(22), Dp(4));
+            _nameView = null;
+            _countView = Label(count, 30, "#FFFFFF", bold: true);
+            _floating.AddView(_countView);
+        }
+        if (_floating.IsAttachedToWindow) _windows?.UpdateViewLayout(_floating, _floatingParams);
+    }
+
+    /// <summary>Drag the window anywhere; a tap on the small pill opens the big card.</summary>
     private void Drag(View handle)
     {
         float startX = 0, startY = 0;
@@ -363,7 +418,11 @@ public sealed class AutoCounterService : Service
                     e.Handled = true;
                     break;
                 case MotionEventActions.Up:
-                    if (!moved) OpenApp();
+                    if (!moved)
+                    {
+                        _expanded = !_expanded;
+                        Render();
+                    }
                     e.Handled = true;
                     break;
             }

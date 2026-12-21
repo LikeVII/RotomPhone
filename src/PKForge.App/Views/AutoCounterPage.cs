@@ -155,14 +155,14 @@ public sealed class AutoCounterPage : ContentPage
         if (OperatingSystem.IsAndroidVersionAtLeast(33)) await Permissions.RequestAsync<Permissions.PostNotifications>();
         if (!AutoCounterService.CanDrawOverStuff(context))
         {
-            var open = await DisplayAlertAsync("Fenêtre flottante", "Pour afficher le compteur par-dessus les autres apps, autorise « Afficher par-dessus les autres applis » pour Rotom Phone, puis reviens ici.", "Ouvrir les réglages", "Sans fenêtre");
+            var open = await DisplayAlertAsync("Fenêtre flottante", "Pour afficher le compteur par-dessus les autres apps, autorise « Afficher par-dessus les autres applis » pour Rotom Phone, puis reviens ici et relance.", "Ouvrir les réglages", "Annuler");
             if (open)
             {
                 var intent = new Android.Content.Intent(Android.Provider.Settings.ActionManageOverlayPermission, Android.Net.Uri.Parse("package:" + context.PackageName));
                 intent.AddFlags(Android.Content.ActivityFlags.NewTask);
                 context.StartActivity(intent);
-                return;
             }
+            return;
         }
         AutoCounterService.Begin(context);
         await Task.Delay(1200);
