@@ -285,7 +285,7 @@ public sealed class AutoCounterService : Service
 
     private const int CollapseAfterMs = 4000;
     private bool _expanded = true;
-    private Java.Lang.Runnable? _collapse;
+    private Java.Lang.Runnable _collapse = null!;
 
     private void OnCounted() => _main?.Post(UpdateFloating);
 
