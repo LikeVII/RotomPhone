@@ -238,6 +238,7 @@ public sealed class PokewalkerPage : ContentPage
             _message = "Appairage en cours…";
             _canvas.InvalidateSurface();
             var ui = await WalkerArt.LoadUiAsync();
+            if (ui is not null && mon.BankId is null) WalkerArt.PutTrainerName(ui, OpenTrainerName());
             var course = await WalkerArt.BuildRouteCourseAsync(mon, route, routeIndex, new Random());
             if (ui is null || !PokewalkerCore.ArmSend(ui, course))
             {
@@ -381,6 +382,19 @@ public sealed class PokewalkerPage : ContentPage
     }
 
     /// <summary>The "+" asks where the walker's Pokémon comes from: the app's own boxes, or one of the HeartGold/SoulSilver saves kept by the app.</summary>
+    /// <summary>The trainer of the open save: the name the walker shows on its trainer card.</summary>
+    private static string? OpenTrainerName()
+    {
+        try
+        {
+            var services = IPlatformApplication.Current?.Services;
+            var current = services?.GetService<ISaveSessionService>()?.Current;
+            if (current is null) return null;
+            return services!.GetService<ISaveEngine>()?.TryDescribe(current.Snapshot.OriginalBytes, current.Snapshot.DisplayName)?.TrainerName;
+        }
+        catch (Exception) { return null; }
+    }
+
     private async Task<WalkerPokemon?> ChoosePokemonAsync()
     {
         await WalkerArt.WarmAsync();
