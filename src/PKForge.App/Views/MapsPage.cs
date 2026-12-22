@@ -898,22 +898,6 @@ public sealed class MapsView : SKCanvasView
 
     // ── Actions ──────────────────────────────────────────────────────────────
 
-
-    // ── Actions ──────────────────────────────────────────────────────────────
-
-
-    private static SKPaint Paint(SKColor color, float size) => new() { Color = color, IsAntialias = true };
-    private static readonly Dictionary<(int, bool), SKFont> Fonts = [];
-    private static SKFont Font(float size, bool bold = false)
-    {
-        var key = ((int)MathF.Round(size * 2f), bold);
-        if (!Fonts.TryGetValue(key, out var font))
-            Fonts[key] = font = new SKFont(SKTypeface.FromFamilyName(null, bold ? SKFontStyle.Bold : SKFontStyle.Normal), size);
-        return font;
-    }
-
-    // ── Actions ──────────────────────────────────────────────────────────────
-
     private async Task HelpAsync()
     {
         if (Choose is null) return;
