@@ -899,6 +899,9 @@ public sealed class MapsView : SKCanvasView
     // ── Actions ──────────────────────────────────────────────────────────────
 
 
+    // ── Actions ──────────────────────────────────────────────────────────────
+
+
     private static SKPaint Paint(SKColor color, float size) => new() { Color = color, IsAntialias = true };
     private static readonly Dictionary<(int, bool), SKFont> Fonts = [];
     private static SKFont Font(float size, bool bold = false)
