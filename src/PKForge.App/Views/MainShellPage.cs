@@ -86,7 +86,7 @@ public sealed class MainShellPage : ContentPage
             new("menu_home_camera", "Caméra", 832f, 1919f, false, () => Navigation.PushAsync(new CameraPage(KnownMoves))),
             new("menu_home_pokewalker", "Pokéwalker", 469f, 1461f, false, () => Navigation.PushAsync(new PokewalkerPage())),
             new("menu_home_parametres", "Paramètres", 789f, 1531f, false, OpenSettingsAsync),
-            new("menu_home_carte", "Cartes", 149f, 1531f, false, () => SoonAsync("Cartes")),
+            new("menu_home_carte", "Cartes", 149f, 1531f, false, () => Navigation.PushAsync(new MapsPage(_sprites))),
         ];
 
         BoxFinder.InBoxes = FindInBoxes;
