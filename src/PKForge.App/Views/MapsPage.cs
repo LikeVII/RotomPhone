@@ -100,7 +100,7 @@ public sealed class MapsView : SKCanvasView
     private static readonly SKColor Ink = SKColor.Parse("#2B3A42");
     private static readonly SKColor Accent = SKColor.Parse("#E9496B");
 
-    private sealed class Table { public string PlaceId = ""; public float X, Y; public float Height; }
+    private sealed class Table { public string PlaceId = ""; public float X, Y = float.NaN, Scroll, MaxScroll; public int Offset; public SKRect Rect; }
     private sealed record Hotspot(SKRect Rect, Action Action);
 
     private readonly ISpriteService _sprites;
@@ -118,7 +118,7 @@ public sealed class MapsView : SKCanvasView
     private long _downTime, _lastTap;
     private Table? _lastTapTable;
     private Table? _dragging;
-    private bool _moved;
+    private bool _moved, _tableMove;
     private float _density = 1f;
 
     public Action? Close { get; set; }
@@ -156,7 +156,27 @@ public sealed class MapsView : SKCanvasView
 
     // ── Camera ───────────────────────────────────────────────────────────────
 
-    private float Fit(float w, float h) => _data is null ? 1f : Math.Min(w / _data.Width, h / _data.Height);
+    // The smallest zoom at which the map still fills the whole screen: no blue behind it.
+    private float Fit(float w, float h)
+    {
+        if (_data is null) return 1f;
+        if (MathF.Abs(_rotation) > 0.5f)
+        {
+            var diagonal = MathF.Sqrt(w * w + h * h);
+            return diagonal / Math.Min(_data.Width, _data.Height);
+        }
+        return Math.Max(w / _data.Width, h / _data.Height);
+    }
+
+    private void ClampCamera(float w, float h)
+    {
+        if (_data is null) return;
+        var rotated = MathF.Abs(_rotation) > 0.5f;
+        var halfW = (rotated ? MathF.Sqrt(w * w + h * h) : w) / 2f / _zoom;
+        var halfH = (rotated ? MathF.Sqrt(w * w + h * h) : h) / 2f / _zoom;
+        _camX = halfW * 2f >= _data.Width ? _data.Width / 2f : Math.Clamp(_camX, halfW, _data.Width - halfW);
+        _camY = halfH * 2f >= _data.Height ? _data.Height / 2f : Math.Clamp(_camY, halfH, _data.Height - halfH);
+    }
 
     private SKPoint Project(float mx, float my, float w, float h)
     {
@@ -176,8 +196,9 @@ public sealed class MapsView : SKCanvasView
     {
         _camX = place.X * (_data?.Width ?? 1f);
         _camY = place.Y * (_data?.Height ?? 1f);
-        _zoom = Fit((float)CanvasSize.Width, (float)CanvasSize.Height) * zoomFactor;
-        _zoomedIn = zoomFactor > 1.5f;
+        _zoom = Math.Max(zoomFactor, Fit((float)CanvasSize.Width, (float)CanvasSize.Height));
+        _zoomedIn = true;
+        ClampCamera((float)CanvasSize.Width, (float)CanvasSize.Height);
     }
 
     // ── Data of the current game ─────────────────────────────────────────────
@@ -208,8 +229,9 @@ public sealed class MapsView : SKCanvasView
             canvas.DrawText("Chargement de la carte…", w / 2f, h / 2f, SKTextAlign.Center, Font(18 * d), wait);
             return;
         }
-        if (_zoom <= 0f) _zoom = Fit(w, h) * 2.2f;
-        _zoom = Math.Clamp(_zoom, Fit(w, h) * 0.8f, Fit(w, h) * 10f);
+        if (_zoom <= 0f) _zoom = Fit(w, h) * 1.3f;
+        _zoom = Math.Clamp(_zoom, Fit(w, h), Math.Max(Fit(w, h), 6f));
+        ClampCamera(w, h);
 
         // Map.
         canvas.Save();
@@ -261,64 +283,117 @@ public sealed class MapsView : SKCanvasView
         if (_tables.Any(t => t.PlaceId == placeId)) return;
         if (_tables.Count >= 3) _tables.RemoveAt(0);
         var n = _tables.Count;
-        _tables.Add(new Table { PlaceId = placeId, X = (12f + n * 28f) * _density, Y = (90f + n * 40f) * _density });
+        _tables.Add(new Table { PlaceId = placeId, Offset = n });
         InvalidateSurface();
+    }
+
+    // Layout of the Figma frame (1080 x 2452 units): u scales it to the screen, top items hang from the top, bottom ones from the bottom.
+    private static readonly Dictionary<string, SKBitmap?> Ui = [];
+    private static SKBitmap? UiImage(string name)
+    {
+        if (Ui.TryGetValue(name, out var cached)) return cached;
+        SKBitmap? bitmap = null;
+        try { using var stream = FileSystem.OpenAppPackageFileAsync($"maps/ui/{name}.png").GetAwaiter().GetResult(); bitmap = SKBitmap.Decode(stream); }
+        catch { /* no drawing from the designer yet: a plain stand-in is drawn */ }
+        return Ui[name] = bitmap;
+    }
+
+    private bool Asset(SKCanvas canvas, string name, SKRect rect)
+    {
+        if (UiImage(name) is not { } bitmap) return false;
+        canvas.DrawBitmap(bitmap, rect, null);
+        return true;
     }
 
     private void DrawTable(SKCanvas canvas, Table table, float w, float h)
     {
-        var d = _density;
+        var u = _density * (float)Width / 1080f;
         var place = _data!.Places.FirstOrDefault(p => p.Id == table.PlaceId);
         if (place is null) return;
         var rows = _data.ByVersion[_version].GetValueOrDefault(table.PlaceId) ?? [];
-        var tw = Math.Min(w - 24 * d, 380 * d);
-        var rowH = 36 * d;
-        var headH = 36 * d;
         var groups = rows.GroupBy(r => (r.Area, r.Method)).OrderBy(g => g.Key.Area).ThenBy(g => g.Key.Method).ToList();
-        var height = 44 * d + groups.Sum(g => headH + g.Select(r => (r.Species, r.Form)).Distinct().Count() * rowH) + 8 * d;
-        table.Height = height;
-        table.X = Math.Clamp(table.X, 0, Math.Max(0, w - tw));
-        table.Y = Math.Clamp(table.Y, 0, Math.Max(0, h - 120 * d));
-        var rect = new SKRect(table.X, table.Y, table.X + tw, table.Y + Math.Min(height, h - table.Y - 110 * d));
-        using var back = new SKPaint { Color = SKColor.Parse("#F4FAFB"), IsAntialias = true };
-        canvas.DrawRoundRect(rect, 22 * d, 22 * d, back);
-        canvas.Save();
-        canvas.ClipRoundRect(new SKRoundRect(rect, 22 * d), SKClipOperation.Intersect, true);
-        using var head = new SKPaint { Color = Accent, IsAntialias = true };
-        canvas.DrawRect(new SKRect(rect.Left, rect.Top, rect.Right, rect.Top + 40 * d), head);
-        using var white = Paint(SKColors.White, 0);
-        canvas.DrawText(place.Name, rect.Left + 16 * d, rect.Top + 28 * d, SKTextAlign.Left, Font(20 * d, true), white);
-        var y = rect.Top + 44 * d;
+        var panelW = 562f * u;
+        float rowH = 73f * u, gap = 4f * u, band = 56f * u, headTop = 66f * u, headH = 122f * u;
+        var lines = groups.Select(g => g.GroupBy(r => (r.Species, r.Form)).OrderByDescending(x => x.Sum(r => r.Rate)).ToList()).ToList();
+        var contentH = lines.Sum(l => band + gap + l.Count * (rowH + gap));
+        var maxPanel = 722f * u;
+        var panelH = Math.Min(maxPanel, headTop + headH + gap + contentH + 12 * u);
+        if (float.IsNaN(table.Y)) { table.X = (w - panelW) / 2f; table.Y = h - (2452f - 2146f) * u - panelH - table.Offset * 60f * u; }
+        table.X = Math.Clamp(table.X, 0, Math.Max(0, w - panelW));
+        table.Y = Math.Clamp(table.Y, 0, Math.Max(0, h - panelH));
+        var rect = new SKRect(table.X, table.Y, table.X + panelW, table.Y + panelH);
+        table.Rect = rect;
+        var viewH = panelH - (headTop + headH + gap) - 8 * u;
+        table.MaxScroll = Math.Max(0, contentH - viewH);
+        table.Scroll = Math.Clamp(table.Scroll, 0, table.MaxScroll);
+
+        using var glass = new SKPaint { Color = new SKColor(240, 245, 248, 215), IsAntialias = true };
+        canvas.DrawRoundRect(rect, 30 * u, 30 * u, glass);
+        using var title = Paint(SKColor.Parse("#2C6BE0"), 0);
+        canvas.DrawText(place.Name, rect.MidX, rect.Top + 46 * u, SKTextAlign.Center, Font(40 * u, true), title);
+
+        using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
+        using var cream = new SKPaint { Color = SKColor.Parse("#FBEBC5"), IsAntialias = true };
+        using var grey = new SKPaint { Color = SKColor.Parse("#E6E8EE"), IsAntialias = true };
+        using var greenBand = new SKPaint { Color = SKColor.Parse("#8EE06A"), IsAntialias = true };
         using var ink = Paint(Ink, 0);
-        using var soft = Paint(SKColor.Parse("#6B7C85"), 0);
-        using var band = new SKPaint { Color = SKColor.Parse("#8ED081"), IsAntialias = true };
-        foreach (var group in groups)
+        using var soft = Paint(SKColor.Parse("#5C6B74"), 0);
+        float x0 = rect.Left + 12 * u, c1 = 281 * u, c2 = 99 * u, c3 = 150 * u;
+        var y0 = rect.Top + headTop;
+        void Cell(SKRect r, SKPaint fill) => canvas.DrawRoundRect(r, 8 * u, 8 * u, fill);
+        var headRects = new[]
         {
-            canvas.DrawRect(new SKRect(rect.Left, y, rect.Right, y + headH - 4 * d), band);
+            (new SKRect(x0, y0, x0 + c1, y0 + headH), "Pokémon"),
+            (new SKRect(x0 + c1 + gap, y0, x0 + c1 + gap + c2, y0 + headH), "Niveau"),
+            (new SKRect(x0 + c1 + c2 + 2 * gap, y0, x0 + c1 + c2 + c3 + 2 * gap, y0 + headH), "Taux"),
+        };
+        foreach (var (r, label) in headRects)
+        {
+            Cell(r, white);
+            canvas.DrawText(label, r.MidX, r.MidY + 12 * u, SKTextAlign.Center, Font(34 * u), ink);
+        }
+
+        canvas.Save();
+        var view = new SKRect(rect.Left, y0 + headH + gap, rect.Right, rect.Bottom - 8 * u);
+        canvas.ClipRect(view);
+        var y = view.Top - table.Scroll;
+        for (var g = 0; g < groups.Count; g++)
+        {
+            var group = groups[g];
+            canvas.DrawRoundRect(new SKRect(x0, y, x0 + c1 + c2 + c3 + 4 * gap, y + band), 8 * u, 8 * u, greenBand);
             var label = MethodLabels.GetValueOrDefault(group.Key.Method, group.Key.Method);
             var area = _data.AreaNames[group.Key.Area];
-            canvas.DrawText(area.Length > 0 ? $"{label} · {char.ToUpper(area[0])}{area[1..]}" : label, rect.Left + 16 * d, y + 24 * d, SKTextAlign.Left, Font(16 * d, true), ink);
-            canvas.DrawText("Niv.", rect.Right - 110 * d, y + 24 * d, SKTextAlign.Right, Font(14 * d), soft);
-            canvas.DrawText("Taux", rect.Right - 16 * d, y + 24 * d, SKTextAlign.Right, Font(14 * d), soft);
-            y += headH;
-            // The same Pokémon on several slots: one line, rates added.
-            foreach (var line in group.GroupBy(r => (r.Species, r.Form)).OrderByDescending(g => g.Sum(r => r.Rate)))
+            if (area.Length > 0) label += $" · {char.ToUpper(area[0])}{area[1..]}";
+            var mid = x0 + (c1 + c2 + c3 + 4 * gap) / 2f;
+            var icon = new SKRect(mid - 150 * u, y + 3 * u, mid - 150 * u + 69 * u, y + 53 * u);
+            Asset(canvas, "methode_" + group.Key.Method, icon);
+            canvas.DrawText(label, mid + 20 * u, y + 40 * u, SKTextAlign.Center, Font(32 * u, true), ink);
+            y += band + gap;
+            foreach (var line in lines[g])
             {
-                if (y > rect.Bottom) break;
                 var species = line.Key.Species;
-                var bitmap = _sprites.GetSprite(species, line.Key.Form, false);
-                if (bitmap is null) _sprites.Warm(species, line.Key.Form, false, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
-                else canvas.DrawBitmap(bitmap, new SKRect(rect.Left + 40 * d, y, rect.Left + 40 * d + rowH, y + rowH));
-                var chosen = species == _species;
-                canvas.DrawText($"{species:0000}", rect.Left + 12 * d, y + 24 * d, SKTextAlign.Left, Font(12 * d), soft);
-                canvas.DrawText(SpeciesName(species), rect.Left + 40 * d + rowH + 4 * d, y + 24 * d, SKTextAlign.Left, Font(16 * d, chosen), chosen ? head : ink);
-                var min = line.Min(r => r.Min);
-                var max = line.Max(r => r.Max);
-                canvas.DrawText(min == max ? $"{min}" : $"{min}-{max}", rect.Right - 110 * d, y + 24 * d, SKTextAlign.Right, Font(15 * d), ink);
-                canvas.DrawText($"{line.Sum(r => r.Rate)} %", rect.Right - 16 * d, y + 24 * d, SKTextAlign.Right, Font(15 * d), ink);
-                var rowRect = new SKRect(rect.Left, y, rect.Right, y + rowH);
-                _hot.Add(new Hotspot(rowRect, () => { _species = species; InvalidateSurface(); }));
-                y += rowH;
+                var rowRect = new SKRect(x0, y, x0 + c1, y + rowH);
+                if (rowRect.Bottom > view.Top && rowRect.Top < view.Bottom)
+                {
+                    var chosen = species == _species;
+                    Cell(rowRect, chosen ? cream : grey);
+                    var bitmap = _sprites.GetSprite(species, line.Key.Form, false);
+                    if (bitmap is null) _sprites.Warm(species, line.Key.Form, false, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
+                    else canvas.DrawBitmap(bitmap, new SKRect(rowRect.Left + 89 * u, y + 9 * u, rowRect.Left + 144 * u, y + 64 * u), null);
+                    canvas.DrawText($"{species:0000}", rowRect.Left + 17 * u, y + 47 * u, SKTextAlign.Left, Font(30 * u), soft);
+                    canvas.DrawText(SpeciesName(species), rowRect.Left + 151 * u, y + 47 * u, SKTextAlign.Left, Font(30 * u, chosen), ink);
+                    var levelRect = new SKRect(x0 + c1 + gap, y, x0 + c1 + gap + c2, y + rowH);
+                    Cell(levelRect, grey);
+                    var min = line.Min(r => r.Min);
+                    var max = line.Max(r => r.Max);
+                    canvas.DrawText(min == max ? $"{min}" : $"{min}-{max}", levelRect.MidX, y + 47 * u, SKTextAlign.Center, Font(32 * u), ink);
+                    var rateRect = new SKRect(x0 + c1 + c2 + 2 * gap, y, x0 + c1 + c2 + c3 + 2 * gap, y + rowH);
+                    Cell(rateRect, cream);
+                    canvas.DrawText($"{line.Sum(r => r.Rate)} %", rateRect.MidX, y + 47 * u, SKTextAlign.Center, Font(32 * u), ink);
+                    var clipped = SKRect.Intersect(rowRect, view);
+                    if (!clipped.IsEmpty) _hot.Add(new Hotspot(clipped, () => { _species = species; InvalidateSurface(); }));
+                }
+                y += rowH + gap;
             }
         }
         canvas.Restore();
@@ -326,72 +401,136 @@ public sealed class MapsView : SKCanvasView
 
     private void DrawInterface(SKCanvas canvas, float w, float h, List<MapData.Place> markers)
     {
-        var d = _density;
-        var inset = 12 * d;
-        // Top: game.
-        var gameRect = new SKRect(inset, 40 * d, inset + 200 * d, 40 * d + 40 * d);
-        Button(canvas, gameRect, _data!.VersionNames[_version] + " ▾", () => _ = ChooseGameAsync());
+        var u = _density * (float)Width / 1080f;
+        float Bot(float designY) => h - (2452f - designY) * u;
+        SKRect R(float x, float y, float width, float height, bool bottom) => bottom
+            ? new SKRect(x * u, Bot(y), (x + width) * u, Bot(y + height))
+            : new SKRect(x * u, y * u, (x + width) * u, (y + height) * u);
 
-        // Compass.
-        var c = new SKPoint(w - 40 * d, 62 * d);
-        using var disk = new SKPaint { Color = SKColors.White, IsAntialias = true };
-        canvas.DrawCircle(c, 26 * d, disk);
+        // Top bar: the two versions' stamps, the title and the game switch.
+        var bar = R(19, 24, 729, 100, false);
+        using var glass = new SKPaint { Color = new SKColor(30, 60, 90, 150), IsAntialias = true };
+        using var line = new SKPaint { Color = new SKColor(255, 255, 255, 120), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3 * u };
+        canvas.DrawRoundRect(bar, 50 * u, 50 * u, glass);
+        canvas.DrawRoundRect(bar, 50 * u, 50 * u, line);
+        string[] stamps = _version < 2 ? ["soleil", "lune"] : ["ultra_soleil", "ultra_lune"];
+        for (var i = 0; i < 2; i++)
+        {
+            var rect = R(61 + i * 73, 42, 64, 64, false);
+            if (!Asset(canvas, "jeu_" + stamps[i], rect))
+            {
+                using var chip = new SKPaint { Color = i == 0 ? SKColor.Parse("#F7A23B") : SKColor.Parse("#7B6CF0"), IsAntialias = true };
+                canvas.DrawRoundRect(rect, 12 * u, 12 * u, chip);
+            }
+        }
+        using var titleInk = Paint(SKColors.White, 0);
+        canvas.DrawText("Pokédex d’Alola", bar.Left + 400 * u, bar.Top + 66 * u, SKTextAlign.Center, Font(46 * u, true), titleInk);
+        var refresh = R(658, 39, 70, 70, false);
+        if (!Asset(canvas, "btn_actualiser", refresh))
+        {
+            using var disk = new SKPaint { Color = new SKColor(255, 255, 255, 200), IsAntialias = true };
+            canvas.DrawCircle(refresh.MidX, refresh.MidY, 35 * u, disk);
+            canvas.DrawText("⟳", refresh.MidX, refresh.MidY + 12 * u, SKTextAlign.Center, Font(40 * u), Paint(Ink, 0));
+        }
+        _hot.Add(new Hotspot(bar, () => _ = ChooseGameAsync()));
+
+        // Compass, top right.
+        var c = new SKPoint(1008 * u, 76 * u);
+        using var north = new SKPaint { Color = Accent, IsAntialias = true };
+        using var south = new SKPaint { Color = SKColor.Parse("#DDE5EA"), IsAntialias = true };
         canvas.Save();
         canvas.Translate(c.X, c.Y);
         canvas.RotateDegrees(_rotation);
-        using var north = new SKPaint { Color = Accent, IsAntialias = true };
-        using var south = new SKPaint { Color = SKColor.Parse("#9AA7AE"), IsAntialias = true };
-        using var up = new SKPath(); up.MoveTo(0, -20 * d); up.LineTo(-8 * d, 0); up.LineTo(8 * d, 0); up.Close();
-        using var down = new SKPath(); down.MoveTo(0, 20 * d); down.LineTo(-8 * d, 0); down.LineTo(8 * d, 0); down.Close();
+        using var up = new SKPath(); up.MoveTo(0, -46 * u); up.LineTo(-16 * u, 0); up.LineTo(16 * u, 0); up.Close();
+        using var down = new SKPath(); down.MoveTo(0, 46 * u); down.LineTo(-16 * u, 0); down.LineTo(16 * u, 0); down.Close();
         canvas.DrawPath(up, north);
         canvas.DrawPath(down, south);
         canvas.Restore();
-        using var state = Paint(Ink, 0);
-        canvas.DrawText(_rotationFree ? "libre" : "fixe", c.X, c.Y + 42 * d, SKTextAlign.Center, Font(12 * d), state);
-        _hot.Add(new Hotspot(new SKRect(c.X - 30 * d, c.Y - 30 * d, c.X + 30 * d, c.Y + 30 * d), () =>
+        canvas.DrawText(_rotationFree ? "libre" : "fixe", c.X, c.Y + 74 * u, SKTextAlign.Center, Font(24 * u, true), Paint(SKColors.White, 0));
+        _hot.Add(new Hotspot(new SKRect(c.X - 55 * u, c.Y - 55 * u, c.X + 55 * u, c.Y + 85 * u), () =>
         {
             _rotationFree = !_rotationFree;
             if (!_rotationFree) _rotation = 0f;
             InvalidateSurface();
         }));
 
-        // Unavailable.
+        // Not in this game.
         if (_species > 0 && markers.Count == 0)
         {
-            var box = new SKRect(w / 2f - 110 * d, h / 2f - 26 * d, w / 2f + 110 * d, h / 2f + 26 * d);
-            using var yellow = new SKPaint { Color = SKColor.Parse("#FFD84A"), IsAntialias = true };
-            canvas.DrawRoundRect(box, 14 * d, 14 * d, yellow);
-            using var text = Paint(Ink, 0);
-            canvas.DrawText("Indisponible", box.MidX, box.MidY + 7 * d, SKTextAlign.Center, Font(22 * d, true), text);
+            var box = R(109, 1144, 863, 112, false);
+            using var orange = new SKPaint { Color = SKColor.Parse("#F8B91C"), IsAntialias = true };
+            using var rim = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 8 * u };
+            if (!Asset(canvas, "bandeau_indisponible", box))
+            {
+                canvas.DrawRoundRect(box, 36 * u, 36 * u, orange);
+                canvas.DrawRoundRect(box, 36 * u, 36 * u, rim);
+                canvas.DrawText("Indisponible", box.MidX, box.MidY + 22 * u, SKTextAlign.Center, Font(62 * u, true), Paint(SKColor.Parse("#5A3200"), 0));
+            }
         }
 
-        // Bottom row.
-        var bottom = h - 24 * d;
-        var size = 52 * d;
-        Button(canvas, new SKRect(inset, bottom - size, inset + size, bottom), "?", () => _ = Tell?.Invoke("Légende", "Point jaune : lieu de rencontre.\nPoint rouge : lieu sans Pokémon choisi.\nTouche un lieu pour voir ses rencontres, touche un Pokémon du tableau pour le choisir.\nAppui long sur un tableau pour le déplacer, double appui pour le fermer."));
-        Button(canvas, new SKRect(w / 2f - size / 2f, bottom - size, w / 2f + size / 2f, bottom), "✕", () => Close?.Invoke(), Accent, SKColors.White);
-        Button(canvas, new SKRect(w - inset - 110 * d, bottom - size, w - inset, bottom), _zoomedIn ? "Dézoomer" : "Zoomer", ToggleZoom);
-        if (!_fromDex) Button(canvas, new SKRect(w - inset - size, bottom - size * 2 - 10 * d, w - inset, bottom - size - 10 * d), "🔍", () => _ = SearchAsync());
+        // Left tab "?", right tab "search".
+        using var cyan = new SKPaint { Color = SKColor.Parse("#35C4E8"), IsAntialias = true };
+        var help = R(0, 1943, 115, 155, true);
+        if (!Asset(canvas, "btn_aide", help))
+        {
+            canvas.DrawRoundRect(new SKRect(help.Left - 40 * u, help.Top, help.Right, help.Bottom), 40 * u, 40 * u, cyan);
+            canvas.DrawText("?", help.MidX - 8 * u, help.MidY + 28 * u, SKTextAlign.Center, Font(90 * u, true), Paint(SKColors.White, 0));
+        }
+        _hot.Add(new Hotspot(help, () => _ = Tell?.Invoke("Légende", "Les repères montrent les lieux où l'on rencontre des Pokémon.\nTouche un lieu pour ouvrir son tableau, touche un Pokémon du tableau pour le suivre.\nGlisse dans un tableau pour le faire défiler, appui long pour le déplacer, double appui pour le fermer.")));
+        if (!_fromDex)
+        {
+            var search = R(944, 1941, 136, 159, true);
+            if (!Asset(canvas, "btn_recherche", search))
+            {
+                canvas.DrawRoundRect(new SKRect(search.Left, search.Top, search.Right + 40 * u, search.Bottom), 40 * u, 40 * u, cyan);
+                canvas.DrawText("🔍", search.MidX - 12 * u, search.MidY + 22 * u, SKTextAlign.Center, Font(70 * u), Paint(SKColors.White, 0));
+            }
+            _hot.Add(new Hotspot(search, () => _ = SearchAsync()));
+        }
 
-        // Species selector and place arrows.
-        var row2 = bottom - size - 12 * d;
+        // Round buttons: previous / next place, exit, zoom.
         if (_species > 0)
         {
-            Button(canvas, new SKRect(inset, row2 - 44 * d, inset + 44 * d, row2), "‹", () => StepSpecies(-1));
-            Button(canvas, new SKRect(inset + 48 * d, row2 - 44 * d, inset + 220 * d, row2), SpeciesName(_species), () => { });
-            Button(canvas, new SKRect(inset + 224 * d, row2 - 44 * d, inset + 268 * d, row2), "›", () => StepSpecies(1));
-            Button(canvas, new SKRect(w - inset - 96 * d, row2 - 44 * d, w - inset - 50 * d, row2), "◀", () => StepPlace(markers, -1));
-            Button(canvas, new SKRect(w - inset - 44 * d, row2 - 44 * d, w - inset, row2), "▶", () => StepPlace(markers, 1));
+            RoundButton(canvas, R(43, 2189, 74, 74, true), "btn_precedent", "‹", () => StepPlace(markers, -1), "#2E86F0");
+            RoundButton(canvas, R(963, 2189, 74, 74, true), "btn_suivant", "›", () => StepPlace(markers, 1), "#2E86F0");
+        }
+        var exit = R(470, 2256, 140, 157, true);
+        if (!Asset(canvas, "btn_fermer", exit))
+        {
+            using var ring = new SKPaint { Color = SKColor.Parse("#EE5A3C"), IsAntialias = true };
+            using var core = new SKPaint { Color = SKColor.Parse("#6C7B94"), IsAntialias = true };
+            canvas.DrawCircle(exit.MidX, exit.Bottom - 70 * u, 66 * u, ring);
+            canvas.DrawCircle(exit.MidX, exit.Bottom - 70 * u, 52 * u, core);
+            canvas.DrawText("✕", exit.MidX, exit.Bottom - 56 * u, SKTextAlign.Center, Font(50 * u, true), Paint(SKColors.White, 0));
+        }
+        _hot.Add(new Hotspot(exit, () => Close?.Invoke()));
+        RoundButton(canvas, R(930, 2292, 118, 118, true), _zoomedIn ? "btn_zoom_arriere" : "btn_zoom_pokemon", _zoomedIn ? "−" : "+", ToggleZoom, "#2FA7F2");
+
+        // The Pokémon switch, bottom left.
+        if (_species > 0)
+        {
+            var box = R(39, 2337, 296, 120, true);
+            using var navy = new SKPaint { Color = SKColor.Parse("#1D3E8F"), IsAntialias = true };
+            if (!Asset(canvas, "bouton_switch", box)) canvas.DrawRoundRect(box, 20 * u, 20 * u, navy);
+            RoundButton(canvas, R(43, 2337, 89, 89, true), "btn_pokemon_precedent", "◀", () => StepSpecies(-1), "#F5A31B");
+            RoundButton(canvas, R(330, 2337, 89, 89, true), "btn_pokemon_suivant", "▶", () => StepSpecies(1), "#F5A31B");
+            var bitmap = _sprites.GetSprite(_species, 0, false);
+            if (bitmap is null) _sprites.Warm(_species, 0, false, () => MainThread.BeginInvokeOnMainThread(InvalidateSurface));
+            else canvas.DrawBitmap(bitmap, R(154, 2337, 76, 76, true), null);
+            canvas.DrawText(SpeciesName(_species), box.MidX, box.Bottom - 8 * u, SKTextAlign.Center, Font(34 * u, true), Paint(SKColors.White, 0));
         }
     }
 
-    private void Button(SKCanvas canvas, SKRect rect, string label, Action action, SKColor? fill = null, SKColor? ink = null)
+    private void RoundButton(SKCanvas canvas, SKRect rect, string asset, string glyph, Action action, string color)
     {
-        var d = _density;
-        using var back = new SKPaint { Color = fill ?? new SKColor(255, 255, 255, 235), IsAntialias = true };
-        canvas.DrawRoundRect(rect, rect.Height / 2f, rect.Height / 2f, back);
-        using var text = Paint(ink ?? Ink, 0);
-        canvas.DrawText(label, rect.MidX, rect.MidY + 6 * d, SKTextAlign.Center, Font(Math.Min(18 * d, rect.Height * 0.45f), true), text);
+        if (!Asset(canvas, asset, rect))
+        {
+            using var back = new SKPaint { Color = SKColor.Parse(color), IsAntialias = true };
+            using var rim = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = rect.Width * 0.06f };
+            canvas.DrawCircle(rect.MidX, rect.MidY, rect.Width / 2f, back);
+            canvas.DrawCircle(rect.MidX, rect.MidY, rect.Width / 2f, rim);
+            canvas.DrawText(glyph, rect.MidX, rect.MidY + rect.Width * 0.18f, SKTextAlign.Center, Font(rect.Width * 0.55f, true), Paint(SKColors.White, 0));
+        }
         _hot.Add(new Hotspot(rect, action));
     }
 
@@ -447,7 +586,7 @@ public sealed class MapsView : SKCanvasView
     private void GoToFirst()
     {
         var first = Markers().OrderBy(p => p.X).FirstOrDefault();
-        if (first is not null) { CenterOn(first, 3f); OpenTable(first.Id); }
+        if (first is not null) { CenterOn(first, 2f); OpenTable(first.Id); }
     }
 
     private void StepPlace(List<MapData.Place> markers, int step)
@@ -456,7 +595,7 @@ public sealed class MapsView : SKCanvasView
         var ordered = markers.OrderBy(p => p.X).ToList();
         var current = _tables.Count > 0 ? ordered.FindIndex(p => p.Id == _tables[^1].PlaceId) : -1;
         var next = ordered[((current + step) % ordered.Count + ordered.Count) % ordered.Count];
-        CenterOn(next, 3f);
+        CenterOn(next, 2f);
         OpenTable(next.Id);
         InvalidateSurface();
     }
@@ -467,7 +606,7 @@ public sealed class MapsView : SKCanvasView
         var h = (float)CanvasSize.Height;
         if (_zoomedIn)
         {
-            _zoom = Fit(w, h) * 1.1f;
+            _zoom = Fit(w, h);
             _camX = _data!.Width / 2f;
             _camY = _data.Height / 2f;
             _zoomedIn = false;
@@ -475,7 +614,7 @@ public sealed class MapsView : SKCanvasView
         else
         {
             var target = _tables.Count > 0 ? _data!.Places.FirstOrDefault(p => p.Id == _tables[^1].PlaceId) : Markers().OrderBy(p => p.X).FirstOrDefault();
-            if (target is not null) CenterOn(target, 3f);
+            if (target is not null) CenterOn(target, 2f);
             else { _zoom *= 2f; _zoomedIn = true; }
         }
         InvalidateSurface();
@@ -483,14 +622,10 @@ public sealed class MapsView : SKCanvasView
 
     // ── Touch ────────────────────────────────────────────────────────────────
 
-    private Table? TableAt(SKPoint p, float w)
+    private Table? TableAt(SKPoint p)
     {
-        var tw = Math.Min(w - 24 * _density, 380 * _density);
         for (var i = _tables.Count - 1; i >= 0; i--)
-        {
-            var t = _tables[i];
-            if (p.X >= t.X && p.X <= t.X + tw && p.Y >= t.Y && p.Y <= t.Y + Math.Min(t.Height, 600 * _density)) return t;
-        }
+            if (_tables[i].Rect.Contains(p)) return _tables[i];
         return null;
     }
 
@@ -506,8 +641,8 @@ public sealed class MapsView : SKCanvasView
                 _pointers[e.Id] = p;
                 if (_pointers.Count == 1)
                 {
-                    _downAt = p; _downTime = now; _moved = false;
-                    _dragging = TableAt(p, w);
+                    _downAt = p; _downTime = now; _moved = false; _tableMove = false;
+                    _dragging = TableAt(p);
                 }
                 else _dragging = null;
                 break;
@@ -530,7 +665,8 @@ public sealed class MapsView : SKCanvasView
                 }
                 else if (_dragging is { } table)
                 {
-                    if (now - _downTime >= 350) { table.X += p.X - before.X; table.Y += p.Y - before.Y; _moved = true; }
+                    if (now - _downTime >= 350 || _tableMove) { _tableMove = true; table.X += p.X - before.X; table.Y += p.Y - before.Y; _moved = true; }
+                    else if (Dist(p, _downAt) > 12 * _density) { table.Scroll -= p.Y - before.Y; _moved = true; }
                 }
                 else
                 {
@@ -555,7 +691,7 @@ public sealed class MapsView : SKCanvasView
 
     private void Tap(SKPoint p, long now)
     {
-        var tableHit = TableAt(p, (float)CanvasSize.Width);
+        var tableHit = TableAt(p);
         if (tableHit is not null && _lastTapTable == tableHit && now - _lastTap < 350)
         {
             _tables.Remove(tableHit);

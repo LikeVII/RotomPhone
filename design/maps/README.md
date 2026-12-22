@@ -31,3 +31,21 @@ Format de nom : minuscules, sans accent, mots séparés par `_`.
 - Une icône par élément spécifique au jeu : `legende_*.png`
 
 Tu peux aussi laisser des maquettes dans `design/maps/maquettes/`.
+
+## Tailles (en pixels, d'après le Figma « Maps », écran de 1080 × 2452)
+| Fichier | Taille |
+|---|---|
+| `jeu_*.png` (icônes de version, barre du haut) | 64 × 64 |
+| `btn_actualiser.png` | 70 × 70 |
+| `btn_precedent.png`, `btn_suivant.png` | 74 × 74 |
+| `btn_pokemon_precedent.png`, `btn_pokemon_suivant.png` | 89 × 89 |
+| `btn_fermer.png` | 140 × 157 |
+| `btn_zoom_pokemon.png`, `btn_zoom_arriere.png` | 118 × 118 |
+| `btn_aide.png` (onglet gauche) | 115 × 155 |
+| `btn_recherche.png` (onglet droit) | 136 × 159 |
+| `bandeau_indisponible.png` | 863 × 112 |
+| `bouton_switch.png` (fond du sélecteur de Pokémon) | 296 × 120 |
+| `methode_*.png` (icône de la bande verte) | 69 × 50 |
+| `icone_intrusion.png` | 44 × 44 |
+
+Les fichiers de ce dossier sont ajoutés à l'appli automatiquement : dès qu'un `.png` du bon nom est là, il remplace le dessin provisoire.

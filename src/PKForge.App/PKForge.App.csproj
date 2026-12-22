@@ -51,6 +51,7 @@
     <MauiAsset Include="Resources/AppIcon/pkforge.png" LogicalName="ui/logo.png" />
     <MauiAsset Include="Resources/Raw/encounters/*.json" LogicalName="encounters/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/Raw/maps/*.webp" LogicalName="maps/%(Filename)%(Extension)" />
+    <MauiAsset Include="../../design/maps/*.png" LogicalName="maps/ui/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/Raw/maps/*.json" LogicalName="maps/%(Filename)%(Extension)" />
     <MauiAsset Include="Resources/Events/*.bin.gz" LogicalName="events/%(Filename)%(Extension)" />
     <MauiAsset Include="../../external/PKHeX/PKHeX.Drawing.PokeSprite/Resources/img/Big Pokemon Sprites/*.png" LogicalName="sprites/%(Filename)%(Extension)" />
