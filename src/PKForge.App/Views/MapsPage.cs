@@ -319,20 +319,27 @@ public sealed class MapsView : SKCanvasView
 
     private static RectF MapBounds => MapData.Bounds ?? new RectF(0, 0, MapData.Width, MapData.Height);
 
+    // Half of the screen's footprint on the map (in map pixels) once the map is turned: the camera keeps it inside the map.
+    private (float X, float Y) Reach(float w, float h)
+    {
+        var (sin, cos) = MathF.SinCos(_rotation * MathF.PI / 180f);
+        return ((MathF.Abs(cos) * w + MathF.Abs(sin) * h) / 2f, (MathF.Abs(sin) * w + MathF.Abs(cos) * h) / 2f);
+    }
+
     // The smallest zoom at which the map still fills the whole screen: nothing but map behind.
     private float Fit(float w, float h)
     {
         var b = MapBounds;
-        if (MathF.Abs(_rotation) > 0.5f) return MathF.Sqrt(w * w + h * h) / Math.Min(b.Width, b.Height);
-        return Math.Max(w / b.Width, h / b.Height);
+        var (rx, ry) = Reach(w, h);
+        return Math.Max(rx * 2f / b.Width, ry * 2f / b.Height) * 1.002f;
     }
 
     private void ClampCamera(float w, float h)
     {
         var b = MapBounds;
-        var rotated = MathF.Abs(_rotation) > 0.5f;
-        var halfW = (rotated ? MathF.Sqrt(w * w + h * h) : w) / 2f / _zoom;
-        var halfH = (rotated ? MathF.Sqrt(w * w + h * h) : h) / 2f / _zoom;
+        var (rx, ry) = Reach(w, h);
+        var halfW = rx / _zoom;
+        var halfH = ry / _zoom;
         _camX = halfW * 2f >= b.Width ? b.Left + b.Width / 2f : Math.Clamp(_camX, b.Left + halfW, b.Right - halfW);
         _camY = halfH * 2f >= b.Height ? b.Top + b.Height / 2f : Math.Clamp(_camY, b.Top + halfH, b.Bottom - halfH);
     }
@@ -485,7 +492,9 @@ public sealed class MapsView : SKCanvasView
         var u = _density * (float)Width / 1080f;
         float Bot(float y) => h - (2452f - y) * u;
         using var back = new SKPaint { Color = new SKColor(0, 0, 0, 170), IsAntialias = true };
-        canvas.DrawRoundRect(new SKRect(250 * u, Bot(1680), 830 * u, Bot(1980)), 30 * u, 30 * u, back);
+        var panel = new SKRect(250 * u, Bot(1680), 830 * u, Bot(1980));
+        _hot.Add(new Hotspot(panel, () => { }));
+        canvas.DrawRoundRect(panel, 30 * u, 30 * u, back);
         canvas.DrawText($"Zones : {_dx:0} / {_dy:0}", 540 * u, Bot(1730), SKTextAlign.Center, Font(34 * u, true), Paint(SKColors.White, 0));
         void Pad(string label, float x, float y, Action action)
         {
@@ -505,7 +514,6 @@ public sealed class MapsView : SKCanvasView
             try { Preferences.Default.Set("maps_dx", _dx); Preferences.Default.Set("maps_dy", _dy); } catch { /* not kept */ }
             Redraw();
         });
-        _hot.Add(new Hotspot(new SKRect(250 * u, Bot(1680), 830 * u, Bot(1980)), () => { }));
     }
 
     private void DrawMarker(SKCanvas canvas, MapData.Area area, float w, float h, bool lit)
@@ -612,22 +620,22 @@ public sealed class MapsView : SKCanvasView
         var rect = new SKRect(table.X, table.Y, table.X + panelW, table.Y + panelH);
         table.Rect = rect;
 
-        using var glass = new SKPaint { Color = new SKColor(215, 215, 215, 120), IsAntialias = true };
-        canvas.DrawRoundRect(rect, 30 * s, 30 * s, glass);
+        using var glass = new SKPaint { Color = new SKColor(217, 217, 217, 51), IsAntialias = true };
+        canvas.DrawRoundRect(rect, 16 * s, 16 * s, glass);
         using var title = Paint(SKColors.White, 0);
         canvas.DrawText(area.Name, rect.MidX, rect.Top + 46 * s, SKTextAlign.Center, Font(39 * s, true), title);
 
         using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
-        using var cell = new SKPaint { Color = new SKColor(252, 252, 252, 215), IsAntialias = true };
-        using var chosenCell = new SKPaint { Color = new SKColor(255, 238, 186, 240), IsAntialias = true };
+        using var cell = new SKPaint { Color = new SKColor(255, 255, 255, 179), IsAntialias = true };
+        using var chosenCell = new SKPaint { Color = new SKColor(255, 238, 186, 220), IsAntialias = true };
         using var sunCell = new SKPaint { Color = new SKColor(124, 192, 250, 215), IsAntialias = true };
         using var moonCell = new SKPaint { Color = new SKColor(185, 166, 230, 215), IsAntialias = true };
-        using var greenBand = new SKPaint { Color = new SKColor(142, 232, 110), IsAntialias = true };
+        using var greenBand = new SKPaint { Color = new SKColor(0x8E, 0xE8, 0x6E), IsAntialias = true };
         using var ink = Paint(SKColors.Black, 0);
         using var soft = Paint(SKColors.Black, 0);
         var x0 = rect.Left + pad * s;
         var y0 = rect.Top + headTop * s;
-        void Cell(SKRect r, SKPaint fill) => canvas.DrawRoundRect(r, 8 * s, 8 * s, fill);
+        void Cell(SKRect r, SKPaint fill) => canvas.DrawRoundRect(r, 4 * s, 4 * s, fill);
         var colPoke = new SKRect(x0, y0, x0 + c1 * s, y0 + headH * s);
         var colLevel = new SKRect(colPoke.Right + gap * s, y0, colPoke.Right + (gap + c2) * s, y0 + headH * s);
         var colRate = new SKRect(colLevel.Right + gap * s, y0, colLevel.Right + (gap + c3) * s, y0 + headH * s);
@@ -648,7 +656,7 @@ public sealed class MapsView : SKCanvasView
         foreach (var group in groups)
         {
             var bandRect = new SKRect(x0, y, hasCond ? colCond.Right : colRate.Right, y + band * s);
-            canvas.DrawRoundRect(bandRect, 8 * s, 8 * s, greenBand);
+            canvas.DrawRoundRect(bandRect, 4 * s, 4 * s, greenBand);
             var label = MethodLabels.GetValueOrDefault(group.Method, group.Method);
             if (UiImage(MethodIcon(group.Method)) is { } methodBitmap)
             {
