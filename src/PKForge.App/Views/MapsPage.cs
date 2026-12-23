@@ -34,7 +34,7 @@ public sealed class MapsPage : ContentPage
 public sealed class MapData
 {
     public const int Tile = 512, Cols = 16, Rows = 15;
-    public const float Pxu = Tile / 0.9f, North = 13.5f;
+    public const float Pxu = Tile; // one unit of the zone files = one tile (the polygons span 0.9-15.3 over 16 columns)
     public const float Width = Cols * Tile, Height = Rows * Tile;
     private const string Base = "https://pokemaps.net/assets";
     private static readonly string[] Files =
@@ -43,7 +43,7 @@ public sealed class MapData
     ];
 
     public sealed record Area(string Slug, string Label, string Name, List<SKPoint[]> Polygons, SKPoint Center, bool IsPoint);
-    public sealed record Enc(int Species, int Form, string Method, int Min, int Max, int? Rate, string[] Versions, string[] Conditions);
+    public sealed record Enc(int Species, int Form, string Method, int Min, int Max, int? Rarity, Dictionary<string, int> Rates, string[] Versions, string[] Conditions);
 
     public string[] VersionNames { get; } = ["Soleil", "Lune", "Ultra-Soleil", "Ultra-Lune"];
     public static readonly string[] VersionKeys = ["sun", "moon", "ultra-sun", "ultra-moon"];
@@ -107,6 +107,8 @@ public sealed class MapData
                         e.TryGetProperty("levelMin", out var lo) && lo.ValueKind == JsonValueKind.Number ? lo.GetInt32() : 0,
                         e.TryGetProperty("levelMax", out var hi) && hi.ValueKind == JsonValueKind.Number ? hi.GetInt32() : 0,
                         e.TryGetProperty("rarity", out var r) && r.ValueKind == JsonValueKind.Number ? (int)Math.Round(r.GetDouble()) : null,
+                        e.TryGetProperty("tableRates", out var tr) && tr.ValueKind == JsonValueKind.Object
+                            ? tr.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Number).ToDictionary(x => x.Name, x => (int)Math.Round(x.Value.GetDouble())) : [],
                         e.TryGetProperty("versions", out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(x => x.GetString() ?? "")] : [],
                         e.TryGetProperty("conditionsRaw", out var c) && c.ValueKind == JsonValueKind.Array ? [.. c.EnumerateArray().Select(x => x.GetString() ?? "")] : []));
                 }
@@ -254,7 +256,7 @@ public sealed class MapsView : SKCanvasView
     private sealed class Table { public string Slug = ""; public float X, Y = float.NaN, Scale = float.NaN; public int Offset; public SKRect Rect; }
     private sealed record Hotspot(SKRect Rect, Action Action);
     private sealed record Line(int Species, int Form, int Min, int Max, int? Any, int? Day, int? Night, string Cond);
-    private sealed record Group(string Method, bool HasTime, List<Line> Lines);
+    private sealed record Group(string Method, int Min, int Max, bool HasTime, List<Line> Lines);
 
     private readonly ISpriteService _sprites;
     private readonly bool _fromDex;
@@ -572,7 +574,8 @@ public sealed class MapsView : SKCanvasView
     private List<Group> Groups(string slug)
     {
         var groups = new List<Group>();
-        foreach (var byMethod in _data!.For(slug, _version).GroupBy(e => e.Method))
+        var versionKey = MapData.VersionKeys[_version];
+        foreach (var byMethod in _data!.For(slug, _version).GroupBy(e => (e.Method, e.Min, e.Max)).OrderBy(g => g.Key.Method).ThenBy(g => g.Key.Min))
         {
             var lines = new Dictionary<(int, int, int, int, string), (int? Any, int? Day, int? Night)>();
             var hasTime = false;
@@ -584,14 +587,15 @@ public sealed class MapsView : SKCanvasView
                 var other = string.Join(", ", e.Conditions.Where(c => !c.Contains("day", StringComparison.OrdinalIgnoreCase) && !c.Contains("night", StringComparison.OrdinalIgnoreCase)).Select(Condition));
                 var key = (e.Species, e.Form, e.Min, e.Max, other);
                 lines.TryGetValue(key, out var rates);
-                if (day && !night) rates.Day = (rates.Day ?? 0) + (e.Rate ?? 0);
-                else if (night && !day) rates.Night = (rates.Night ?? 0) + (e.Rate ?? 0);
-                else rates.Any = e.Rate is null ? rates.Any : (rates.Any ?? 0) + e.Rate;
+                int? rate = e.Rates.TryGetValue(versionKey, out var tableRate) ? tableRate : e.Rarity;
+                if (day && !night) rates.Day = (rates.Day ?? 0) + (rate ?? 0);
+                else if (night && !day) rates.Night = (rates.Night ?? 0) + (rate ?? 0);
+                else rates.Any = rate is null ? rates.Any : (rates.Any ?? 0) + rate;
                 lines[key] = rates;
             }
             var list = lines.Select(kv => new Line(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Key.Item4, kv.Value.Any, kv.Value.Day, kv.Value.Night, kv.Key.Item5))
                 .OrderByDescending(l => (l.Any ?? 0) + (l.Day ?? 0) + (l.Night ?? 0)).ThenBy(l => l.Species).ToList();
-            groups.Add(new Group(byMethod.Key, hasTime, list));
+            groups.Add(new Group(byMethod.Key.Method, byMethod.Key.Min, byMethod.Key.Max, hasTime, list));
         }
         return groups;
     }
@@ -658,6 +662,7 @@ public sealed class MapsView : SKCanvasView
             var bandRect = new SKRect(x0, y, hasCond ? colCond.Right : colRate.Right, y + band * s);
             canvas.DrawRoundRect(bandRect, 4 * s, 4 * s, greenBand);
             var label = MethodLabels.GetValueOrDefault(group.Method, group.Method);
+            if (groups.Count(g => g.Method == group.Method) > 1) label += group.Min == group.Max ? $" · niv. {group.Min}" : $" · niv. {group.Min}-{group.Max}";
             if (UiImage(MethodIcon(group.Method)) is { } methodBitmap)
             {
                 var iconH = 50f * s;
