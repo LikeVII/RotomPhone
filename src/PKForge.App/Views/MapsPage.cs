@@ -39,23 +39,46 @@ public sealed class MapData
     private const string Base = "https://pokemaps.net/assets";
     private static readonly string[] Files =
     [
-        "gen7-alola.areas-BaBlkGV_.json", "gen7-alola.areaEncounters-BQxSB9eY.json",
+        "gen7-alola.previewAreas-BhvREofS.json", "gen7-alola.areaEncounters-BQxSB9eY.json", "gen7-alola.floorEncounters-DVflQRkv.json",
     ];
+    private static readonly string[] Names = ["areas2.json", "encounters.json", "floor.json"];
 
-    public sealed record Area(string Slug, string Label, string Name, List<SKPoint[]> Polygons, SKPoint Center, bool IsPoint);
-    public sealed record Enc(int Species, int Form, string Method, int Min, int Max, int? Rarity, Dictionary<string, int> Rates, string[] Versions, string[] Conditions);
+    /// <summary>A zone of the map: a named area (a whole route...) or one patch of grass with its own encounter table.</summary>
+    public sealed record Area(string Slug, string Label, string Name, List<SKPoint[]> Polygons, SKPoint Center, string Location, string? EncKey);
+    public sealed record Enc(int Species, int Form, string Slug, string Method, int Min, int Max, int? Rate, Dictionary<string, int> Rates, int Time, string[] Callers, string[] Conditions, string[] Versions);
 
     public string[] VersionNames { get; } = ["Soleil", "Lune", "Ultra-Soleil", "Ultra-Lune"];
     public static readonly string[] VersionKeys = ["sun", "moon", "ultra-sun", "ultra-moon"];
     public List<Area> Areas { get; } = [];
-    public Dictionary<string, List<Enc>> Encounters { get; } = [];
+    private readonly Dictionary<string, List<Enc>> _byLocation = [];
+    private readonly Dictionary<string, List<Enc>> _floor = [];
+    private readonly HashSet<string> _patchLocations = [];
+    private readonly Dictionary<string, Area> _bySlug = [];
 
     public static string Dir => Path.Combine(FileSystem.AppDataDirectory, "maps", "alola");
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(40) };
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
     private static MapData? _cached;
 
-    public IEnumerable<Enc> For(string slug, int version) =>
-        Encounters.TryGetValue(slug, out var list) ? list.Where(e => e.Versions.Length == 0 || e.Versions.Contains(VersionKeys[version])) : [];
+    private static readonly string[] WalkLike = ["Walk", "Wild Encounter", "SOS Encounter"];
+
+    /// <summary>The encounters of a zone in one game, with the rate that applies to that game.</summary>
+    public IEnumerable<Enc> For(string slug, int version)
+    {
+        if (!_bySlug.TryGetValue(slug, out var area)) return [];
+        var key = VersionKeys[version];
+        if (area.EncKey is not null)
+        {
+            // The grass patches come from the Ultra Moon game files (Ultra Sun is given the same tables).
+            if (version < 2 || !_floor.TryGetValue(area.EncKey, out var rows)) return [];
+            return rows.Where(e => e.Versions.Contains(key) || (version == 2 && e.Versions.Contains("ultra-moon")));
+        }
+        if (!_byLocation.TryGetValue(area.Location, out var list)) return [];
+        var hasPatches = version >= 2 && _patchLocations.Contains(area.Location);
+        return list.Where(e => e.Versions.Contains(key) && !(hasPatches && WalkLike.Contains(e.Method)))
+            .Select(e => e with { Rate = e.Rates.TryGetValue(key, out var r) ? r : e.Rate });
+    }
+
+    private static string Slugify(string name) => name.ToLowerInvariant();
 
     public static async Task<MapData> LoadAsync()
     {
@@ -64,7 +87,7 @@ public sealed class MapData
         var texts = new string[Files.Length];
         for (var i = 0; i < Files.Length; i++)
         {
-            var path = Path.Combine(Dir, i == 0 ? "areas.json" : "encounters.json");
+            var path = Path.Combine(Dir, Names[i]);
             if (!File.Exists(path))
             {
                 var bytes = await Http.GetByteArrayAsync($"{Base}/{Files[i]}");
@@ -80,6 +103,10 @@ public sealed class MapData
         {
             foreach (var a in doc.RootElement.EnumerateArray())
             {
+                var type = a.TryGetProperty("type", out var t) ? t.GetString() : "";
+                var encKey = a.TryGetProperty("encounterAreaSlug", out var ek) && ek.ValueKind == JsonValueKind.String ? ek.GetString() : null;
+                // Zones that carry a table (a patch) or whole named areas; the generic "place" and "spot" shapes are left out.
+                if (!(type == "AREA" || encKey is not null)) continue;
                 if (!a.TryGetProperty("shape", out var shape) || !shape.TryGetProperty("polygons", out var polys)) continue;
                 var list = new List<SKPoint[]>();
                 foreach (var poly in polys.EnumerateArray())
@@ -87,10 +114,13 @@ public sealed class MapData
                 if (list.Count == 0 || list[0].Length == 0) continue;
                 var slug = a.GetProperty("slug").GetString() ?? "";
                 var label = a.TryGetProperty("label", out var l) ? l.GetString() ?? slug : slug;
-                var parent = a.TryGetProperty("locationSlug", out var ls) ? ls.GetString() ?? slug : slug;
-                var name = french.GetValueOrDefault(slug) ?? (parent != slug && french.TryGetValue(parent, out var pn) ? $"{pn} · {label}" : label);
+                var location = a.TryGetProperty("locationSlug", out var ls) && ls.ValueKind == JsonValueKind.String ? ls.GetString() ?? slug : slug.Split("--")[0];
+                var name = french.GetValueOrDefault(location) ?? label;
                 var pts = list[0];
-                data.Areas.Add(new Area(slug, label, name, list, new SKPoint(pts.Average(p => p.X), pts.Average(p => p.Y)), a.TryGetProperty("point", out var pt) && pt.ValueKind == JsonValueKind.True));
+                var area = new Area(slug, label, name, list, new SKPoint(pts.Average(p => p.X), pts.Average(p => p.Y)), location, encKey);
+                data.Areas.Add(area);
+                data._bySlug[slug] = area;
+                if (encKey is not null) data._patchLocations.Add(location);
             }
         }
         using (var doc = JsonDocument.Parse(texts[1]))
@@ -98,24 +128,39 @@ public sealed class MapData
             foreach (var entry in doc.RootElement.EnumerateObject())
             {
                 var list = new List<Enc>();
-                foreach (var e in entry.Value.EnumerateArray())
-                {
-                    var regional = e.TryGetProperty("regionalForm", out var rf) && rf.ValueKind == JsonValueKind.String && rf.GetString() == "alola";
-                    list.Add(new Enc(
-                        e.GetProperty("pokemonId").GetInt32(), regional ? 1 : 0,
-                        e.TryGetProperty("obtainMethod", out var m) ? m.GetString() ?? "" : "",
-                        e.TryGetProperty("levelMin", out var lo) && lo.ValueKind == JsonValueKind.Number ? lo.GetInt32() : 0,
-                        e.TryGetProperty("levelMax", out var hi) && hi.ValueKind == JsonValueKind.Number ? hi.GetInt32() : 0,
-                        e.TryGetProperty("rarity", out var r) && r.ValueKind == JsonValueKind.Number ? (int)Math.Round(r.GetDouble()) : null,
-                        e.TryGetProperty("tableRates", out var tr) && tr.ValueKind == JsonValueKind.Object
-                            ? tr.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Number).ToDictionary(x => x.Name, x => (int)Math.Round(x.Value.GetDouble())) : [],
-                        e.TryGetProperty("versions", out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(x => x.GetString() ?? "")] : [],
-                        e.TryGetProperty("conditionsRaw", out var c) && c.ValueKind == JsonValueKind.Array ? [.. c.EnumerateArray().Select(x => x.GetString() ?? "")] : []));
-                }
-                data.Encounters[entry.Name] = list;
+                foreach (var e in entry.Value.EnumerateArray()) list.Add(ReadEnc(e));
+                data._byLocation[entry.Name] = list;
+            }
+        }
+        using (var doc = JsonDocument.Parse(texts[2]))
+        {
+            foreach (var entry in doc.RootElement.EnumerateObject())
+            {
+                if (!data.Areas.Any(a => a.EncKey == entry.Name)) continue;
+                var list = new List<Enc>();
+                foreach (var e in entry.Value.EnumerateArray()) list.Add(ReadEnc(e));
+                data._floor[entry.Name] = list;
             }
         }
         return _cached = data;
+    }
+
+    private static Enc ReadEnc(JsonElement e)
+    {
+        string[] Strings(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(x => x.GetString() ?? "")] : [];
+        int? Number(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? (int)Math.Round(v.GetDouble()) : null;
+        var regional = e.TryGetProperty("regionalForm", out var rf) && rf.ValueKind == JsonValueKind.String && rf.GetString() == "alola";
+        var method = e.TryGetProperty("obtainMethod", out var m) ? m.GetString() ?? "" : "";
+        if (method == "Unknown") method = "Walk";
+        var raw = Strings("conditionsRaw");
+        var callers = raw.Where(c => c.StartsWith("SOS caller:", StringComparison.OrdinalIgnoreCase))
+            .SelectMany(c => c["SOS caller:".Length..].Split(',')).Select(c => c.Trim().ToLowerInvariant()).Where(c => c.Length > 0).ToArray();
+        var other = raw.Where(c => !c.StartsWith("SOS caller:", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var time = Strings("timeOfDay") is { Length: > 0 } t ? (t[0] == "day" ? 1 : t[0] == "night" ? 2 : 0) : 0;
+        var rates = e.TryGetProperty("tableRates", out var tr) && tr.ValueKind == JsonValueKind.Object
+            ? tr.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Number).ToDictionary(x => x.Name, x => (int)Math.Round(x.Value.GetDouble())) : [];
+        return new Enc(e.GetProperty("pokemonId").GetInt32(), regional ? 1 : 0, Slugify(e.TryGetProperty("pokemonSlug", out var ps) ? ps.GetString() ?? "" : ""),
+            method, Number("levelMin") ?? 0, Number("levelMax") ?? 0, Number("rarity"), rates, time, callers, other, Strings("versions"));
     }
 
     // French names of the places, from the PokeAPI database already in the app.
@@ -255,7 +300,7 @@ public sealed class MapsView : SKCanvasView
 
     private sealed class Table { public string Slug = ""; public float X, Y = float.NaN, Scale = float.NaN; public int Offset; public SKRect Rect; }
     private sealed record Hotspot(SKRect Rect, Action Action);
-    private sealed record Line(int Species, int Form, int Min, int Max, int? Any, int? Day, int? Night, string Cond);
+    private sealed record Line(int Species, int Form, int Min, int Max, int? Any, int? Day, int? Night, string Cond, List<(int Species, int Form)> Intr);
     private sealed record Group(string Method, int Min, int Max, bool HasTime, List<Line> Lines);
 
     private readonly ISpriteService _sprites;
@@ -573,32 +618,45 @@ public sealed class MapsView : SKCanvasView
 
     private List<Group> Groups(string slug)
     {
+        var rows = _data!.For(slug, _version).ToList();
+        var mains = rows.Where(e => e.Method != "SOS Encounter").ToList();
+        var sos = rows.Where(e => e.Method == "SOS Encounter").ToList();
+        var used = new HashSet<MapData.Enc>();
         var groups = new List<Group>();
-        var versionKey = MapData.VersionKeys[_version];
-        foreach (var byMethod in _data!.For(slug, _version).GroupBy(e => (e.Method, e.Min, e.Max)).OrderBy(g => g.Key.Method).ThenBy(g => g.Key.Min))
+        foreach (var byMethod in mains.GroupBy(e => (e.Method, e.Min, e.Max)).OrderBy(g => g.Key.Method).ThenBy(g => g.Key.Min))
         {
-            var lines = new Dictionary<(int, int, int, int, string), (int? Any, int? Day, int? Night)>();
-            var hasTime = false;
-            foreach (var e in byMethod)
+            var lines = new List<Line>();
+            foreach (var mon in byMethod.GroupBy(e => (e.Species, e.Form, Other(e))))
             {
-                var day = e.Conditions.Any(c => c.Contains("day", StringComparison.OrdinalIgnoreCase));
-                var night = e.Conditions.Any(c => c.Contains("night", StringComparison.OrdinalIgnoreCase));
-                hasTime |= day || night;
-                var other = string.Join(", ", e.Conditions.Where(c => !c.Contains("day", StringComparison.OrdinalIgnoreCase) && !c.Contains("night", StringComparison.OrdinalIgnoreCase)).Select(Condition));
-                var key = (e.Species, e.Form, e.Min, e.Max, other);
-                lines.TryGetValue(key, out var rates);
-                int? rate = e.Rates.TryGetValue(versionKey, out var tableRate) ? tableRate : e.Rarity;
-                if (day && !night) rates.Day = (rates.Day ?? 0) + (rate ?? 0);
-                else if (night && !day) rates.Night = (rates.Night ?? 0) + (rate ?? 0);
-                else rates.Any = rate is null ? rates.Any : (rates.Any ?? 0) + rate;
-                lines[key] = rates;
+                int? any = null, day = null, night = null;
+                foreach (var e in mon)
+                {
+                    if (e.Time == 1) day = (day ?? 0) + (e.Rate ?? 0);
+                    else if (e.Time == 2) night = (night ?? 0) + (e.Rate ?? 0);
+                    else if (e.Rate is not null) any = (any ?? 0) + e.Rate;
+                }
+                if (day is not null && day == night) { any = day; day = null; night = null; }
+                var slugOfMon = mon.First().Slug;
+                var called = sos.Where(c => c.Callers.Contains(slugOfMon) && c.Min == byMethod.Key.Min && c.Max == byMethod.Key.Max).ToList();
+                foreach (var c in called) used.Add(c);
+                lines.Add(new Line(mon.Key.Species, mon.Key.Form, byMethod.Key.Min, byMethod.Key.Max, any, day, night, mon.Key.Item3,
+                    [.. called.Select(c => (c.Species, c.Form)).Distinct()]));
             }
-            var list = lines.Select(kv => new Line(kv.Key.Item1, kv.Key.Item2, kv.Key.Item3, kv.Key.Item4, kv.Value.Any, kv.Value.Day, kv.Value.Night, kv.Key.Item5))
-                .OrderByDescending(l => (l.Any ?? 0) + (l.Day ?? 0) + (l.Night ?? 0)).ThenBy(l => l.Species).ToList();
-            groups.Add(new Group(byMethod.Key.Method, byMethod.Key.Min, byMethod.Key.Max, hasTime, list));
+            var ordered = lines.OrderByDescending(l => (l.Any ?? 0) + (l.Day ?? 0) + (l.Night ?? 0)).ThenBy(l => l.Species).ToList();
+            groups.Add(new Group(byMethod.Key.Method, byMethod.Key.Min, byMethod.Key.Max, ordered.Any(l => l.Day is not null || l.Night is not null), ordered));
+        }
+        // SOS Pokémon nobody calls for (or the games without callers): their own block.
+        foreach (var byLevel in sos.Where(c => !used.Contains(c)).GroupBy(e => (e.Min, e.Max)).OrderBy(g => g.Key.Min))
+        {
+            var lines = byLevel.GroupBy(e => (e.Species, e.Form, Other(e)))
+                .Select(g => new Line(g.Key.Species, g.Key.Form, byLevel.Key.Min, byLevel.Key.Max, g.Sum(e => e.Rate ?? 0) is var total && total > 0 ? total : null, null, null, g.Key.Item3, []))
+                .OrderBy(l => l.Species).ToList();
+            groups.Add(new Group("SOS Encounter", byLevel.Key.Min, byLevel.Key.Max, false, lines));
         }
         return groups;
     }
+
+    private static string Other(MapData.Enc e) => string.Join(", ", e.Conditions.Select(Condition));
 
     // Layout of the Figma frame (1080 units wide): the table is 911 wide, rows are 73 high.
     private void DrawTable(SKCanvas canvas, Table table, float w, float h)
@@ -607,7 +665,8 @@ public sealed class MapsView : SKCanvasView
         var area = _data!.Areas.FirstOrDefault(a => a.Slug == table.Slug);
         if (area is null) return;
         var groups = Groups(table.Slug);
-        var hasCond = groups.Any(g => g.Lines.Any(l => l.Cond.Length > 0));
+        var hasIntr = groups.Any(g => g.Lines.Any(l => l.Intr.Count > 0));
+        var hasCond = hasIntr || groups.Any(g => g.Lines.Any(l => l.Cond.Length > 0));
         float pad = 12, gap = 4, c2 = 99, c3 = 150, c4 = 345;
         var c1 = hasCond ? 281f : 281f + gap + c4;
         float rowH = 73, band = 56, iconRow = 62, headTop = 66, headH = 122;
@@ -645,7 +704,7 @@ public sealed class MapsView : SKCanvasView
         var colRate = new SKRect(colLevel.Right + gap * s, y0, colLevel.Right + (gap + c3) * s, y0 + headH * s);
         var colCond = new SKRect(colRate.Right + gap * s, y0, colRate.Right + (gap + c4) * s, y0 + headH * s);
         var headers = new List<(SKRect, string)> { (colPoke, "Pokémon"), (colLevel, "Niveau"), (colRate, "Taux") };
-        if (hasCond) headers.Add((colCond, "Particularités"));
+        if (hasCond) headers.Add((colCond, hasIntr ? "Intrusion" : "Particularités"));
         foreach (var (r, label) in headers)
         {
             Cell(r, white);
@@ -695,7 +754,7 @@ public sealed class MapsView : SKCanvasView
                     var levelRect = new SKRect(colLevel.Left, y, colLevel.Right, y + rowPx);
                     Cell(levelRect, cell);
                     canvas.DrawText(line.Min == line.Max ? $"{line.Min}" : $"{line.Min}-{line.Max}", levelRect.MidX, y + 45 * s, SKTextAlign.Center, Font(25 * s, true), ink);
-                    if (group.HasTime)
+                    if (group.HasTime && (line.Day is not null || line.Night is not null))
                     {
                         var sunRect = new SKRect(colRate.Left, y, colRate.Left + 73 * s, y + rowPx);
                         var moonRect = new SKRect(colRate.Left + 77 * s, y, colRate.Left + 150 * s, y + rowPx);
@@ -713,7 +772,26 @@ public sealed class MapsView : SKCanvasView
                     {
                         var condRect = new SKRect(colCond.Left, y, colCond.Right, y + rowPx);
                         Cell(condRect, cell);
-                        canvas.DrawText(line.Cond, condRect.MidX, y + 44 * s, SKTextAlign.Center, Font(22 * s, true), ink);
+                        if (hasIntr)
+                        {
+                            // The Pokémon this one calls with an SOS: one in full, several as a row of faces.
+                            var intr = line.Intr;
+                            var many = intr.Count > 1;
+                            for (var k = 0; k < Math.Min(intr.Count, many ? 5 : 1); k++)
+                            {
+                                var (sp, fm) = intr[k];
+                                var face = _sprites.GetSprite(sp, fm, false);
+                                if (face is null) { _sprites.Warm(sp, fm, false, Redraw); continue; }
+                                var left = many ? condRect.Left + (12 + k * 64) * s : condRect.Left + 76 * s;
+                                canvas.DrawBitmap(face, new SKRect(left, y + 9 * s, left + 55 * s, y + 64 * s), null);
+                            }
+                            if (!many && intr.Count == 1)
+                            {
+                                canvas.DrawText($"{intr[0].Species:0000}", condRect.Left + 17 * s, y + 45 * s, SKTextAlign.Left, Font(25 * s, true), soft);
+                                canvas.DrawText(SpeciesName(intr[0].Species), condRect.Left + 138 * s, y + 45 * s, SKTextAlign.Left, Font(25 * s, true), ink);
+                            }
+                        }
+                        else canvas.DrawText(line.Cond, condRect.MidX, y + 44 * s, SKTextAlign.Center, Font(22 * s, true), ink);
                     }
                     var clipped = SKRect.Intersect(rowRect, view);
                     if (!clipped.IsEmpty) _hot.Add(new Hotspot(clipped, () => { _species = species; Redraw(); }));
