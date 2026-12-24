@@ -43,7 +43,7 @@ import re
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from urllib.parse import urljoin, urlparse
 
 try:
@@ -341,6 +341,8 @@ SCOPE_REF_RE = re.compile(r"/assets/maps/([\w\-]+)/")
 SCOPE_NAME_RE = re.compile(r"\bgen\d+-[a-z0-9\-]+\b")
 SPRITE_REF_RE = re.compile(r"['\"`](/sprites/[^'\"`\s$]*(?:\$\{[^}]*\}[^'\"`\s$]*)*)['\"`]")
 ICON_REF_RE = re.compile(r"['\"`](/(?:icons|assets/icons)/[^'\"`\s$]*(?:\$\{[^}]*\}[^'\"`\s$]*)*)['\"`]")
+TILE_URL_RE = re.compile(
+    r"(?:https?://pokemaps\.net)?(/assets/maps/([\w\-]+)/tiles/([\w\-]+)/([\w\-]+)_(\d+)_(\d+)\.(webp|png|jpg|avif))")
 TILE_CTX_RE = re.compile(r"tiles/")
 TILE_LEVEL_WORDS = {"small", "large", "medium", "max", "maximum", "huge", "hd",
                     "full", "2k", "4k", "uhd", "thumb", "big"}
@@ -367,6 +369,7 @@ class Discovery:
         self.tile_templates = []
         self.tile_partials = []
         self.probe_log = []
+        self.literal_tiles = []
         self.tile_levels = set()
         self.tile_exts = []
         self.locale_refs = set()
@@ -439,6 +442,7 @@ class Discovery:
                 if t.needs("row", "col"):
                     self.tile_templates.append(t)
             self._scan_tile_context(src)
+            self._scan_literal_tiles(src)
             for tpl in SPRITE_REF_RE.findall(src):
                 self.sprite_templates.append(Template(tpl, url))
             for tpl in ICON_REF_RE.findall(src):
@@ -450,6 +454,7 @@ class Discovery:
             self._scan_colours(src)
 
         self._scan_tile_context(self.html)
+        self._scan_literal_tiles(self.html)
         self.scopes = {s for s in self.scopes if re.match(r"^(gen\d+-)?[a-z0-9\-]+$", s)}
 
     def _scan_item_icons(self, src, origin):
@@ -514,6 +519,28 @@ class Discovery:
             for e in re.findall(r"['\"]\.?(webp|png|avif|jpg)['\"]", ctx):
                 self.tile_exts.append(e)
 
+    def _scan_literal_tiles(self, text):
+        """Complete tile URLs sitting in the page: exact shape, no guessing."""
+        for m in TILE_URL_RE.finditer(text):
+            scopedir, leveldir, stem, row, col, ext = (m.group(2), m.group(3), m.group(4),
+                                                       m.group(5), m.group(6), m.group(7))
+            self.literal_tiles.append((scopedir, leveldir, stem, ext, row, col))
+            if leveldir in TILE_LEVEL_WORDS:
+                self.tile_levels.add(leveldir)
+
+    def expand_levels(self, tpl, scope, extra):
+        """The quality levels that really exist (checked on the server, not read from the JS)."""
+        cands = set(self.tile_levels) | {"small", "large", "medium", "max", "thumb"}
+        ok = []
+        for lv in sorted(cands):
+            for row, col in self.PROBE_CELLS[:4]:
+                url = urljoin(BASE + "/", tpl.render(scope=scope.replace("-", "_"), level=lv,
+                                                     row=row, col=col, extra=extra, ext="webp"))
+                if self.f.probe(url):
+                    ok.append(lv)
+                    break
+        return sorted(ok, key=lambda l: (0 if l == "large" else 1, l)) or ["large"]
+
     def synth_tile_builder(self, scope):
         """Reassemble a full builder from the discovered fragments."""
         pref = [t for t in self.tile_partials if t.raw.endswith("/") and "tiles/" in t.raw]
@@ -545,7 +572,7 @@ class Discovery:
         hits = 0
         for row, col in self.PROBE_CELLS:
             url = urljoin(BASE + "/", tpl.render(scope=scope.replace("-", "_"),
-                                                 level=self.levels[0] if self.levels else "large",
+                                                 level="large",
                                                  row=row, col=col, extra=extra, ext="webp"))
             if len(self.probe_log) < 4000:
                 self.probe_log.append(url)
@@ -572,6 +599,21 @@ class Discovery:
         return out
 
     def pick_tile_builder(self, scope):
+        mine = [t for t in self.literal_tiles if t[0] == scope]
+        if mine:
+            leveldir, stem, ext = Counter((l, s, e) for _, l, s, e, _, _ in mine).most_common(1)[0][0]
+            same = [t for t in mine if (t[1], t[2], t[3]) == (leveldir, stem, ext)]
+            rw = max(len(t[4]) for t in same)
+            cw = max(len(t[5]) for t in same)
+            stem_tpl = stem[:-len(leveldir)] + "${level}" if stem.endswith(leveldir) else stem
+            raw = ("/assets/maps/%s/tiles/${level}/%s_${String(row).padStart(%d,'0')}"
+                   "_${String(col).padStart(%d,'0')}.%s" % (scope, stem_tpl, rw, cw, ext))
+            tpl = Template(raw, "literal")
+            print("      %d literal tile URLs in page, shape taken from them" % len(mine))
+            if self._score_template(tpl, scope, "", stop_at=1):
+                return tpl, ""
+            todo("literal tile shape", "page HTML",
+                 "derived %r from %d URLs but it 404s" % (raw, len(mine)))
         if self.tile_levels:
             self.levels = sorted(self.tile_levels, key=lambda l: (0 if l == "large" else 1, l))
         cands = [t for t in self.tile_templates
@@ -1379,7 +1421,8 @@ def extract(args):
         print("      tile builder from --tile-template")
     else:
         builder, extra_val = disc.pick_tile_builder(scope)
-    disc.levels = disc.levels or ["large", "small"]
+    disc.levels = disc.expand_levels(builder, scope, extra_val)
+    print("      levels: %s" % ", ".join(disc.levels))
 
     tile_ext = "webp"
     for e in EXT_RE.findall(builder.raw):
