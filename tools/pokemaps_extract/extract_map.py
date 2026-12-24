@@ -366,6 +366,7 @@ class Discovery:
         self.item_icon_templates = []
         self.tile_templates = []
         self.tile_partials = []
+        self.probe_log = []
         self.tile_levels = set()
         self.tile_exts = []
         self.locale_refs = set()
@@ -448,6 +449,7 @@ class Discovery:
             self._scan_levels(src)
             self._scan_colours(src)
 
+        self._scan_tile_context(self.html)
         self.scopes = {s for s in self.scopes if re.match(r"^(gen\d+-)?[a-z0-9\-]+$", s)}
 
     def _scan_item_icons(self, src, origin):
@@ -528,50 +530,72 @@ class Discovery:
             "_${String(col).padStart(%d,'0')}.%s"
             % (scope, scope.replace("-", "_"), pad, pad, ext), "synthesised")
 
-    def pick_tile_builder(self, scope):
-        if self.tile_levels:
-            self.levels = sorted(self.tile_levels, key=lambda l: (0 if l == "large" else 1, l))
-        cands = [t for t in self.tile_templates
-                 if scope.replace("-", "_") in t.raw or scope in t.raw] or list(self.tile_templates)
-        if not cands:
-            tpl = self.synth_tile_builder(scope)
-            cands = [tpl]
-            todo("tile URL builder", "bundle text within 250 chars of 'tiles/'",
-                 "no complete literal; reassembled %r and probing it" % tpl.raw)
-        extras = self._extra_candidates()
-        best, best_hits = None, -1
-        for tpl in cands:
-            for extra in (extras if tpl.needs("extra") else [""]):
-                hits = self._score_template(tpl, scope, extra)
-                if hits > best_hits:
-                    best, best_hits = (tpl, extra), hits
-                if hits >= 3:
-                    break
-            if best_hits >= 3:
-                break
-        if best is None or best_hits <= 0:
-            raise DiscoveryError(
-                "no tile URL template worked. %d literals matched near 'tiles/', %d were "
-                "complete; the reassembled builder %r also returned 404. Send this line."
-                % (len(self.tile_partials), len(self.tile_templates),
-                   cands[0].raw if cands else "(none)"))
-        return best
-
     def _extra_candidates(self):
         toks = set()
         for src in self.bundles.values():
             toks.update(re.findall(r"\b(?:v|version|build|rev)\s*[:=]\s*['\"]([a-z0-9]{1,8})['\"]", src))
         return [""] + sorted(t for t in toks if t)[:12]
 
-    def _score_template(self, tpl, scope, extra):
+    # Cells probed to recognise a working tile URL: spread over the grid, the middle first
+    # (the corners of a region map are often open sea, so their tiles do not exist).
+    PROBE_CELLS = sorted(((r, c) for r in range(0, 20) for c in range(0, 20) if (r + c) % 3 == 0),
+                         key=lambda rc: (rc[0] - 7) ** 2 + (rc[1] - 8) ** 2)[:16]
+
+    def _score_template(self, tpl, scope, extra, stop_at=3):
         hits = 0
-        for row, col in ((1, 1), (2, 2), (3, 3)):
+        for row, col in self.PROBE_CELLS:
             url = urljoin(BASE + "/", tpl.render(scope=scope.replace("-", "_"),
                                                  level=self.levels[0] if self.levels else "large",
                                                  row=row, col=col, extra=extra, ext="webp"))
+            if len(self.probe_log) < 4000:
+                self.probe_log.append(url)
             if self.f.probe(url):
                 hits += 1
+                if hits >= stop_at:
+                    break
         return hits
+
+    def _layout_candidates(self, scope):
+        s = scope.replace("-", "_")
+        p = "${String(row).padStart(3,'0')}_${String(col).padStart(3,'0')}"
+        raws = []
+        for base in ("/assets/maps/%s/tiles/${level}" % scope, "/%s/tiles/${level}" % scope):
+            raws.append("%s/%s_${level}_%s.webp" % (base, s, p))   # the layout seen on pokemaps.net
+            raws.append("%s/%s_${level}_%s.png" % (base, s, p))
+            raws.append("%s/%s_%s.webp" % (base, s, p))
+        raws.append("/assets/maps/%s/${level}/%s_${level}_%s.webp" % (scope, s, p))
+        out = []
+        for raw in raws:
+            t = Template(raw, "layout")
+            if t not in out:
+                out.append(t)
+        return out
+
+    def pick_tile_builder(self, scope):
+        if self.tile_levels:
+            self.levels = sorted(self.tile_levels, key=lambda l: (0 if l == "large" else 1, l))
+        cands = [t for t in self.tile_templates
+                 if scope.replace("-", "_") in t.raw or scope in t.raw] or list(self.tile_templates)
+        extras = self._extra_candidates()
+        if not cands:
+            cands = [self.synth_tile_builder(scope)]
+            for t in self._layout_candidates(scope):
+                if t not in cands:
+                    cands.append(t)
+            todo("tile URL builder", "bundles + page HTML",
+                 "no complete 'tiles/' literal; probing %d known layouts" % len(cands))
+        for tpl in cands:
+            for extra in (extras if tpl.needs("extra") else [""]):
+                if self._score_template(tpl, scope, extra, stop_at=1):
+                    print("      tile builder: %s" % tpl.raw)
+                    return tpl, extra
+        tried = "\n  ".join(self.probe_log[:6]) or "  (nothing probed)"
+        raise DiscoveryError(
+            "no tile URL worked (%d layouts). First attempts:\n  %s\n"
+            "Next step: open the map page, press F12, tab Network, filter 'webp', reload, "
+            "click any tile, right-click the request, Copy -> Copy link address. Rerun with "
+            "--tile-template \"<that address>\" and replace the two numbers with ${row} and "
+            "${col} (keep any leading zeros as padStart)." % (len(cands), tried))
 
     def sprite_template(self):
         for tpl in self.sprite_templates:
@@ -1350,8 +1374,12 @@ def extract(args):
     write_json(os.path.join(out, "data", "objects.json"), data["objects"])
 
     print("[4/9] tiles")
-    builder, extra_val = disc.pick_tile_builder(scope)
-    disc.levels = disc.levels or ["large"]
+    if args.tile_template:
+        builder, extra_val = Template(args.tile_template, "cli"), ""
+        print("      tile builder from --tile-template")
+    else:
+        builder, extra_val = disc.pick_tile_builder(scope)
+    disc.levels = disc.levels or ["large", "small"]
 
     tile_ext = "webp"
     for e in EXT_RE.findall(builder.raw):
@@ -1510,6 +1538,8 @@ def build_parser():
     p.add_argument("--landmark", action="append", default=[], metavar="NAME=X,Y",
                    help="extra landmark in map units; derived ones are automatic")
     p.add_argument("--list", action="store_true")
+    p.add_argument("--tile-template", default=None,
+                   help="exact tile URL with ${row}/${col}/${level}; skips discovery")
     return p
 
 
