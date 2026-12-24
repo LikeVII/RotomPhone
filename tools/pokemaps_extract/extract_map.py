@@ -1,0 +1,1552 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+extract_map.py - offline mirror extractor for pokemaps.net map pages (RotomPhone).
+
+WHAT IT DOES
+    Downloads one pokemaps.net map page, the JSON tables and the images that
+    belong to it, and writes them into a folder. It never writes anywhere else
+    and never phones home except to pokemaps.net (and pokeapi.co for the French
+    names).
+
+AUDIT - every path this program writes to
+    <out>/<scope>/manifest.json
+    <out>/<scope>/data/*.json
+    <out>/<scope>/tiles/<level>/<row>_<col>.<ext>
+    <out>/<scope>/sprites/*            <out>/<scope>/sprites_index.json
+    <out>/<scope>/icons/{objects,items,methods,ui}/*
+    <out>/<scope>/names_fr.json
+    <out>/<scope>/landmarks_derived.json
+    <out>/<scope>/check_overlay.png
+    <out>/<scope>/ATTRIBUTION.txt      <out>/<scope>/TODO_MISSING.md
+    <out>/<scope>/validation_report.md
+    <cache>/<sha1 of url>              (HTTP cache, raw bytes)
+    <out> defaults to "out" next to the .exe / .py
+
+    No registry, no AppData, no system folders, no executables installed.
+
+USAGE
+    double-click                guided mode, asks for the URL
+    python extract_map.py <url> --out out/     scripted mode
+    python extract_map.py --list               print every map URL
+
+Requires python3, requests, Pillow (Pillow only for check_overlay.png).
+Non-commercial use only. Map imagery (c) Nintendo / Creatures Inc. / GAME FREAK.
+"""
+
+import argparse
+import concurrent.futures as futures
+import hashlib
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections import defaultdict
+from urllib.parse import urljoin, urlparse
+
+try:
+    import requests
+    from requests.adapters import HTTPAdapter
+except ImportError:
+    sys.exit("FATAL: the 'requests' package is required (pip install requests)")
+
+try:
+    from PIL import Image, ImageDraw
+    HAVE_PIL = True
+except ImportError:
+    HAVE_PIL = False
+
+
+# --------------------------------------------------------------------------
+# constants
+# --------------------------------------------------------------------------
+
+BASE = "https://pokemaps.net"
+INDEX_URL = BASE + "/maps"
+UA = ("RotomPhoneMapExtractor/1.0 (offline map mirror for a non-commercial "
+      "Pokemon companion app; +contact via github issue)")
+PROJECT = "RotomPhone"
+
+POLITE_DELAY = 0.40
+MAX_WORKERS = 4
+GRID_PROBE_CAP = 64
+PROBE_RING_STOP = 3
+
+OUT_DIR = None          # set once the output folder is known
+
+ATTRIBUTION = """\
+MAP DATA AND IMAGERY - ATTRIBUTION
+==================================
+
+Source site : pokemaps.net
+This folder was extracted automatically from {page_url}
+Extraction date: {date}
+Extractor: {project} (extract_map.py)
+
+Map imagery, sprites and icon artwork originate from the Pokemon games and are
+the property of Nintendo / Creatures Inc. / GAME FREAK.
+Area outlines, encounter tables, object placement and the site's own naming
+come from pokemaps.net and remain credited to it.
+
+PERMITTED USE: non-commercial only. Do not sell this data or these images.
+If you publish something built on this folder, credit pokemaps.net visibly.
+"""
+
+
+# --------------------------------------------------------------------------
+# errors / TODO tracking
+# --------------------------------------------------------------------------
+
+class DiscoveryError(Exception):
+    """A site-layout assumption no longer holds."""
+
+
+TODO = []
+
+
+def todo(what, where, detail=""):
+    TODO.append({"what": what, "where_looked": where, "detail": detail})
+    print("  [TODO] %s (looked in %s)" % (what, where))
+
+
+# --------------------------------------------------------------------------
+# HTTP layer: cache + politeness
+# --------------------------------------------------------------------------
+
+class Fetcher:
+    """GET/HEAD with an on-disk cache, a named User-Agent and a token bucket."""
+
+    def __init__(self, cache_dir, refresh=False, workers=MAX_WORKERS, delay=POLITE_DELAY):
+        self.cache_dir = cache_dir
+        self.refresh = refresh
+        self.workers = max(1, min(workers, MAX_WORKERS))
+        self.delay = delay
+        os.makedirs(cache_dir, exist_ok=True)
+
+        self.session = requests.Session()
+        self.session.headers.update({
+            "User-Agent": UA,
+            "Accept": "*/*",
+            "Accept-Language": "en,fr;q=0.8",
+        })
+        try:
+            from urllib3.util.retry import Retry
+            retry = Retry(total=3, backoff_factor=0.7,
+                          status_forcelist=(429, 500, 502, 503, 504),
+                          allowed_methods=frozenset(["GET", "HEAD"]))
+            adapter = HTTPAdapter(pool_connections=self.workers,
+                                  pool_maxsize=self.workers, max_retries=retry)
+            self.session.mount("https://", adapter)
+            self.session.mount("http://", adapter)
+        except Exception:
+            pass
+
+        self._lock = threading.Lock()
+        self._next = 0.0
+        self.stats = {"hits": 0, "bytes": 0, "requests": 0}
+
+    @staticmethod
+    def _check_host(url):
+        """Only the two documented hosts may ever be contacted."""
+        host = (urlparse(url).hostname or "").lower()
+        if host not in ("pokemaps.net", "www.pokemaps.net", "pokeapi.co"):
+            raise DiscoveryError("network error: refused to contact %s" % host)
+
+    def _throttle(self):
+        with self._lock:
+            now = time.monotonic()
+            if now < self._next:
+                time.sleep(self._next - now)
+            self._next = time.monotonic() + self.delay / self.workers
+
+    def _path(self, url):
+        return os.path.join(self.cache_dir, hashlib.sha1(url.encode()).hexdigest())
+
+    def cached(self, url):
+        p = self._path(url)
+        if self.refresh or not os.path.exists(p):
+            return None
+        with open(p, "rb") as fh:
+            data = fh.read()
+        self.stats["hits"] += 1
+        return data
+
+    def _store(self, url, data):
+        p = self._path(url)
+        tmp = p + ".part"
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp, p)
+
+    def get(self, url, refresh=False, allow_404=True):
+        hit = self.cached(url) if not refresh else None
+        if hit is not None:
+            return hit
+        self._check_host(url)
+        self._throttle()
+        self.stats["requests"] += 1
+        try:
+            r = self.session.get(url, timeout=45)
+        except requests.RequestException as exc:
+            raise DiscoveryError("network error on %s: %s" % (url, exc))
+        if r.status_code == 404:
+            if allow_404:
+                self._store(url, b"")
+                return None
+            raise DiscoveryError("404 on %s" % url)
+        if r.status_code >= 400:
+            raise DiscoveryError("HTTP %d on %s" % (r.status_code, url))
+        body = r.content
+        self.stats["bytes"] += len(body)
+        self._store(url, body)
+        return body
+
+    def get_text(self, url, refresh=False, allow_404=False):
+        body = self.get(url, refresh=refresh, allow_404=allow_404)
+        return None if body is None else body.decode("utf-8", "replace")
+
+    def get_json(self, url, refresh=False):
+        body = self.get(url, refresh=refresh, allow_404=False)
+        try:
+            return json.loads(body.decode("utf-8"))
+        except ValueError as exc:
+            raise DiscoveryError("invalid JSON at %s: %s" % (url, exc))
+
+    def probe(self, url):
+        try:
+            self._check_host(url)
+        except DiscoveryError:
+            return False
+        self._throttle()
+        self.stats["requests"] += 1
+        try:
+            r = self.session.head(url, timeout=30, allow_redirects=True)
+            if r.status_code in (403, 405, 501):
+                r = self.session.get(url, timeout=30, headers={"Range": "bytes=0-0"})
+            return r.status_code < 400
+        except requests.RequestException:
+            return False
+
+    def probe_all(self, urls):
+        with futures.ThreadPoolExecutor(max_workers=self.workers) as pool:
+            return list(pool.map(self.probe, urls))
+
+    def get_many(self, urls, refresh=False):
+        def one(u):
+            try:
+                return u, self.get(u, refresh=refresh, allow_404=True)
+            except DiscoveryError as exc:
+                print("  ! %s" % exc)
+                return u, None
+        with futures.ThreadPoolExecutor(max_workers=self.workers) as pool:
+            return list(pool.map(one, urls))
+
+
+# --------------------------------------------------------------------------
+# template parsing
+# --------------------------------------------------------------------------
+
+PAD_RE = re.compile(r"padStart\(\s*(\d+)\s*,\s*['\"]0['\"]\s*\)|\.slice\(\s*-\s*(\d+)\s*\)")
+
+VAR_HINTS = [
+    (("row", "tilerow", "tile_y", "ty"), "row"),
+    (("col", "column", "tilecol", "tile_x", "tx"), "col"),
+    (("quality", "size", "level", "resolution", "variant", "zoom"), "level"),
+    (("scope", "mapscope", "mapslug"), "scope"),
+    (("species", "pokedex", "dexid", "pokemonid", "pokemon_id", "dex"), "speciesId"),
+    (("slug", "name"), "slug"),
+    (("form", "formid", "form_id", "variantid"), "form"),
+    (("ext", "extension", "format"), "ext"),
+]
+
+
+def classify(expr):
+    low = expr.lower()
+    for needles, name in VAR_HINTS:
+        for n in needles:
+            if n in low:
+                return name
+    return "extra"
+
+
+class Template:
+    """A URL template such as .../tiles/${size}/x_${r.padStart(3,'0')}_${c}.webp"""
+
+    def __init__(self, raw, origin):
+        self.raw = raw
+        self.origin = origin
+        self.parts = []
+        self.names = set()
+        pos = 0
+        for m in re.finditer(r"\$\{([^{}]*)\}", raw):
+            if m.start() > pos:
+                self.parts.append(("lit", raw[pos:m.start()]))
+            expr = m.group(1)
+            pad = 0
+            pm = PAD_RE.search(expr)
+            if pm:
+                pad = int(pm.group(1) or pm.group(2))
+            name = classify(expr)
+            self.names.add(name)
+            self.parts.append(("var", (name, pad)))
+            pos = m.end()
+        if pos < len(raw):
+            self.parts.append(("lit", raw[pos:]))
+        self.parts = self._fold_suffix_pads(self.parts)
+
+    @staticmethod
+    def _fold_suffix_pads(parts):
+        out = []
+        for kind, val in parts:
+            if kind == "lit" and out and out[-1][0] == "var":
+                m = re.match(r"\s*\.padStart\(\s*(\d+)", val)
+                if m:
+                    name, _ = out[-1][1]
+                    out[-1] = ("var", (name, int(m.group(1))))
+                    out.append(("lit", val[m.end():]))
+                    continue
+            out.append((kind, val))
+        return out
+
+    def render(self, **kw):
+        out = []
+        for kind, val in self.parts:
+            if kind == "lit":
+                out.append(val)
+            else:
+                name, pad = val
+                v = kw.get(name)
+                v = "" if v is None else str(v)
+                out.append(v.rjust(pad, "0") if pad else v)
+        return "".join(out)
+
+    def needs(self, *names):
+        return bool(self.names & set(names))
+
+    def __eq__(self, other):
+        return isinstance(other, Template) and other.raw == self.raw
+
+    def __hash__(self):
+        return hash(self.raw)
+
+
+# --------------------------------------------------------------------------
+# discovery
+# --------------------------------------------------------------------------
+
+ASSET_JSON_RE = re.compile(r"assets/([\w.\-]+\.json)")
+SCOPE_REF_RE = re.compile(r"/assets/maps/([\w\-]+)/")
+SCOPE_NAME_RE = re.compile(r"\bgen\d+-[a-z0-9\-]+\b")
+SPRITE_REF_RE = re.compile(r"['\"`](/sprites/[^'\"`\s$]*(?:\$\{[^}]*\}[^'\"`\s$]*)*)['\"`]")
+ICON_REF_RE = re.compile(r"['\"`](/(?:icons|assets/icons)/[^'\"`\s$]*(?:\$\{[^}]*\}[^'\"`\s$]*)*)['\"`]")
+TILE_TPL_RE = re.compile(r"['\"`]([^'\"`\s]*tiles/[^'\"`]*?)['\"`]")
+IMPORT_RE = re.compile(r"(?:from\s*|import\s*\(\s*)['\"]([^'\"]+\.m?js)['\"]")
+EXT_RE = re.compile(r"\.(webp|png|svg|avif|jpg)\b")
+LOCALE_RE = re.compile(r"['\"`]((?:/|\.\./)?(?:locales|i18n|lang)/[^'\"`\s]+)['\"`]")
+ITEM_SLUG_RE = re.compile(r"itemSlug")
+ICON_URL_IN_CTX_RE = re.compile(
+    r"['\"`]([^'\"`\s]*(?:icons|items|sprites)[^'\"`\s]*\.(?:png|svg|webp|avif))['\"`]")
+
+
+class Discovery:
+    def __init__(self, fetcher, page_url):
+        self.f = fetcher
+        self.page_url = page_url
+        self.html = ""
+        self.bundles = {}
+        self.assets = set()
+        self.scopes = set()
+        self.sprite_templates = []
+        self.icon_templates = []
+        self.item_icon_templates = []
+        self.tile_templates = []
+        self.locale_refs = set()
+        self.grid = {}
+        self.levels = []
+        self.colours = {}
+        self.og_image = None
+
+    def fetch_page(self):
+        body = self.f.get_text(self.page_url, allow_404=False)
+        if not body:
+            raise DiscoveryError("empty page at %s" % self.page_url)
+        self.html = body
+
+    def collect_page_refs(self):
+        html = self.html
+        refs = []
+        for pat in (r'<script[^>]+type=["\']module["\'][^>]*src=["\']([^"\']+)',
+                    r'<link[^>]+rel=["\']modulepreload["\'][^>]*href=["\']([^"\']+)',
+                    r'<link[^>]+rel=["\']preload["\'][^>]*href=["\']([^"\']+\.m?js)',
+                    r'<link[^>]+rel=["\']modulepreload["\'][^>]*href=["\']([^"\']+)'):
+            refs += re.findall(pat, html)
+        og = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html)
+        if og:
+            self.og_image = og.group(1)
+            m = SCOPE_REF_RE.search(og.group(1))
+            if m:
+                self.scopes.add(m.group(1))
+        return [urljoin(self.page_url, r) for r in dict.fromkeys(refs)]
+
+    def crawl_bundles(self, entry_urls, max_depth=3):
+        queue = [(u, 0) for u in entry_urls]
+        seen = set()
+        while queue:
+            batch = []
+            while queue and len(batch) < self.f.workers:
+                url, depth = queue.pop(0)
+                if url in seen:
+                    continue
+                seen.add(url)
+                batch.append((url, depth))
+            if not batch:
+                break
+            for (url, depth), body in zip(batch, self.f.get_many([b[0] for b in batch])):
+                if not body:
+                    continue
+                src = body.decode("utf-8", "replace")
+                self.bundles[url] = src
+                if depth >= max_depth:
+                    continue
+                for rel in IMPORT_RE.findall(src):
+                    nxt = urljoin(url, rel)
+                    if nxt not in seen and urlparse(nxt).netloc == urlparse(BASE).netloc:
+                        queue.append((nxt, depth + 1))
+
+    def scan(self):
+        for url, src in self.bundles.items():
+            for name in ASSET_JSON_RE.findall(src):
+                self.assets.add(name)
+            for scope in SCOPE_REF_RE.findall(src):
+                self.scopes.add(scope)
+            for scope in SCOPE_NAME_RE.findall(src):
+                self.scopes.add(scope)
+            for tpl in TILE_TPL_RE.findall(src):
+                t = Template(tpl, url)
+                if t.needs("row", "col") and "tiles" in tpl:
+                    self.tile_templates.append(t)
+            for tpl in SPRITE_REF_RE.findall(src):
+                self.sprite_templates.append(Template(tpl, url))
+            for tpl in ICON_REF_RE.findall(src):
+                self.icon_templates.append(Template(tpl, url))
+            self.locale_refs.update(LOCALE_RE.findall(src))
+            self._scan_item_icons(src, url)
+            self._scan_grid(src)
+            self._scan_levels(src)
+            self._scan_colours(src)
+
+        self.scopes = {s for s in self.scopes if re.match(r"^(gen\d+-)?[a-z0-9\-]+$", s)}
+
+    def _scan_item_icons(self, src, origin):
+        """Item icon builder: literals in the neighbourhood of an itemSlug use."""
+        for m in ITEM_SLUG_RE.finditer(src):
+            ctx = src[max(0, m.start() - 400): m.end() + 400]
+            for tpl in ICON_URL_IN_CTX_RE.findall(ctx):
+                t = Template(tpl, origin)
+                if t.needs("slug") and t not in self.item_icon_templates:
+                    self.item_icon_templates.append(t)
+
+    def _scan_grid(self, src):
+        for key, pat in (("cols", r"\b(?:cols|columns|tileCols|mapCols)\s*[:=]\s*(\d{1,3})"),
+                         ("rows", r"\b(?:rows|tileRows|mapRows)\s*[:=]\s*(\d{1,3})"),
+                         ("tile", r"\b(?:tileSize|tile_size|TILE)\s*[:=]\s*(\d{2,4})")):
+            for m in re.finditer(pat, src):
+                self.grid.setdefault(key, int(m.group(1)))
+
+    def _scan_levels(self, src):
+        found = []
+        m = re.search(r"Maximum resolution(.{0,600})", src, re.S)
+        if m:
+            found += re.findall(r"['\"]([a-z0-9_\-]{2,16})['\"]\s*(?:,|:)", m.group(1))
+        for arr in re.findall(r"\b(?:levels|resolutions|qualities|zoomLevels)\s*[:=]\s*\[([^\]]{0,400})\]", src):
+            found += re.findall(r"['\"]([a-z0-9_\-]{2,16})['\"]", arr)
+        for name in found:
+            if name not in self.levels and not name.isdigit():
+                self.levels.append(name)
+
+    def _scan_colours(self, src):
+        for kind, hexcol in re.findall(
+                r"['\"]([a-z][a-z0-9_\-]{2,24})['\"]\s*:\s*['\"](#[0-9a-fA-F]{3,8})['\"]", src):
+            self.colours.setdefault(kind, hexcol)
+
+    def pick_scope(self, page_url):
+        if len(self.scopes) == 1:
+            return next(iter(self.scopes))
+        tail = (urlparse(page_url).path.strip("/").split("/") or [""])[-1]
+        cands = [s for s in self.scopes if s.endswith("-" + tail) or s == tail]
+        if len(cands) == 1:
+            return cands[0]
+        for cand in sorted(self.scopes):
+            if self.f.probe("%s/assets/maps/%s/" % (BASE, cand)):
+                return cand
+        raise DiscoveryError(
+            "could not determine the map scope slug. Regex /assets/maps/([\\w\\-]+)/ "
+            "and \\bgen\\d+-[a-z0-9\\-]+\\b matched: %s" % (sorted(self.scopes) or "nothing"))
+
+    def pick_tile_builder(self, scope):
+        if not self.tile_templates:
+            raise DiscoveryError(
+                "no tile URL template found. Regex ['\"`]([^'\"`\\s]*tiles/[^'\"`]*?)['\"`] "
+                "over %d bundles matched nothing." % len(self.bundles))
+        scoped = [t for t in self.tile_templates
+                  if scope.replace("-", "_") in t.raw or scope in t.raw]
+        cands = scoped or self.tile_templates
+        best, best_hits = None, -1
+        extras = self._extra_candidates()
+        for tpl in cands:
+            for extra in (extras if tpl.needs("extra") else [""]):
+                hits = self._score_template(tpl, scope, extra)
+                if hits > best_hits:
+                    best, best_hits = (tpl, extra), hits
+                if hits >= 3:
+                    break
+            if best_hits >= 3:
+                break
+        if best is None or best_hits <= 0:
+            raise DiscoveryError("tile template candidates all 404: %s"
+                                 % [t.raw for t in cands][:5])
+        return best
+
+    def _extra_candidates(self):
+        toks = set()
+        for src in self.bundles.values():
+            toks.update(re.findall(r"\b(?:v|version|build|rev)\s*[:=]\s*['\"]([a-z0-9]{1,8})['\"]", src))
+        return [""] + sorted(t for t in toks if t)[:12]
+
+    def _score_template(self, tpl, scope, extra):
+        hits = 0
+        for row, col in ((1, 1), (2, 2), (3, 3)):
+            url = urljoin(BASE + "/", tpl.render(scope=scope.replace("-", "_"),
+                                                 level=self.levels[0] if self.levels else "large",
+                                                 row=row, col=col, extra=extra, ext="webp"))
+            if self.f.probe(url):
+                hits += 1
+        return hits
+
+    def sprite_template(self):
+        for tpl in self.sprite_templates:
+            if tpl.needs("speciesId") or tpl.needs("slug"):
+                return tpl
+        if self.sprite_templates:
+            todo("sprite URL builder", "JS bundles",
+                 "found %d /sprites/ refs but none had an id/slug placeholder"
+                 % len(self.sprite_templates))
+            return self.sprite_templates[0]
+        todo("sprite URL builder", "JS bundles", "regex SPRITE_REF_RE matched nothing")
+        return None
+
+    def item_icon_template(self):
+        for tpl in self.item_icon_templates:
+            if tpl.needs("slug"):
+                return tpl
+        return None
+
+
+# --------------------------------------------------------------------------
+# output helpers
+# --------------------------------------------------------------------------
+
+def write_bytes(path, data):
+    if os.path.exists(path):
+        return False
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.replace(tmp, path)
+    return True
+
+
+def write_text(path, text):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def write_json(path, obj, indent=1):
+    write_text(path, json.dumps(obj, ensure_ascii=False, indent=indent))
+
+
+def sanitize(name):
+    return re.sub(r"[^\w.\-]", "_", name)
+
+
+# --------------------------------------------------------------------------
+# French names
+# --------------------------------------------------------------------------
+
+METHODS_FR = {
+    "Walk": "En marchant", "Surf": "Surf", "Old Rod": "Canne", "Good Rod": "Super Canne",
+    "Super Rod": "Mega Canne", "Fishing": "Peche", "SOS Encounter": "Appel SOS",
+    "Bubbling Spot": "Point bouillonnant", "Static": "Statique", "Gift": "Cadeau",
+    "Trade": "Echange", "Egg": "Oeuf", "Rock Smash": "Eclate-Roc", "Headbutt": "Coup d'Boule",
+    "Sweet Scent": "Doux Parfum", "Honey": "Miel", "Scan": "Scan", "Island Scan": "Scan de l'ile",
+    "Pokeradar": "Poke Radar", "DexNav": "Navi-Dex", "Hidden Grotto": "Grotte cachee",
+    "Shaking Grass": "Herbe tremblante", "Rustling Bush": "Buisson fremissant",
+    "Overworld": "Sur le terrain", "Swarm": "Invasion", "Phenomenon": "Phenomene",
+    "Weather": "Meteo", "Raid": "Raid", "Max Raid": "Raid Dynamax",
+    "Tera Raid": "Raid Teracristal", "Mass Outbreak": "Apparition massive",
+}
+
+CONDITIONS_FR = {
+    "Bubbling fishing spot": "Point de peche bouillonnant",
+    "SOS caller": "Appelant SOS", "SOS call": "Appel SOS",
+    "Time of day": "Moment de la journee", "Day": "Jour", "Night": "Nuit",
+    "Morning": "Matin", "Evening": "Soir", "Weather": "Meteo",
+    "Sun": "Soleil", "Rain": "Pluie", "Thunderstorm": "Orage", "Snow": "Neige",
+    "Sandstorm": "Tempete de sable", "Fog": "Brouillard", "Harsh sunlight": "Fort soleil",
+    "Overcast": "Ciel couvert", "Clear": "Ciel degage", "Blizzard": "Blizzard",
+    "Intense sun": "Soleil intense", "Rainstorm": "Averse",
+}
+
+KINDS_FR = {
+    "trainer": "Dresseur", "item": "Objet", "hidden-item": "Objet cache",
+    "tm": "CT", "berry": "Baie", "pokecenter": "Centre Pokemon",
+    "shop": "Boutique", "service": "Service", "npc": "PNJ", "sign": "Panneau",
+    "gift": "Cadeau", "egg": "Oeuf", "move-tutor": "Maitre des capacites",
+    "fossil": "Fossile", "z-crystal": "Cristal Z", "key-item": "Objet cle",
+    "legendary": "Legendaire", "static": "Statique", "raid": "Raid",
+    "heal": "Soin", "warp": "Teleporteur", "honey": "Miel", "rock": "Rocher",
+}
+
+TRAINER_CLASSES_FR = {
+    "Youngster": "Gamin", "Lass": "Fillette", "Bug Catcher": "Scout",
+    "Hiker": "Montagnard", "Fisherman": "Pecheur", "Sailor": "Marin",
+    "Swimmer": "Nageur", "Swimmer F": "Nageuse", "Beauty": "Canon",
+    "Picnicker": "Campeuse", "Camper": "Campeur", "Super Nerd": "Intello",
+    "Psychic": "Kirlia", "Blackbelt": "Karakteka", "Cooltrainer": "Topdresseur",
+    "Ace Trainer": "Topdresseur", "Rival": "Rival", "Champion": "Maitre",
+    "Elite Four": "Conseil 4", "Gym Leader": "Champion d'Arene",
+    "Team Rocket": "Team Rocket", "Team Aqua": "Team Aqua", "Team Magma": "Team Magma",
+    "Team Galactic": "Team Galaxie", "Team Plasma": "Team Plasma",
+    "Team Flare": "Team Flare", "Team Skull": "Team Skull", "Aether": "Ether",
+    "Team Yell": "Team Yell", "Macro Cosmos": "Macro Cosmos",
+    "Scientist": "Scientifique", "Breeder": "Eleveur", "Ranger": "Ranger",
+    "Collector": "Collectionneur", "Gentleman": "Gentleman", "Rich Boy": "Fils de riche",
+    "Lady": "Mademoiselle", "Pokemon Trainer": "Dresseur", "Veteran": "Veteran",
+    "Dragon Tamer": "Dracologue", "Bird Keeper": "Ornithologue",
+    "Hex Maniac": "Mystimaniac", "Medium": "Medium", "Channeler": "Exorciste",
+    "Skier": "Skieur", "Boarder": "Snowboarder", "Ninja Boy": "Ninja",
+    "Punk Guy": "Punk", "Punk Girl": "Punkette", "Dancer": "Danseur",
+    "Chef": "Cuisinier", "Worker": "Ouvrier", "Office Worker": "Employe",
+    "Model": "Mannequin", "Musician": "Musicien", "Artist": "Artiste",
+}
+
+POKEAPI = "https://pokeapi.co/api/v2"
+
+
+def pokeapi_name(fetcher, kind, ident):
+    if ident is None:
+        return None
+    try:
+        data = fetcher.get_json("%s/%s/%s" % (POKEAPI, kind, str(ident).lower()))
+    except DiscoveryError:
+        return None
+    for row in data.get("names", []):
+        if row.get("language", {}).get("name") == "fr":
+            return row.get("name")
+    return None
+
+
+def parse_sos(conditions_raw):
+    if not conditions_raw:
+        return []
+    return re.findall(r"SOS caller:\s*([^,;]+)", conditions_raw)
+
+
+def build_names_fr(fetcher, data):
+    out = {k: {} for k in ("pokemon", "items", "moves", "trainerClasses",
+                           "locations", "areas", "methods", "conditions")}
+    untranslated = []
+
+    species = {}
+    for rows in data["floorEncounters"].values():
+        for r in rows:
+            species[r.get("pokemonId")] = r.get("pokemonSlug")
+    for rows in data["areaEncounters"].values():
+        for r in rows:
+            species[r.get("pokemonId")] = r.get("pokemonSlug")
+
+    for sid, slug in sorted((k, v) for k, v in species.items() if k is not None):
+        fr = pokeapi_name(fetcher, "pokemon-species", sid)
+        if fr:
+            out["pokemon"][str(sid)] = fr
+        else:
+            untranslated.append({"kind": "pokemon", "key": sid, "slug": slug})
+
+    item_slugs, move_slugs, class_slugs = set(), set(), set()
+    for obj in data["objects"].get("objects", []):
+        if obj.get("itemSlug"):
+            item_slugs.add(obj["itemSlug"])
+        for s in obj.get("sells") or []:
+            if isinstance(s, str):
+                item_slugs.add(s)
+            elif isinstance(s, dict) and s.get("itemSlug"):
+                item_slugs.add(s["itemSlug"])
+        if obj.get("spriteId"):
+            class_slugs.add(obj["spriteId"])
+        if obj.get("trainerClass"):
+            class_slugs.add(obj["trainerClass"])
+        for mon in (obj.get("party") or []):
+            for mv in (mon.get("moves") or []):
+                move_slugs.add(mv if isinstance(mv, str) else mv.get("slug"))
+        for extra in obj.get("alsoHere") or []:
+            if extra.get("itemSlug"):
+                item_slugs.add(extra["itemSlug"])
+
+    for slug in sorted(s for s in item_slugs if s):
+        fr = pokeapi_name(fetcher, "item", slug)
+        if fr:
+            out["items"][slug] = fr
+        else:
+            untranslated.append({"kind": "item", "key": slug})
+
+    for slug in sorted(s for s in move_slugs if s):
+        fr = pokeapi_name(fetcher, "move", slug)
+        if fr:
+            out["moves"][slug] = fr
+        else:
+            untranslated.append({"kind": "move", "key": slug})
+
+    for slug in sorted(s for s in class_slugs if s):
+        fr = TRAINER_CLASSES_FR.get(slug) or TRAINER_CLASSES_FR.get(slug.replace("-", " ").title())
+        if fr:
+            out["trainerClasses"][slug] = fr
+        else:
+            untranslated.append({"kind": "trainerClass", "key": slug})
+
+    for zone in data["areas"]:
+        if zone.get("locationSlug"):
+            fr = pokeapi_name(fetcher, "location", zone["locationSlug"])
+            if fr:
+                out["locations"][zone["locationSlug"]] = fr
+            else:
+                untranslated.append({"kind": "location", "key": zone["locationSlug"]})
+        if zone.get("label"):
+            out["areas"][zone.get("slug") or zone.get("id")] = zone["label"]
+
+    methods = set()
+    for rows in data["floorEncounters"].values():
+        for r in rows:
+            if r.get("obtainMethod"):
+                methods.add(r["obtainMethod"])
+    for rows in data["areaEncounters"].values():
+        for r in rows:
+            if r.get("obtainMethod"):
+                methods.add(r["obtainMethod"])
+    for m in sorted(methods):
+        if m in METHODS_FR:
+            out["methods"][m] = METHODS_FR[m]
+        else:
+            untranslated.append({"kind": "method", "key": m})
+
+    for c in sorted(CONDITIONS_FR):
+        out["conditions"][c] = CONDITIONS_FR[c]
+
+    out["_untranslated"] = untranslated
+    out["_kinds"] = KINDS_FR
+    return out
+
+
+# --------------------------------------------------------------------------
+# data helpers
+# --------------------------------------------------------------------------
+
+def find_asset(assets, kind):
+    pat = re.compile(r"\.%s-[\w]+\.json$" % re.escape(kind))
+    hits = sorted(a for a in assets if pat.search(a))
+    return hits[0] if hits else None
+
+
+def load_asset(fetcher, filename, label):
+    if not filename:
+        todo(label + " JSON filename", "JS bundles", "no name matched for this table")
+        return None
+    url = "%s/assets/%s" % (BASE, filename)
+    try:
+        return fetcher.get_json(url)
+    except DiscoveryError as exc:
+        todo(label + " JSON", url, str(exc))
+        return None
+
+
+# --------------------------------------------------------------------------
+# probing
+# --------------------------------------------------------------------------
+
+def bounds_of(cells):
+    rs = [r for r, _ in cells]
+    cs = [c for _, c in cells]
+    return {"min_row": min(rs), "min_col": min(cs), "max_row": max(rs), "max_col": max(cs)}
+
+
+def probe_cells(fetcher, tile_url, level, cells):
+    urls = [tile_url(level, r, c) for r, c in cells]
+    return [cell for cell, ok in zip(cells, fetcher.probe_all(urls)) if ok]
+
+
+def probe_grid(fetcher, builder, scope, extra, ext):
+    cols = rows = 8
+    while cols < GRID_PROBE_CAP or rows < GRID_PROBE_CAP:
+        cells = [(r, c) for r in range(rows) for c in range(cols)]
+        hit = probe_cells(fetcher,
+                          lambda l, r, c, e=ext: urljoin(BASE + "/", builder.render(
+                              scope=scope.replace("-", "_"), level=l, row=r, col=c,
+                              extra=extra, ext=e)),
+                          "large", cells)
+        if not hit:
+            raise DiscoveryError("grid probe found no existing cell at %dx%d" % (cols, rows))
+        b = bounds_of(hit)
+        need_more = False
+        for ring in range(1, PROBE_RING_STOP + 1):
+            if b["min_row"] - ring < 0 or b["min_col"] - ring < 0:
+                need_more = True
+            if b["max_row"] + ring >= rows or b["max_col"] + ring >= cols:
+                need_more = True
+        if not need_more:
+            return cols, rows, "probe"
+        cols = min(GRID_PROBE_CAP, cols + 4)
+        rows = min(GRID_PROBE_CAP, rows + 4)
+    return cols, rows, "probe"
+
+
+# --------------------------------------------------------------------------
+# sprites / icons
+# --------------------------------------------------------------------------
+
+def collect_species_forms(data):
+    out = set()
+    for rows in data["floorEncounters"].values():
+        for r in rows:
+            out.add((r.get("pokemonId"),
+                     r.get("regionalForm") or r.get("sourceForm") or "default"))
+    for rows in data["areaEncounters"].values():
+        for r in rows:
+            out.add((r.get("pokemonId"),
+                     r.get("regionalForm") or r.get("sourceForm") or "default"))
+    return out
+
+
+def fetch_sprites(fetcher, out, tpl, species_forms, index):
+    ext = "png"
+    for e in EXT_RE.findall(tpl.raw):
+        ext = e
+        break
+    tasks = [(sid, form) for sid, form in sorted(species_forms,
+                                                 key=lambda t: (str(t[0]), str(t[1])))
+             if sid is not None]
+    urls = [urljoin(BASE + "/", tpl.render(speciesId=sid, form=form, slug=sid,
+                                           extra="", ext=ext))
+            for sid, form in tasks]
+    missing = []
+    for (sid, form), (url, body) in zip(tasks, fetcher.get_many(urls)):
+        if not body:
+            missing.append({"speciesId": sid, "form": form})
+            continue
+        name = "%s_%s.%s" % (sid, sanitize(str(form)), ext)
+        write_bytes(os.path.join(out, "sprites", name), body)
+        index["%s|%s" % (sid, form)] = "sprites/" + name
+    write_json(os.path.join(out, "sprites_index.json"), index)
+    return missing
+
+
+def fetch_icons(fetcher, out, disc, data):
+    report = {"objects": 0, "items": 0, "methods": 0, "ui": 0, "itemRoute": "none"}
+
+    def grab(rel, dest, name):
+        for ext in ("svg", "png", "webp"):
+            url = urljoin(BASE + "/", re.sub(r"\.(svg|png|webp)$", "." + ext, rel))
+            body = fetcher.get(url, allow_404=True)
+            if body:
+                write_bytes(os.path.join(out, dest, "%s.%s" % (sanitize(name), ext)), body)
+                return True
+        return False
+
+    for tpl in disc.icon_templates:
+        m = re.search(r"icons/(objects|kinds|items|methods|ui)/([^/]*)$", tpl.raw)
+        if not m or "${" not in m.group(2):
+            continue
+        folder, base = m.group(1), m.group(2)
+        ph = re.search(r"\$\{[^}]*\}", base).group(0)
+        kinds = set(KINDS_FR) | {o.get("kind") for o in data["objects"].get("objects", [])}
+        for kind in kinds:
+            if kind and grab(base.replace(ph, kind), "icons/" + folder, kind):
+                report[folder if folder in report else "objects"] += 1
+
+    slugs = set()
+    for obj in data["objects"].get("objects", []):
+        for src in [obj] + list(obj.get("alsoHere") or []):
+            if src.get("itemSlug"):
+                slugs.add(src["itemSlug"])
+        for s in obj.get("sells") or []:
+            if isinstance(s, str):
+                slugs.add(s)
+            elif isinstance(s, dict) and s.get("itemSlug"):
+                slugs.add(s["itemSlug"])
+
+    item_missing = []
+    item_tpl = disc.item_icon_template()
+    if item_tpl:
+        report["itemRoute"] = "bundle: " + item_tpl.raw
+        for slug in sorted(slugs):
+            url = urljoin(BASE + "/", item_tpl.render(slug=slug, itemSlug=slug, name=slug,
+                                                      extra="", ext="png"))
+            body = fetcher.get(url, allow_404=True)
+            if body:
+                ext = os.path.splitext(urlsplit_path(url))[1].lstrip(".") or "png"
+                write_bytes(os.path.join(out, "icons", "items",
+                                         "%s.%s" % (sanitize(slug), ext)), body)
+                report["items"] += 1
+            else:
+                item_missing.append(slug)
+    else:
+        report["itemRoute"] = "probe fallback"
+        todo("item icon URL builder", "bundle text within 400 chars of 'itemSlug'",
+             "no literal with a slug placeholder; probed icons/items/<slug>.png instead")
+        for slug in sorted(slugs):
+            if grab("icons/items/%s.png" % slug, "icons/items", slug):
+                report["items"] += 1
+            else:
+                item_missing.append(slug)
+
+    methods = {r.get("obtainMethod") for rows in data["floorEncounters"].values()
+               for r in rows if r.get("obtainMethod")}
+    method_missing = []
+    for m in sorted(methods):
+        key = sanitize(m.lower().replace(" ", "-"))
+        if not grab("icons/methods/%s.png" % key, "icons/methods", key):
+            method_missing.append(m)
+
+    for ui in ("compass", "legend", "day", "night", "dawn", "dusk", "zoom", "reset", "filter"):
+        for ext in ("svg", "png"):
+            if grab("icons/ui/%s.%s" % (ui, ext), "icons/ui", ui):
+                report["ui"] += 1
+                break
+
+    if item_missing:
+        todo("item icons", report["itemRoute"], "%d unresolved: %s"
+             % (len(item_missing), ", ".join(item_missing[:20])))
+    if method_missing:
+        todo("encounter-method icons", "icons/methods/<method>.png",
+             "%d missing" % len(method_missing))
+    return report
+
+
+def urlsplit_path(url):
+    return urlparse(url).path
+
+
+# --------------------------------------------------------------------------
+# landmarks (derived from the site's own object data)
+# --------------------------------------------------------------------------
+
+CENTRE_KINDS = {"pokecenter", "pokemon-center", "pokemoncenter", "nurse", "heal"}
+SHOP_KINDS = {"shop", "mart", "pokemart", "department-store", "berry-shop"}
+
+
+def point_in_polygon(x, y, poly):
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y):
+            if x1 + (y - y1) * (x2 - x1) / (y2 - y1) > x:
+                inside = not inside
+    return inside
+
+
+def point_in_zone(x, y, zone):
+    return any(point_in_polygon(x, y, p) for p in (zone.get("shape") or {}).get("polygons", []))
+
+
+def derive_landmarks(data, manual):
+    zones = {}
+    for z in data["areas"]:
+        if z.get("type") == "AREA":
+            if z.get("slug"):
+                zones[z["slug"]] = z
+            if z.get("locationSlug"):
+                zones.setdefault(z["locationSlug"], z)
+
+    found, problems = [], []
+    for obj in data["objects"].get("objects", []):
+        kind = obj.get("kind") or obj.get("type")
+        if kind not in CENTRE_KINDS and kind not in SHOP_KINDS:
+            continue
+        if obj.get("x") is None or obj.get("y") is None:
+            continue
+        lm = {"name": obj.get("label") or obj.get("name") or kind,
+              "x": float(obj["x"]), "y": float(obj["y"]),
+              "kind": kind, "source": "derived", "areaSlug": obj.get("areaSlug")}
+        if kind in CENTRE_KINDS:
+            zone = zones.get(obj.get("areaSlug"))
+            if zone is None:
+                lm["inside"] = None
+                problems.append("centre %r: no AREA zone with slug %r"
+                                % (lm["name"], obj.get("areaSlug")))
+            else:
+                lm["inside"] = point_in_zone(lm["x"], lm["y"], zone)
+                lm["zoneSlug"] = zone.get("slug")
+                if not lm["inside"]:
+                    problems.append("centre %r (%.2f,%.2f) outside its own area %r"
+                                    % (lm["name"], lm["x"], lm["y"], zone.get("slug")))
+        found.append(lm)
+
+    for spec in manual:
+        try:
+            name, coords = spec.rsplit("=", 1)
+            x, y = (float(v) for v in coords.split(","))
+        except ValueError:
+            problems.append("bad --landmark %r (want name=x,y)" % spec)
+            continue
+        found.append({"name": name, "x": x, "y": y, "kind": "manual",
+                      "source": "manual", "inside": None})
+
+    if OUT_DIR:
+        write_json(os.path.join(OUT_DIR, "landmarks_derived.json"),
+                   {"landmarks": found, "problems": problems})
+    return found, problems
+
+
+def check_formula(landmarks, cells, tile_size):
+    hits = {"xy": 0, "yx": 0}
+    for lm in landmarks:
+        for mode in ("xy", "yx"):
+            px, py = (lm["x"], lm["y"]) if mode == "xy" else (lm["y"], lm["x"])
+            if (int(py // tile_size), int(px // tile_size)) in cells:
+                hits[mode] += 1
+    chosen = "yx" if hits["yx"] > hits["xy"] else "xy"
+    note = ("pixel_x = x * tileSize, pixel_y = y * tileSize" if chosen == "xy"
+            else "pixel_x = y * tileSize, pixel_y = x * tileSize (axes swapped)")
+    if chosen == "yx":
+        todo("coordinate formula", "landmark tile probe",
+             "swapped axes fit better (%d vs %d)" % (hits["yx"], hits["xy"]))
+    return {"chosen": chosen, "hits": hits, "note": note,
+            "agreeing": hits[chosen], "total": len(landmarks)}
+
+
+# --------------------------------------------------------------------------
+# validation
+# --------------------------------------------------------------------------
+
+def validate(out, data, bounds, tile_size, landmarks, levels, lm_problems, formula):
+    problems = list(lm_problems)
+    counts = defaultdict(int)
+
+    floor = data["floorEncounters"]
+    area_enc = data["areaEncounters"]
+    area_slugs = {z.get("slug") for z in data["areas"]}
+
+    for zone in data["areas"]:
+        if zone.get("type") == "HABITAT":
+            key = zone.get("encounterAreaSlug")
+            if key and key not in floor:
+                problems.append("patch %s -> missing floorEncounters key %s"
+                                % (zone.get("slug"), key))
+                counts["orphanPatches"] += 1
+        elif zone.get("type") == "AREA":
+            key = zone.get("locationSlug")
+            if key and key not in area_enc:
+                problems.append("area %s -> missing areaEncounters key %s"
+                                % (zone.get("slug"), key))
+                counts["orphanAreas"] += 1
+    for obj in data["objects"].get("objects", []):
+        if obj.get("areaSlug") and obj["areaSlug"] not in area_slugs:
+            problems.append("object %s -> missing area %s"
+                            % (obj.get("label") or obj.get("id"), obj["areaSlug"]))
+            counts["orphanObjects"] += 1
+
+    idx_path = os.path.join(out, "sprites_index.json")
+    sprite_missing = []
+    if os.path.exists(idx_path):
+        with open(idx_path, encoding="utf-8") as fh:
+            for k, v in json.load(fh).items():
+                if not os.path.exists(os.path.join(out, v)):
+                    sprite_missing.append(k)
+    else:
+        sprite_missing.append("sprites_index.json absent")
+
+    names = {}
+    names_path = os.path.join(out, "names_fr.json")
+    if os.path.exists(names_path):
+        with open(names_path, encoding="utf-8") as fh:
+            names = json.load(fh)
+    no_fr = names.get("_untranslated", [])
+    fr_missing_pokemon = [u["key"] for u in no_fr if u["kind"] == "pokemon"]
+    fr_missing_items = [u["key"] for u in no_fr if u["kind"] == "item"]
+
+    max_x = (bounds["max_col"] + 1) * tile_size
+    max_y = (bounds["max_row"] + 1) * tile_size
+    for zone in data["areas"]:
+        for poly in (zone.get("shape") or {}).get("polygons", []):
+            for x, y in poly:
+                if not (0 <= x * tile_size <= max_x and 0 <= y * tile_size <= max_y):
+                    problems.append("polygon point outside bounds: %s (%s,%s)"
+                                    % (zone.get("slug"), x, y))
+                    counts["polyOutOfBounds"] += 1
+                    break
+
+    lm_rows = []
+    for lm in landmarks:
+        px, py = ((lm["x"], lm["y"]) if formula["chosen"] == "xy" else (lm["y"], lm["x"]))
+        px, py = int(px * tile_size), int(py * tile_size)
+        inside = 0 <= px <= max_x and 0 <= py <= max_y
+        mark = "inside" if inside else "OUTSIDE"
+        if lm.get("inside") is False:
+            mark += ", outside its own area"
+        lm_rows.append("| %s | %s | %d,%d | %s |"
+                       % (lm["name"], "%.2f,%.2f" % (lm["x"], lm["y"]), px, py, mark))
+        if not inside:
+            problems.append("landmark %r outside tile bounds" % lm["name"])
+    if not landmarks:
+        lm_rows.append("| _(none)_ | | | |")
+
+    overlay = make_overlay(out, data, bounds, tile_size)
+    total_mb = dir_size(out) / 1e6
+
+    verdict = "PASS" if not problems else "FAIL (%d)" % len(problems)
+    md = ["# Validation - %s" % os.path.basename(out), "",
+          "Verdict: **%s**" % verdict, "",
+          "## Joins", "",
+          "- orphan habitat patches: %d" % counts["orphanPatches"],
+          "- orphan AREA locations: %d" % counts["orphanAreas"],
+          "- orphan objects: %d" % counts["orphanObjects"], "",
+          "## Assets", "",
+          "- sprites unresolved: %d" % len(sprite_missing),
+          "- pokemon without FR name: %d" % len(fr_missing_pokemon),
+          "- items without FR name: %d" % len(fr_missing_items), "",
+          "## Geometry", "",
+          "- polygon points outside tile bounds: %d" % counts["polyOutOfBounds"],
+          "- check_overlay.png: %s" % ("written" if overlay else "NOT written"), "",
+          "## Landmarks (derived from objects.json + manual)", "",
+          "Formula used: `%s` - fits %d/%d landmarks (xy=%d, yx=%d)."
+          % (formula["note"], formula["agreeing"], formula["total"],
+             formula["hits"]["xy"], formula["hits"]["yx"]), "",
+          "| name | map units | pixel | status |", "|---|---|---|---|"] + lm_rows + [
+          "", "## Volume", "",
+          "- tiles per level: %s" % ", ".join("%s=%d" % (l["name"], l["cells"]) for l in levels),
+          "- total folder size: %.2f MB" % total_mb, "",
+          "## Problems", ""] + (["- " + p for p in problems[:400]] or ["- none"])
+
+    summary = ("validation: %s | orphans p/a/o=%d/%d/%d | sprites missing=%d | "
+               "no-FR pokemon=%d items=%d | %.1f MB"
+               % (verdict, counts["orphanPatches"], counts["orphanAreas"],
+                  counts["orphanObjects"], len(sprite_missing),
+                  len(fr_missing_pokemon), len(fr_missing_items), total_mb))
+    return {"md": "\n".join(md), "summary": summary}
+
+
+def dir_size(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+            except OSError:
+                pass
+    return total
+
+
+def make_overlay(out, data, bounds, tile_size):
+    if not HAVE_PIL:
+        todo("check_overlay.png", "Pillow", "Pillow not installed")
+        return False
+    tiles_root = os.path.join(out, "tiles")
+    if not os.path.isdir(tiles_root):
+        return False
+    levels = [d for d in os.listdir(tiles_root) if os.path.isdir(os.path.join(tiles_root, d))]
+    if not levels:
+        return False
+    src_dir = os.path.join(tiles_root, "small" if "small" in levels else levels[0])
+
+    cols = bounds["max_col"] - bounds["min_col"] + 1
+    rows = bounds["max_row"] - bounds["min_row"] + 1
+    if cols <= 0 or rows <= 0:
+        return False
+    cell = max(8, min(64, 1800 // max(cols, rows) if max(cols, rows) else 32))
+    img = Image.new("RGB", (cols * cell, rows * cell), (18, 24, 32))
+    for name in os.listdir(src_dir):
+        m = re.match(r"(\d+)_(\d+)\.\w+$", name)
+        if not m:
+            continue
+        r, c = int(m.group(1)) - bounds["min_row"], int(m.group(2)) - bounds["min_col"]
+        if not (0 <= r < rows and 0 <= c < cols):
+            continue
+        try:
+            tile = Image.open(os.path.join(src_dir, name)).convert("RGB")
+            img.paste(tile.resize((cell, cell)), (c * cell, r * cell))
+        except Exception:
+            pass
+
+    draw = ImageDraw.Draw(img)
+    per_px = cell / tile_size
+    for zone in data["areas"]:
+        colour = (90, 200, 255) if zone.get("type") == "AREA" else (120, 255, 140)
+        for poly in (zone.get("shape") or {}).get("polygons", []):
+            pts = [((x * tile_size - bounds["min_col"] * tile_size) * per_px,
+                    (y * tile_size - bounds["min_row"] * tile_size) * per_px) for x, y in poly]
+            if len(pts) > 1:
+                draw.line(pts + [pts[0]], fill=colour, width=1)
+    for obj in data["objects"].get("objects", []):
+        x, y = obj.get("x"), obj.get("y")
+        if x is None or y is None:
+            continue
+        px = (x * tile_size - bounds["min_col"] * tile_size) * per_px
+        py = (y * tile_size - bounds["min_row"] * tile_size) * per_px
+        draw.ellipse([px - 2, py - 2, px + 2, py + 2], fill=(255, 90, 90))
+
+    img.save(os.path.join(out, "check_overlay.png"))
+    return True
+
+
+# --------------------------------------------------------------------------
+# TODO file
+# --------------------------------------------------------------------------
+
+def write_todo(out):
+    lines = ["# TODO_MISSING", "",
+             "Things the tool looked for and did not find. Fix the regex or add the",
+             "asset by hand; the manifest still lists them.", ""]
+    if not TODO:
+        lines.append("Nothing missing.")
+    for i, item in enumerate(TODO, 1):
+        lines += ["## %d. %s" % (i, item["what"]), "",
+                  "- looked in: `%s`" % item["where_looked"]]
+        if item["detail"]:
+            lines.append("- detail: %s" % item["detail"])
+        lines.append("")
+    write_text(os.path.join(out, "TODO_MISSING.md"), "\n".join(lines))
+
+
+# --------------------------------------------------------------------------
+# extraction
+# --------------------------------------------------------------------------
+
+def list_maps(fetcher):
+    html = fetcher.get_text(INDEX_URL)
+    urls = set()
+    for m in re.findall(r'href=["\'](/maps?/[\w\-/]+)["\']', html):
+        if m.count("/") >= 2:
+            urls.add(BASE + m.rstrip("/"))
+    for m in re.findall(r'href=["\'](/map/[\w\-]+)["\']', html):
+        urls.add(BASE + m)
+    for u in sorted(urls):
+        print(u)
+    print("\n%d map page(s)." % len(urls))
+    if not urls:
+        raise DiscoveryError("no map links on %s (regex /maps?/[\\w\\-/]+)" % INDEX_URL)
+
+
+def extract(args):
+    global OUT_DIR
+    page_url = args.url.rstrip("/")
+    fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
+    disc = Discovery(fetcher, page_url)
+
+    print("[1/9] page")
+    disc.fetch_page()
+    entry = disc.collect_page_refs()
+    if not entry:
+        raise DiscoveryError('no <script type="module" src> or modulepreload on the page')
+
+    print("[2/9] bundles (%d entry points)" % len(entry))
+    disc.crawl_bundles(entry)
+    disc.scan()
+    print("      %d bundles, %d asset names, %d scopes, %d tile templates"
+          % (len(disc.bundles), len(disc.assets), len(disc.scopes), len(disc.tile_templates)))
+
+    scope = disc.pick_scope(page_url)
+    out = os.path.join(args.out, scope)
+    OUT_DIR = out
+    os.makedirs(out, exist_ok=True)
+    print("      scope = %s -> %s" % (scope, out))
+
+    if not disc.assets:
+        raise DiscoveryError("no hashed JSON names found. Regex assets/([\\w.\\-]+\\.json) "
+                             "over %d bundles matched nothing." % len(disc.bundles))
+
+    print("[3/9] data tables")
+    tables = {
+        "areas": find_asset(disc.assets, "areas"),
+        "preview": find_asset(disc.assets, "previewAreas"),
+        "coarse": find_asset(disc.assets, "coarseAreas"),
+        "areaEnc": find_asset(disc.assets, "areaEncounters"),
+        "floorEnc": find_asset(disc.assets, "floorEncounters"),
+        "objects": find_asset(disc.assets, "ingameObjects"),
+    }
+    for k, v in tables.items():
+        if not v:
+            todo("%s table" % k, "bundle asset names")
+
+    data = {
+        "areas": load_asset(fetcher, tables["areas"], "areas") or [],
+        "preview": load_asset(fetcher, tables["preview"], "previewAreas") or [],
+        "coarse": load_asset(fetcher, tables["coarse"], "coarseAreas") or [],
+        "areaEncounters": load_asset(fetcher, tables["areaEnc"], "areaEncounters") or {},
+        "floorEncounters": load_asset(fetcher, tables["floorEnc"], "floorEncounters") or {},
+        "objects": load_asset(fetcher, tables["objects"], "ingameObjects") or {},
+    }
+    if not data["areas"]:
+        raise DiscoveryError("areas table empty or missing - cannot continue")
+
+    write_json(os.path.join(out, "data", "areas.json"), data["areas"])
+    if data["preview"]:
+        write_json(os.path.join(out, "data", "areasPreview.json"), data["preview"])
+    if data["coarse"]:
+        write_json(os.path.join(out, "data", "coarseAreas.json"), data["coarse"])
+    write_json(os.path.join(out, "data", "areaEncounters.json"), data["areaEncounters"])
+    write_json(os.path.join(out, "data", "floorEncounters.json"), data["floorEncounters"])
+    write_json(os.path.join(out, "data", "objects.json"), data["objects"])
+
+    print("[4/9] tiles")
+    builder, extra_val = disc.pick_tile_builder(scope)
+    if "large" not in disc.levels:
+        disc.levels.insert(0, "large")
+    if not disc.levels:
+        disc.levels = ["large"]
+
+    tile_ext = "webp"
+    for e in EXT_RE.findall(builder.raw):
+        tile_ext = e
+        break
+
+    if disc.grid.get("cols") and disc.grid.get("rows"):
+        cols, rows = disc.grid["cols"], disc.grid["rows"]
+        grid_source = "bundle"
+    else:
+        cols, rows, grid_source = probe_grid(fetcher, builder, scope, extra_val, tile_ext)
+        todo("grid size", "bundle cols/rows", "probed instead: %dx%d" % (cols, rows))
+
+    tile_size = disc.grid.get("tile") or 512
+    cells = [(r, c) for r in range(rows) for c in range(cols)]
+
+    def tile_url(level, row, col, ext=tile_ext):
+        return urljoin(BASE + "/", builder.render(
+            scope=scope.replace("-", "_"), level=level, row=row, col=col,
+            extra=extra_val, ext=ext))
+
+    levels_downloaded = []
+    existing_cells = set()
+    bounds = None
+    if not args.no_tiles:
+        wanted = disc.levels if args.levels == "all" else [l.strip() for l in args.levels.split(",")]
+        for level in [w for w in wanted if w]:
+            existing = probe_cells(fetcher, tile_url, level, cells)
+            if not existing:
+                todo("tile level %r" % level, "grid probe", "no cell returned 200")
+                continue
+            bounds = bounds_of(existing)
+            existing_cells.update(existing)
+            print("      level %-6s %d/%d cells, bounds %s"
+                  % (level, len(existing), len(cells), bounds))
+            urls = [tile_url(level, r, c) for r, c in existing]
+            for (url, body), (r, c) in zip(fetcher.get_many(urls), existing):
+                if body:
+                    write_bytes(os.path.join(out, "tiles", level,
+                                             "%03d_%03d.%s" % (r, c, tile_ext)), body)
+            levels_downloaded.append({"name": level, "cells": len(existing), "bounds": bounds})
+    else:
+        levels_downloaded = [{"name": l, "cells": 0, "bounds": None} for l in disc.levels]
+
+    if bounds is None:
+        bounds = {"min_row": 0, "min_col": 0, "max_row": rows - 1, "max_col": cols - 1}
+
+    print("[5/9] sprites")
+    sprite_tpl = disc.sprite_template()
+    sprites_index = {}
+    if sprite_tpl and not args.no_sprites:
+        missing = fetch_sprites(fetcher, out, sprite_tpl, collect_species_forms(data),
+                                sprites_index)
+        if missing:
+            todo("sprites", sprite_tpl.raw, "%d species/forms unresolved" % len(missing))
+    elif not sprite_tpl:
+        todo("sprites", "JS bundles", "no sprite URL builder")
+
+    print("[6/9] icons")
+    icon_report = fetch_icons(fetcher, out, disc, data)
+    print("      items via %s" % icon_report["itemRoute"])
+
+    print("[7/9] names_fr.json")
+    write_json(os.path.join(out, "names_fr.json"), build_names_fr(fetcher, data))
+
+    write_text(os.path.join(out, "ATTRIBUTION.txt"),
+               ATTRIBUTION.format(page_url=page_url, date=time.strftime("%Y-%m-%d"),
+                                  project=PROJECT))
+
+    print("[8/9] landmarks")
+    landmarks, lm_problems = derive_landmarks(data, args.landmark)
+    formula = check_formula(landmarks, existing_cells, tile_size)
+    print("      %d landmarks, formula %s (fit %d/%d)"
+          % (len(landmarks), formula["chosen"], formula["agreeing"], formula["total"]))
+
+    versions = sorted({v for rows in data["areaEncounters"].values() for r in rows
+                       for v in (r.get("versions") or [])} |
+                      {v for rows in data["floorEncounters"].values() for r in rows
+                       for v in (r.get("versions") or [])})
+    kinds = sorted({o.get("kind") or o.get("type") for o in data["objects"].get("objects", [])
+                    if o.get("kind") or o.get("type")})
+
+    manifest = {
+        "scope": scope,
+        "sourceUrl": page_url,
+        "buildDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "extractor": {"name": PROJECT, "version": "1.0"},
+        "assets": {k: v for k, v in tables.items() if v},
+        "grid": {"cols": cols, "rows": rows,
+                 "tileSizes": {l: tile_size for l in disc.levels},
+                 "levels": levels_downloaded, "tileExtension": tile_ext,
+                 "tileUrlBuilder": builder.raw, "gridSource": grid_source},
+        "bounds": bounds,
+        "coordinateFormula": formula["note"],
+        "formulaCheck": formula,
+        "landmarkCount": len(landmarks),
+        "versions": versions,
+        "layerKinds": kinds,
+        "colours": disc.colours,
+        "counts": {
+            "areas": len(data["areas"]),
+            "areaZones": sum(1 for z in data["areas"] if z.get("type") == "AREA"),
+            "habitatPatches": sum(1 for z in data["areas"] if z.get("type") == "HABITAT"),
+            "areaEncounterLocations": len(data["areaEncounters"]),
+            "floorEncounterPatches": len(data["floorEncounters"]),
+            "objects": len(data["objects"].get("objects", [])),
+            "sprites": len(sprites_index),
+            "tiles": sum(l["cells"] for l in levels_downloaded),
+        },
+        "spriteTemplate": sprite_tpl.raw if sprite_tpl else None,
+        "iconTemplates": [t.raw for t in disc.icon_templates][:20],
+        "itemIconRoute": icon_report["itemRoute"],
+        "attribution": ("pokemaps.net; imagery (c) Nintendo / Creatures Inc. / GAME FREAK; "
+                        "non-commercial"),
+        "todoCount": len(TODO),
+    }
+    write_json(os.path.join(out, "manifest.json"), manifest)
+
+    print("[9/9] validation")
+    report = validate(out, data, bounds, tile_size, landmarks, levels_downloaded,
+                      lm_problems, formula)
+    write_text(os.path.join(out, "validation_report.md"), report["md"])
+    print(report["summary"])
+
+    write_todo(out)
+    print("\nWritten to: %s" % out)
+    print("requests=%d cacheHits=%d newBytes=%.1f MB"
+          % (fetcher.stats["requests"], fetcher.stats["hits"], fetcher.stats["bytes"] / 1e6))
+    return 0
+
+
+# --------------------------------------------------------------------------
+# CLI / guided mode
+# --------------------------------------------------------------------------
+
+def app_dir():
+    """Folder of the .exe when frozen, of the .py otherwise."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        description="Extract a pokemaps.net map for offline use. "
+                    "Start without arguments for the guided mode.")
+    p.add_argument("url", nargs="?")
+    p.add_argument("--out", default=os.path.join(app_dir(), "out"),
+                   help="output root (default: out next to the program)")
+    p.add_argument("--cache", default=os.path.join(app_dir(), ".cache"))
+    p.add_argument("--levels", default="all", help="'all' or comma list")
+    p.add_argument("--no-tiles", action="store_true")
+    p.add_argument("--no-sprites", action="store_true")
+    p.add_argument("--refresh", action="store_true")
+    p.add_argument("--workers", type=int, default=MAX_WORKERS)
+    p.add_argument("--landmark", action="append", default=[], metavar="NAME=X,Y",
+                   help="extra landmark in map units; derived ones are automatic")
+    p.add_argument("--list", action="store_true")
+    return p
+
+
+def ask_interactively(parser):
+    print("=" * 62)
+    print("  Pokemaps extractor - offline map mirror for RotomPhone")
+    print("=" * 62)
+    print("  Paste the address of a map page, for example:")
+    print("    https://pokemaps.net/maps/sm/alola")
+    print()
+    url = ""
+    while not url:
+        url = input("Paste the map URL: ").strip().strip('"').strip("'")
+        if url and not re.match(r"^https?://", url, re.I):
+            print("  That is not a web address - it must start with https://")
+            url = ""
+    out = os.path.join(app_dir(), "out")
+    print()
+    print("  Output folder: %s" % out)
+    alt = input("  Press Enter to accept, or paste another folder: ").strip().strip('"')
+    if alt:
+        out = alt
+    print()
+    return parser.parse_args([url, "--out", out])
+
+
+def fail(exc):
+    print()
+    print("!" * 62)
+    if isinstance(exc, PermissionError):
+        print(" NO WRITE PERMISSION")
+        print(" The folder is read-only or protected by Windows.")
+        print(" Move the .exe to Documents and run it again.")
+    elif isinstance(exc, OSError) and getattr(exc, "errno", None) == 28:
+        print(" NOT ENOUGH DISK SPACE")
+        print(" Free a few hundred MB and run it again. Files already")
+        print(" downloaded are kept, so you will not start over.")
+    elif isinstance(exc, DiscoveryError) and (
+            "network error" in str(exc) or "Max retries" in str(exc)
+            or "Connection" in str(exc) or "timed out" in str(exc)):
+        print(" NO INTERNET CONNECTION")
+        print(" Open pokemaps.net in your browser to confirm you are online,")
+        print(" then run again. Everything already downloaded is reused.")
+    elif isinstance(exc, DiscoveryError):
+        print(" THE WEBSITE HAS CHANGED")
+        print(" Something the extractor needs is no longer where it was:")
+        print("   %s" % exc)
+        print(" Send that line to the developer - the tool needs an update.")
+    else:
+        print(" UNEXPECTED PROBLEM")
+        print(" %s: %s" % (type(exc).__name__, exc))
+        print(" Send this text to the developer if it happens again.")
+    print("!" * 62)
+    return 1
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    guided = args.url is None and not args.list
+    if guided:
+        args = ask_interactively(parser)
+        print("Starting. Do not close this window.\n")
+
+    rc = 0
+    try:
+        if args.list:
+            list_maps(Fetcher(args.cache, refresh=args.refresh, workers=args.workers))
+        else:
+            rc = extract(args)
+    except KeyboardInterrupt:
+        print("\nStopped. Run again to continue where it left off.")
+        rc = 130
+    except Exception as exc:
+        rc = fail(exc)
+
+    if guided or getattr(sys, "frozen", False):
+        print()
+        input("Done, press Enter")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
