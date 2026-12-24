@@ -1408,23 +1408,59 @@ def write_todo(out):
 # extraction
 # --------------------------------------------------------------------------
 
-def list_maps(fetcher):
+def find_map_urls(fetcher):
     html = fetcher.get_text(INDEX_URL)
     urls = set()
     for m in re.findall(r'href=["\'](/maps?/[\w\-/]+)["\']', html):
-        if m.count("/") >= 2:
+        if m.rstrip("/").count("/") >= 3:      # /maps/<series>/<map>
             urls.add(BASE + m.rstrip("/"))
-    for m in re.findall(r'href=["\'](/map/[\w\-]+)["\']', html):
-        urls.add(BASE + m)
-    for u in sorted(urls):
-        print(u)
-    print("\n%d map page(s)." % len(urls))
     if not urls:
         raise DiscoveryError("no map links on %s (regex /maps?/[\\w\\-/]+)" % INDEX_URL)
+    return sorted(urls)
+
+
+def list_maps(fetcher):
+    urls = find_map_urls(fetcher)
+    for u in urls:
+        print(u)
+    print("\n%d map page(s)." % len(urls))
+
+
+def is_root(url):
+    return urlparse(url).path.strip("/") in ("", "maps")
+
+
+def extract_all(args):
+    """Every map of the site, one after the other. A failing map does not stop the others."""
+    fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
+    urls = find_map_urls(fetcher)
+    print("%d maps found.\n" % len(urls))
+    done, failed = [], []
+    for i, url in enumerate(urls, 1):
+        print("=" * 62)
+        print("MAP %d/%d  %s" % (i, len(urls), url))
+        print("=" * 62)
+        one = argparse.Namespace(**vars(args))
+        one.url = url
+        try:
+            if extract(one) == 0:
+                done.append(url)
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:
+            failed.append((url, "%s: %s" % (type(exc).__name__, exc)))
+            print("  ! skipped: %s" % exc)
+    lines = ["# All maps", "", "Done: %d, failed: %d" % (len(done), len(failed)), ""]
+    lines += ["- OK  " + u for u in done] + ["- FAILED  %s  (%s)" % f for f in failed]
+    os.makedirs(args.out, exist_ok=True)
+    write_text(os.path.join(args.out, "_all_maps_report.md"), "\n".join(lines))
+    print("\n%d maps done, %d failed. See _all_maps_report.md" % (len(done), len(failed)))
+    return 0 if not failed else 2
 
 
 def extract(args):
     global OUT_DIR
+    TODO.clear()
     page_url = args.url.rstrip("/")
     fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
     disc = Discovery(fetcher, page_url)
@@ -1674,6 +1710,7 @@ def ask_interactively(parser):
     print("=" * 62)
     print("  Paste the address of a map page, for example:")
     print("    https://pokemaps.net/maps/sm/alola")
+    print("  or the site address (https://pokemaps.net) to take EVERY map.")
     print()
     url = ""
     while not url:
@@ -1734,6 +1771,8 @@ def main(argv=None):
     try:
         if args.list:
             list_maps(Fetcher(args.cache, refresh=args.refresh, workers=args.workers))
+        elif is_root(args.url):
+            rc = extract_all(args)
         else:
             rc = extract(args)
     except KeyboardInterrupt:
