@@ -403,7 +403,8 @@ class Discovery:
                 batch.append((url, depth))
             if not batch:
                 break
-            for (url, depth), body in zip(batch, self.f.get_many([b[0] for b in batch])):
+            for (url, depth), (_fetched_url, body) in zip(
+                    batch, self.f.get_many([b[0] for b in batch])):
                 if not body:
                     continue
                 src = body.decode("utf-8", "replace")
