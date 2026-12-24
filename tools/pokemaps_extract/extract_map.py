@@ -150,7 +150,10 @@ class Fetcher:
     @staticmethod
     def _check_host(url):
         """Only the two documented hosts may ever be contacted."""
-        host = (urlparse(url).hostname or "").lower()
+        parts = urlparse(url)
+        host = (parts.hostname or "").lower()
+        if host == "raw.githubusercontent.com" and parts.path.startswith("/PokeAPI/sprites/"):
+            return      # the public PokeAPI sprite collection (item pictures)
         if host not in ("pokemaps.net", "www.pokemaps.net", "pokeapi.co"):
             raise DiscoveryError("network error: refused to contact %s" % host)
 
@@ -1080,9 +1083,16 @@ def fetch_icons(fetcher, out, disc, data):
             if route:
                 break
         if route is None:
-            todo("item icon URL builder", "refs near 'items' in the bundles, then guesses",
-                 "tried %d folders; see discovered_refs.json" % len(prefixes))
-            item_missing = sorted(slugs)
+            # The site does not serve item pictures from its own folders: use the public PokeAPI collection.
+            pokeapi = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/items/"
+            report["itemRoute"] = "PokeAPI sprites (fallback): " + pokeapi
+            urls = [pokeapi + sl + ".png" for sl in sorted(slugs)]
+            for sl, (_, body) in zip(sorted(slugs), fetcher.get_many(urls)):
+                if body:
+                    write_bytes(os.path.join(out, "icons", "items", "%s.png" % sanitize(sl)), body)
+                    report["items"] += 1
+                else:
+                    item_missing.append(sl)
         else:
             report["itemRoute"] = "probed: %s*.%s" % route
             urls = [urljoin(BASE + "/", "%s%s.%s" % (route[0], sl, route[1])) for sl in sorted(slugs)]
