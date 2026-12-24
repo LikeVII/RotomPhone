@@ -341,6 +341,9 @@ SCOPE_REF_RE = re.compile(r"/assets/maps/([\w\-]+)/")
 SCOPE_NAME_RE = re.compile(r"\bgen\d+-[a-z0-9\-]+\b")
 SPRITE_REF_RE = re.compile(r"['\"`](/sprites/[^'\"`\s$]*(?:\$\{[^}]*\}[^'\"`\s$]*)*)['\"`]")
 ICON_REF_RE = re.compile(r"['\"`](/(?:icons|assets/icons)/[^'\"`\s$]*(?:\$\{[^}]*\}[^'\"`\s$]*)*)['\"`]")
+TILE_CTX_RE = re.compile(r"tiles/")
+TILE_LEVEL_WORDS = {"small", "large", "medium", "max", "maximum", "huge", "hd",
+                    "full", "2k", "4k", "uhd", "thumb", "big"}
 TILE_TPL_RE = re.compile(r"['\"`]([^'\"`\s]*tiles/[^'\"`]*?)['\"`]")
 IMPORT_RE = re.compile(r"(?:from\s*|import\s*\(\s*)['\"]([^'\"]+\.m?js)['\"]")
 EXT_RE = re.compile(r"\.(webp|png|svg|avif|jpg)\b")
@@ -362,6 +365,9 @@ class Discovery:
         self.icon_templates = []
         self.item_icon_templates = []
         self.tile_templates = []
+        self.tile_partials = []
+        self.tile_levels = set()
+        self.tile_exts = []
         self.locale_refs = set()
         self.grid = {}
         self.levels = []
@@ -426,8 +432,12 @@ class Discovery:
                 self.scopes.add(scope)
             for tpl in TILE_TPL_RE.findall(src):
                 t = Template(tpl, url)
-                if t.needs("row", "col") and "tiles" in tpl:
+                if "tiles" not in tpl:
+                    continue
+                self.tile_partials.append(t)
+                if t.needs("row", "col"):
                     self.tile_templates.append(t)
+            self._scan_tile_context(src)
             for tpl in SPRITE_REF_RE.findall(src):
                 self.sprite_templates.append(Template(tpl, url))
             for tpl in ICON_REF_RE.findall(src):
@@ -486,16 +496,50 @@ class Discovery:
             "could not determine the map scope slug. Regex /assets/maps/([\\w\\-]+)/ "
             "and \\bgen\\d+-[a-z0-9\\-]+\\b matched: %s" % (sorted(self.scopes) or "nothing"))
 
+    def _scan_tile_context(self, src):
+        """Fragments near 'tiles/': the suffix literal, level words, extensions."""
+        for m in TILE_CTX_RE.finditer(src):
+            ctx = src[max(0, m.start() - 250): m.end() + 350]
+            for lit in re.findall(r"['\"`]([^'\"`\n]{2,200})['\"`]", ctx):
+                if "${" not in lit:
+                    continue
+                t = Template(lit, "context")
+                if (t.needs("row") or t.needs("col")) and t not in self.tile_partials:
+                    self.tile_partials.append(t)
+            for lit in re.findall(r"['\"]([a-z0-9_\-]{2,12})['\"]", ctx):
+                if lit in TILE_LEVEL_WORDS:
+                    self.tile_levels.add(lit)
+            for e in re.findall(r"['\"]\.?(webp|png|avif|jpg)['\"]", ctx):
+                self.tile_exts.append(e)
+
+    def synth_tile_builder(self, scope):
+        """Reassemble a full builder from the discovered fragments."""
+        pref = [t for t in self.tile_partials if t.raw.endswith("/") and "tiles/" in t.raw]
+        suf = [t for t in self.tile_partials if t.needs("row", "col") and "tiles/" not in t.raw]
+        if pref and suf:
+            raw = pref[0].raw + suf[0].raw
+            if not EXT_RE.search(raw):
+                raw += "." + (self.tile_exts[0] if self.tile_exts else "webp")
+            return Template(raw, "merged")
+        pad = 3
+        ext = self.tile_exts[0] if self.tile_exts else "webp"
+        return Template(
+            "/assets/maps/%s/tiles/${level}/%s_${level}_${String(row).padStart(%d,'0')}"
+            "_${String(col).padStart(%d,'0')}.%s"
+            % (scope, scope.replace("-", "_"), pad, pad, ext), "synthesised")
+
     def pick_tile_builder(self, scope):
-        if not self.tile_templates:
-            raise DiscoveryError(
-                "no tile URL template found. Regex ['\"`]([^'\"`\\s]*tiles/[^'\"`]*?)['\"`] "
-                "over %d bundles matched nothing." % len(self.bundles))
-        scoped = [t for t in self.tile_templates
-                  if scope.replace("-", "_") in t.raw or scope in t.raw]
-        cands = scoped or self.tile_templates
-        best, best_hits = None, -1
+        if self.tile_levels:
+            self.levels = sorted(self.tile_levels, key=lambda l: (0 if l == "large" else 1, l))
+        cands = [t for t in self.tile_templates
+                 if scope.replace("-", "_") in t.raw or scope in t.raw] or list(self.tile_templates)
+        if not cands:
+            tpl = self.synth_tile_builder(scope)
+            cands = [tpl]
+            todo("tile URL builder", "bundle text within 250 chars of 'tiles/'",
+                 "no complete literal; reassembled %r and probing it" % tpl.raw)
         extras = self._extra_candidates()
+        best, best_hits = None, -1
         for tpl in cands:
             for extra in (extras if tpl.needs("extra") else [""]):
                 hits = self._score_template(tpl, scope, extra)
@@ -506,8 +550,11 @@ class Discovery:
             if best_hits >= 3:
                 break
         if best is None or best_hits <= 0:
-            raise DiscoveryError("tile template candidates all 404: %s"
-                                 % [t.raw for t in cands][:5])
+            raise DiscoveryError(
+                "no tile URL template worked. %d literals matched near 'tiles/', %d were "
+                "complete; the reassembled builder %r also returned 404. Send this line."
+                % (len(self.tile_partials), len(self.tile_templates),
+                   cands[0].raw if cands else "(none)"))
         return best
 
     def _extra_candidates(self):
@@ -1304,10 +1351,7 @@ def extract(args):
 
     print("[4/9] tiles")
     builder, extra_val = disc.pick_tile_builder(scope)
-    if "large" not in disc.levels:
-        disc.levels.insert(0, "large")
-    if not disc.levels:
-        disc.levels = ["large"]
+    disc.levels = disc.levels or ["large"]
 
     tile_ext = "webp"
     for e in EXT_RE.findall(builder.raw):
