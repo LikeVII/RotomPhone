@@ -339,6 +339,7 @@ class Template:
 ASSET_JSON_RE = re.compile(r"assets/([\w.\-]+\.json)")
 SCOPE_REF_RE = re.compile(r"/assets/maps/([\w\-]+)/")
 SCOPE_NAME_RE = re.compile(r"\bgen\d+-[a-z0-9\-]+\b")
+ANY_REF_RE = re.compile(r"['\"`]((?:/|\.\./)?[\w\-./${}]*(?:sprites|icons|items)/[\w\-./${}]*)['\"`]")
 SPRITE_REF_RE = re.compile(r"['\"`](/sprites/[^'\"`\s$]*(?:\$\{[^}]*\}[^'\"`\s$]*)*)['\"`]")
 ICON_REF_RE = re.compile(r"['\"`](/(?:icons|assets/icons)/[^'\"`\s$]*(?:\$\{[^}]*\}[^'\"`\s$]*)*)['\"`]")
 TILE_URL_RE = re.compile(
@@ -370,6 +371,7 @@ class Discovery:
         self.tile_partials = []
         self.probe_log = []
         self.literal_tiles = []
+        self.refs = set()
         self.tile_levels = set()
         self.tile_exts = []
         self.locale_refs = set()
@@ -443,6 +445,8 @@ class Discovery:
                     self.tile_templates.append(t)
             self._scan_tile_context(src)
             self._scan_literal_tiles(src)
+            if len(self.refs) < 3000:
+                self.refs.update(ANY_REF_RE.findall(src))
             for tpl in SPRITE_REF_RE.findall(src):
                 self.sprite_templates.append(Template(tpl, url))
             for tpl in ICON_REF_RE.findall(src):
@@ -868,8 +872,9 @@ def build_names_fr(fetcher, data):
 # data helpers
 # --------------------------------------------------------------------------
 
-def find_asset(assets, kind):
-    pat = re.compile(r"\.%s-[\w]+\.json$" % re.escape(kind))
+def find_asset(assets, kind, scope):
+    """The table of THIS map only: the site's code lists the files of every map."""
+    pat = re.compile(r"^%s\.%s-[\w]+\.json$" % (re.escape(scope), re.escape(kind)))
     hits = sorted(a for a in assets if pat.search(a))
     return hits[0] if hits else None
 
@@ -932,30 +937,74 @@ def probe_grid(fetcher, builder, scope, extra, ext):
 
 def collect_species_forms(data):
     out = set()
-    for rows in data["floorEncounters"].values():
-        for r in rows:
-            out.add((r.get("pokemonId"),
-                     r.get("regionalForm") or r.get("sourceForm") or "default"))
-    for rows in data["areaEncounters"].values():
-        for r in rows:
-            out.add((r.get("pokemonId"),
-                     r.get("regionalForm") or r.get("sourceForm") or "default"))
+    for table in (data["floorEncounters"], data["areaEncounters"]):
+        for rows in table.values():
+            for r in rows:
+                out.add((r.get("pokemonId"), r.get("pokemonSlug") or "",
+                         r.get("regionalForm") or "default"))
     return out
 
 
+def _key(kind, sid, slug):
+    return {"slug": slug, "id": str(sid), "id3": "%03d" % int(sid), "id4": "%04d" % int(sid)}[kind]
+
+
+def resolve_sprite_pattern(fetcher, prefix, forms):
+    """Find how files are named under the sprite folder (by slug or by number, which extension, how a
+    regional form is spelled) by asking the server, using one base species and one regional one."""
+    base = next(((i, sl) for i, sl, f in sorted(forms) if f == "default" and i and sl), None)
+    if base is None:
+        return None
+    found = None
+    for kind in ("slug", "id", "id3", "id4"):
+        for ext in ("png", "webp", "gif", "svg"):
+            if fetcher.probe(urljoin(BASE + "/", prefix + _key(kind, *base) + "." + ext)):
+                found = (kind, ext)
+                break
+        if found:
+            break
+    if not found:
+        return None
+    kind, ext = found
+    regional = next(((i, sl, f) for i, sl, f in sorted(forms) if f != "default" and i and sl), None)
+    fmt = None
+    if regional:
+        i, sl, f = regional
+        for cand in ("{k}-{f}", "{k}_{f}", "{f}-{k}", "{f}_{k}", "{f}/{k}", "{k}-{n}", "{k}_{n}"):
+            name = cand.format(k=_key(kind, i, sl), f=str(f).lower(), n=1)
+            if fetcher.probe(urljoin(BASE + "/", prefix + name + "." + ext)):
+                fmt = cand
+                break
+        if fmt is None:
+            todo("regional sprite naming", prefix, "no spelling of %s/%s worked" % (sl, f))
+    return kind, ext, fmt
+
+
 def fetch_sprites(fetcher, out, tpl, species_forms, index):
-    ext = "png"
-    for e in EXT_RE.findall(tpl.raw):
-        ext = e
-        break
-    tasks = [(sid, form) for sid, form in sorted(species_forms,
-                                                 key=lambda t: (str(t[0]), str(t[1])))
-             if sid is not None]
-    urls = [urljoin(BASE + "/", tpl.render(speciesId=sid, form=form, slug=sid,
-                                           extra="", ext=ext))
-            for sid, form in tasks]
+    forms = sorted(species_forms, key=lambda t: (str(t[0]), str(t[2])))
+    if tpl.needs("speciesId", "slug"):
+        ext = next(iter(EXT_RE.findall(tpl.raw)), "png")
+        names = [(sid, slug, form, urljoin(BASE + "/", tpl.render(speciesId=sid, form=form, slug=slug, extra="", ext=ext)), ext)
+                 for sid, slug, form in forms if sid is not None]
+    else:
+        prefix = tpl.raw
+        pattern = resolve_sprite_pattern(fetcher, prefix, species_forms)
+        if pattern is None:
+            todo("sprite file naming", prefix, "none of slug / number names with png, webp, gif, svg answered")
+            return [{"speciesId": s, "form": f} for s, _, f in forms]
+        kind, ext, fmt = pattern
+        names = []
+        for sid, slug, form in forms:
+            if sid is None:
+                continue
+            key = _key(kind, sid, slug)
+            if form != "default":
+                if fmt is None:
+                    continue
+                key = fmt.format(k=key, f=str(form).lower(), n=1)
+            names.append((sid, slug, form, urljoin(BASE + "/", prefix + key + "." + ext), ext))
     missing = []
-    for (sid, form), (url, body) in zip(tasks, fetcher.get_many(urls)):
+    for (sid, slug, form, url, ext), (_, body) in zip(names, fetcher.get_many([n[3] for n in names])):
         if not body:
             missing.append({"speciesId": sid, "form": form})
             continue
@@ -1017,13 +1066,33 @@ def fetch_icons(fetcher, out, disc, data):
                 item_missing.append(slug)
     else:
         report["itemRoute"] = "probe fallback"
-        todo("item icon URL builder", "bundle text within 400 chars of 'itemSlug'",
-             "no literal with a slug placeholder; probed icons/items/<slug>.png instead")
-        for slug in sorted(slugs):
-            if grab("icons/items/%s.png" % slug, "icons/items", slug):
-                report["items"] += 1
-            else:
-                item_missing.append(slug)
+        prefixes = sorted({(r if r.startswith("/") else "/" + r.lstrip("./")) for r in disc.refs
+                           if "item" in r.lower() and r.endswith("/") and "${" not in r})
+        prefixes += [x for x in ("/sprites/items/", "/sprites/item/", "/icons/items/",
+                                 "/assets/items/", "/sprites/items/regular/") if x not in prefixes]
+        test = sorted(slugs)[0] if slugs else "poke-ball"
+        route = None
+        for prefix in prefixes:
+            for ext in ("png", "webp", "svg"):
+                if fetcher.probe(urljoin(BASE + "/", "%s%s.%s" % (prefix, test, ext))):
+                    route = (prefix, ext)
+                    break
+            if route:
+                break
+        if route is None:
+            todo("item icon URL builder", "refs near 'items' in the bundles, then guesses",
+                 "tried %d folders; see discovered_refs.json" % len(prefixes))
+            item_missing = sorted(slugs)
+        else:
+            report["itemRoute"] = "probed: %s*.%s" % route
+            urls = [urljoin(BASE + "/", "%s%s.%s" % (route[0], sl, route[1])) for sl in sorted(slugs)]
+            for sl, (_, body) in zip(sorted(slugs), fetcher.get_many(urls)):
+                if body:
+                    write_bytes(os.path.join(out, "icons", "items", "%s.%s" % (sanitize(sl), route[1])), body)
+                    report["items"] += 1
+                else:
+                    item_missing.append(sl)
+    write_json(os.path.join(out, "discovered_refs.json"), sorted(disc.refs))
 
     methods = {r.get("obtainMethod") for rows in data["floorEncounters"].values()
                for r in rows if r.get("obtainMethod")}
@@ -1384,12 +1453,12 @@ def extract(args):
 
     print("[3/9] data tables")
     tables = {
-        "areas": find_asset(disc.assets, "areas"),
-        "preview": find_asset(disc.assets, "previewAreas"),
-        "coarse": find_asset(disc.assets, "coarseAreas"),
-        "areaEnc": find_asset(disc.assets, "areaEncounters"),
-        "floorEnc": find_asset(disc.assets, "floorEncounters"),
-        "objects": find_asset(disc.assets, "ingameObjects"),
+        "areas": find_asset(disc.assets, "areas", scope),
+        "preview": find_asset(disc.assets, "previewAreas", scope),
+        "coarse": find_asset(disc.assets, "coarseAreas", scope),
+        "areaEnc": find_asset(disc.assets, "areaEncounters", scope),
+        "floorEnc": find_asset(disc.assets, "floorEncounters", scope),
+        "objects": find_asset(disc.assets, "ingameObjects", scope),
     }
     for k, v in tables.items():
         if not v:
@@ -1429,14 +1498,14 @@ def extract(args):
         tile_ext = e
         break
 
-    if disc.grid.get("cols") and disc.grid.get("rows"):
+    if disc.grid.get("cols", 0) >= 6 and disc.grid.get("rows", 0) >= 6:
         cols, rows = disc.grid["cols"], disc.grid["rows"]
         grid_source = "bundle"
     else:
         cols, rows, grid_source = probe_grid(fetcher, builder, scope, extra_val, tile_ext)
         todo("grid size", "bundle cols/rows", "probed instead: %dx%d" % (cols, rows))
 
-    tile_size = disc.grid.get("tile") or 512
+    tile_size = 512
     cells = [(r, c) for r in range(rows) for c in range(cols)]
 
     def tile_url(level, row, col, ext=tile_ext):
@@ -1466,6 +1535,19 @@ def extract(args):
             levels_downloaded.append({"name": level, "cells": len(existing), "bounds": bounds})
     else:
         levels_downloaded = [{"name": l, "cells": 0, "bounds": None} for l in disc.levels]
+
+    sizes = {}
+    if HAVE_PIL:
+        for lv in levels_downloaded:
+            folder = os.path.join(out, "tiles", lv["name"])
+            files = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+            if files:
+                try:
+                    sizes[lv["name"]] = Image.open(os.path.join(folder, files[0])).size[0]
+                except Exception:
+                    pass
+    tile_size = sizes.get("large") or max(sizes.values(), default=512)
+    print("      tile sizes: %s" % (sizes or "unknown"))
 
     if bounds is None:
         bounds = {"min_row": 0, "min_col": 0, "max_row": rows - 1, "max_col": cols - 1}
@@ -1512,7 +1594,7 @@ def extract(args):
         "extractor": {"name": PROJECT, "version": "1.0"},
         "assets": {k: v for k, v in tables.items() if v},
         "grid": {"cols": cols, "rows": rows,
-                 "tileSizes": {l: tile_size for l in disc.levels},
+                 "tileSizes": {l: sizes.get(l, tile_size) for l in disc.levels},
                  "levels": levels_downloaded, "tileExtension": tile_ext,
                  "tileUrlBuilder": builder.raw, "gridSource": grid_source},
         "bounds": bounds,
