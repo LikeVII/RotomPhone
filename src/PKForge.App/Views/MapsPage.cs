@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using PKForge.App.Services;
 using PKHeX.Core;
 using SkiaSharp;
@@ -275,6 +277,61 @@ public sealed class MapData
         return null;
     }
 
+    /// <summary>True once the map was imported from the person's own extraction zip: nothing is ever downloaded then.</summary>
+    public static bool Installed => File.Exists(Path.Combine(Dir, "imported.txt"));
+
+    private static readonly Dictionary<string, string> ImportNames = new()
+    {
+        ["data/areas.json"] = "areas3.json", ["data/areaEncounters.json"] = "encounters.json",
+        ["data/floorEncounters.json"] = "floor.json", ["data/objects.json"] = "objects.json", ["names_fr.json"] = "names_fr.json",
+    };
+
+    /// <summary>Reads the zip made by the extractor (pick it from the phone) and keeps everything in the app's own folder.</summary>
+    public static async Task<int> ImportAsync()
+    {
+        var zipType = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+        {
+            [DevicePlatform.Android] = ["application/zip", "application/x-zip-compressed", "application/octet-stream"],
+            [DevicePlatform.WinUI] = [".zip"],
+            [DevicePlatform.iOS] = ["public.zip-archive"],
+            [DevicePlatform.MacCatalyst] = ["public.zip-archive"],
+        });
+        var file = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Choisis le zip d'Alola", FileTypes = zipType });
+        if (file is null) return 0;
+        await using var stream = await file.OpenReadAsync();
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
+        var names = zip.Entries.Select(e => (Entry: e, Name: e.FullName.Replace('\\', '/'))).ToList();
+        var rootName = names.Select(n => n.Name).FirstOrDefault(n => n.EndsWith("manifest.json", StringComparison.Ordinal));
+        if (rootName is null || !names.Any(n => n.Name.EndsWith("data/areas.json", StringComparison.Ordinal))) throw new InvalidDataException("Ce zip ne contient pas une carte extraite.");
+        var prefix = rootName[..^"manifest.json".Length];
+        Directory.CreateDirectory(Dir);
+        var tile = new Regex(@"^tiles/(small|large)/(\d{3}_\d{3}\.(?:webp|png))$");
+        var picture = new Regex(@"^(sprites|icons/items)/([\w\-]+\.(?:png|webp))$");
+        var count = 0;
+        foreach (var (entry, full) in names)
+        {
+            if (!full.StartsWith(prefix, StringComparison.Ordinal) || entry.Length == 0) continue;
+            var rel = full[prefix.Length..];
+            string? target = null;
+            if (ImportNames.TryGetValue(rel, out var fixedName)) target = Path.Combine(Dir, fixedName);
+            else if (tile.Match(rel) is { Success: true } t) target = Path.Combine(Dir, "tiles", t.Groups[1].Value, t.Groups[2].Value);
+            else if (picture.Match(rel) is { Success: true } pm) target = Path.Combine(Dir, pm.Groups[1].Value.Replace('/', Path.DirectorySeparatorChar), pm.Groups[2].Value);
+            if (target is null) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await using (var source = entry.Open())
+            await using (var output = File.Create(target)) await source.CopyToAsync(output);
+            count++;
+        }
+        // The cells that have no picture (open sea) are marked so that nothing ever looks for them.
+        foreach (var level in new[] { 0, 1 })
+            for (var r = 0; r < Rows; r++)
+                for (var c = 0; c < Cols; c++)
+                    if (!new[] { "webp", "png", "none" }.Any(e => File.Exists(TilePath(level, r, c, e)))) await File.WriteAllBytesAsync(TilePath(level, r, c, "none"), []);
+        await File.WriteAllTextAsync(Path.Combine(Dir, "imported.txt"), DateTime.UtcNow.ToString("O"));
+        _cached = null;
+        return count;
+    }
+
     public static async Task DownloadTilesAsync(Action changed)
     {
         if (Downloading) return;
@@ -412,18 +469,40 @@ public sealed class MapsView : SKCanvasView
     {
         try
         {
+            if (!MapData.Installed)
+            {
+                await Task.Yield();
+                await OfferImportAsync();
+            }
             _data = await MapData.LoadAsync();
             if (_species > 0 && _form == 0 && !Available().Contains((_species, 0)) && Available().Contains((_species, 1))) _form = 1;
             MapData.RefreshBounds();
             _started = false;
             Redraw();
-            _ = MapData.DownloadTilesAsync(Redraw);
+            if (!MapData.Installed) _ = MapData.DownloadTilesAsync(Redraw);
         }
         catch (Exception ex)
         {
             _error = "Carte indisponible : il faut internet la première fois pour la télécharger.";
             if (Tell is { } tell) await tell("Carte", "Impossible de charger la carte (" + ex.Message + ").");
             Redraw();
+        }
+    }
+
+    // First launch: the map can come from the person's own zip (kept forever, works offline) or from the site.
+    private async Task OfferImportAsync()
+    {
+        if (Choose is null || Tell is null) return;
+        var pick = await Choose("Carte hors ligne", ["Importer mon zip d'extraction", "Télécharger depuis le site"]);
+        if (pick is null || !pick.StartsWith("Importer", StringComparison.Ordinal)) return;
+        try
+        {
+            var count = await MapData.ImportAsync();
+            if (count > 0) await Tell("Carte", $"{count} fichiers importés. La carte marche maintenant sans internet.");
+        }
+        catch (Exception ex)
+        {
+            await Tell("Carte", "Import impossible : " + ex.Message);
         }
     }
 
