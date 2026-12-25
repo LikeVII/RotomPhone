@@ -35,6 +35,7 @@ Non-commercial use only. Map imagery (c) Nintendo / Creatures Inc. / GAME FREAK.
 """
 
 import argparse
+import atexit
 import concurrent.futures as futures
 import hashlib
 import json
@@ -70,7 +71,7 @@ UA = ("RotomPhoneMapExtractor/1.0 (offline map mirror for a non-commercial "
 PROJECT = "RotomPhone"
 
 POLITE_DELAY = 0.40
-MAX_WORKERS = 4
+MAX_WORKERS = 8
 GRID_PROBE_CAP = 64
 PROBE_RING_STOP = 3
 
@@ -145,6 +146,15 @@ class Fetcher:
 
         self._lock = threading.Lock()
         self._next = 0.0
+        self._probe_path = os.path.join(cache_dir, "probes.json")
+        self.probes = {}
+        self._probe_new = 0
+        atexit.register(self.save_probes)
+        try:
+            with open(self._probe_path, encoding="utf-8") as fh:
+                self.probes = json.load(fh)
+        except (OSError, ValueError):
+            pass
         self.stats = {"hits": 0, "bytes": 0, "requests": 0}
 
     @staticmethod
@@ -217,7 +227,26 @@ class Fetcher:
         except ValueError as exc:
             raise DiscoveryError("invalid JSON at %s: %s" % (url, exc))
 
+    def save_probes(self):
+        with self._lock:
+            tmp = self._probe_path + ".part"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(self.probes, fh)
+            os.replace(tmp, self._probe_path)
+
     def probe(self, url):
+        """Does this file exist? The answer is remembered on disk, so a second run asks nothing."""
+        if url in self.probes:
+            return self.probes[url]
+        found = self._probe_remote(url)
+        if found is not None:
+            self.probes[url] = found
+            self._probe_new += 1
+            if self._probe_new % 200 == 0:
+                self.save_probes()
+        return bool(found)
+
+    def _probe_remote(self, url):
         try:
             self._check_host(url)
         except DiscoveryError:
@@ -230,7 +259,7 @@ class Fetcher:
                 r = self.session.get(url, timeout=30, headers={"Range": "bytes=0-0"})
             return r.status_code < 400
         except requests.RequestException:
-            return False
+            return None        # network trouble: not an answer, do not remember it
 
     def probe_all(self, urls):
         with futures.ThreadPoolExecutor(max_workers=self.workers) as pool:
@@ -966,6 +995,21 @@ def bounds_of(cells):
     return {"min_row": min(rs), "min_col": min(cs), "max_row": max(rs), "max_col": max(cs)}
 
 
+def grid_from_data(data):
+    """The tile grid is at least as big as the farthest outline or outdoor object (1 unit = 1 tile)."""
+    max_x = max_y = 0.0
+    for table in (data["areas"], data["coarse"], data["preview"]):
+        for zone in table:
+            for poly in (zone.get("shape") or {}).get("polygons", []):
+                for x, y in poly:
+                    max_x, max_y = max(max_x, x), max(max_y, y)
+    for obj in data["objects"].get("objects", []):
+        if obj.get("interiorId") or obj.get("x") is None or obj.get("y") is None:
+            continue
+        max_x, max_y = max(max_x, obj["x"]), max(max_y, obj["y"])
+    return (min(GRID_PROBE_CAP, max(6, int(max_x) + 3)), min(GRID_PROBE_CAP, max(6, int(max_y) + 3)))
+
+
 def probe_cells(fetcher, tile_url, level, cells):
     urls = [tile_url(level, r, c) for r, c in cells]
     return [cell for cell, ok in zip(cells, fetcher.probe_all(urls)) if ok]
@@ -1633,15 +1677,9 @@ def extract(args, scope=None):
         tile_ext = e
         break
 
-    if disc.grid.get("cols", 0) >= 6 and disc.grid.get("rows", 0) >= 6:
-        cols, rows = disc.grid["cols"], disc.grid["rows"]
-        grid_source = "bundle"
-    else:
-        cols, rows, grid_source = probe_grid(fetcher, builder, scope, extra_val, tile_ext)
-        todo("grid size", "bundle cols/rows", "probed instead: %dx%d" % (cols, rows))
-
+    cols, rows = grid_from_data(data)
+    grid_source = "data extents"
     tile_size = 512
-    cells = [(r, c) for r in range(rows) for c in range(cols)]
 
     def tile_url(level, row, col, ext=tile_ext):
         return urljoin(BASE + "/", builder.render(
@@ -1654,19 +1692,31 @@ def extract(args, scope=None):
     if not args.no_tiles:
         wanted = disc.levels if args.levels == "all" else [l.strip() for l in args.levels.split(",")]
         for level in [w for w in wanted if w]:
-            existing = probe_cells(fetcher, tile_url, level, cells)
+            existing = set()
+
+            def pull(todo_cells, level=level, existing=existing):
+                urls = [tile_url(level, r, c) for r, c in todo_cells]
+                for (url, body), (r, c) in zip(fetcher.get_many(urls), todo_cells):
+                    if body:
+                        write_bytes(os.path.join(out, "tiles", level, "%03d_%03d.%s" % (r, c, tile_ext)), body)
+                        existing.add((r, c))
+
+            pull([(r, c) for r in range(rows) for c in range(cols)])
+            while True:          # tiles touching the edge of the grid: look further out
+                grow_r = any(r >= rows - 1 for r, c in existing)
+                grow_c = any(c >= cols - 1 for r, c in existing)
+                new_rows = min(GRID_PROBE_CAP, rows + (6 if grow_r else 0))
+                new_cols = min(GRID_PROBE_CAP, cols + (6 if grow_c else 0))
+                if (new_rows, new_cols) == (rows, cols):
+                    break
+                pull([(r, c) for r in range(new_rows) for c in range(new_cols) if r >= rows or c >= cols])
+                rows, cols = new_rows, new_cols
             if not existing:
-                todo("tile level %r" % level, "grid probe", "no cell returned 200")
+                todo("tile level %r" % level, "grid of %dx%d" % (cols, rows), "no cell answered")
                 continue
             bounds = bounds_of(existing)
             existing_cells.update(existing)
-            print("      level %-6s %d/%d cells, bounds %s"
-                  % (level, len(existing), len(cells), bounds))
-            urls = [tile_url(level, r, c) for r, c in existing]
-            for (url, body), (r, c) in zip(fetcher.get_many(urls), existing):
-                if body:
-                    write_bytes(os.path.join(out, "tiles", level,
-                                             "%03d_%03d.%s" % (r, c, tile_ext)), body)
+            print("      level %-6s %d/%d cells, bounds %s" % (level, len(existing), rows * cols, bounds))
             levels_downloaded.append({"name": level, "cells": len(existing), "bounds": bounds})
     else:
         levels_downloaded = [{"name": l, "cells": 0, "bounds": None} for l in disc.levels]
@@ -1765,6 +1815,7 @@ def extract(args, scope=None):
     print(report["summary"])
 
     write_todo(out)
+    fetcher.save_probes()
     print("\nWritten to: %s" % out)
     print("requests=%d cacheHits=%d newBytes=%.1f MB"
           % (fetcher.stats["requests"], fetcher.stats["hits"], fetcher.stats["bytes"] / 1e6))
