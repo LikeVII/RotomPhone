@@ -496,6 +496,26 @@ class Discovery:
                 r"['\"]([a-z][a-z0-9_\-]{2,24})['\"]\s*:\s*['\"](#[0-9a-fA-F]{3,8})['\"]", src):
             self.colours.setdefault(kind, hexcol)
 
+    def code_hints(self):
+        """Pieces of the site's code that talk about interiors / floors / map file paths (to read by hand)."""
+        out, seen = [], set()
+        for pat, cap in ((r"interior", 60), (r"levelId", 20), (r"/assets/maps/[^'\"`\s]{0,140}", 120)):
+            n = 0
+            for url, src in self.bundles.items():
+                for m in re.finditer(pat, src, re.I):
+                    lo = max(0, m.start() - 280)
+                    key = (url, lo // 300)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    out.append("### %s @%d (%s)\n%s\n" % (pat, m.start(), url.rsplit("/", 1)[-1], src[lo: m.end() + 280]))
+                    n += 1
+                    if n >= cap:
+                        break
+                if n >= cap:
+                    break
+        return "\n".join(out)
+
     def valid_scopes(self):
         """The real maps: those the site ships an 'areas' table for (the rest of what looks like a scope is noise)."""
         out = set()
@@ -608,9 +628,12 @@ class Discovery:
     PROBE_CELLS = sorted(((r, c) for r in range(0, 20) for c in range(0, 20) if (r + c) % 3 == 0),
                          key=lambda rc: (rc[0] - 7) ** 2 + (rc[1] - 8) ** 2)[:16]
 
-    def _score_template(self, tpl, scope, extra, stop_at=3):
+    ALL_CELLS = sorted(((r, c) for r in range(0, 26) for c in range(0, 26)),
+                       key=lambda rc: (rc[0] - 7) ** 2 + (rc[1] - 8) ** 2)
+
+    def _score_template(self, tpl, scope, extra, stop_at=3, deep=False):
         hits = 0
-        for row, col in self.PROBE_CELLS:
+        for row, col in (self.ALL_CELLS if deep else self.PROBE_CELLS):
             url = urljoin(BASE + "/", tpl.render(scope=scope.replace("-", "_"),
                                                  level="large",
                                                  row=row, col=col, extra=extra, ext="webp"))
@@ -670,6 +693,12 @@ class Discovery:
             for extra in (extras if tpl.needs("extra") else [""]):
                 if self._score_template(tpl, scope, extra, stop_at=1):
                     print("      tile builder: %s" % tpl.raw)
+                    return tpl, extra
+        # Small maps: the middle cells may be sea. Look at every cell of the first layouts before giving up.
+        for tpl in cands[:3]:
+            for extra in (extras if tpl.needs("extra") else [""]):
+                if self._score_template(tpl, scope, extra, stop_at=1, deep=True):
+                    print("      tile builder (deep probe): %s" % tpl.raw)
                     return tpl, extra
         tried = "\n  ".join(self.probe_log[:6]) or "  (nothing probed)"
         raise DiscoveryError(
@@ -1136,6 +1165,13 @@ def fetch_icons(fetcher, out, disc, data):
                 else:
                     item_missing.append(sl)
     write_json(os.path.join(out, "discovered_refs.json"), sorted(disc.refs))
+    inline = data["objects"].get("itemIcons") or {}
+    if isinstance(inline, dict):
+        import base64
+        for slug, uri in inline.items():
+            if isinstance(uri, str) and uri.startswith("data:image/") and ";base64," in uri:
+                write_bytes(os.path.join(out, "icons", "items_site", "%s.png" % sanitize(slug)),
+                            base64.b64decode(uri.split(";base64,", 1)[1]))
 
     methods = {r.get("obtainMethod") for rows in data["floorEncounters"].values()
                for r in rows if r.get("obtainMethod")}
@@ -1199,6 +1235,8 @@ def derive_landmarks(data, manual):
 
     found, problems = [], []
     for obj in data["objects"].get("objects", []):
+        if obj.get("interiorId"):
+            continue            # inside a building or cave: its coordinates belong to that place's own plan
         kind = obj.get("kind") or obj.get("type")
         if kind not in CENTRE_KINDS and kind not in SHOP_KINDS:
             continue
@@ -1242,7 +1280,7 @@ def check_formula(landmarks, cells, tile_size):
     for lm in landmarks:
         for mode in ("xy", "yx"):
             px, py = (lm["x"], lm["y"]) if mode == "xy" else (lm["y"], lm["x"])
-            if (int(py // tile_size), int(px // tile_size)) in cells:
+            if (int(py), int(px)) in cells:
                 hits[mode] += 1
     chosen = "yx" if hits["yx"] > hits["xy"] else "xy"
     note = ("pixel_x = x * tileSize, pixel_y = y * tileSize" if chosen == "xy"
@@ -1264,7 +1302,9 @@ def validate(out, data, bounds, tile_size, landmarks, levels, lm_problems, formu
 
     floor = data["floorEncounters"]
     area_enc = data["areaEncounters"]
-    area_slugs = {z.get("slug") for z in data["areas"]}
+    area_slugs = ({z.get("slug") for z in data["areas"]} | {z.get("locationSlug") for z in data["areas"]}
+                  | {z.get("slug") for z in data["coarse"]} | {z.get("locationSlug") for z in data["coarse"]}
+                  | set(data["areaEncounters"]))
 
     for zone in data["areas"]:
         if zone.get("type") == "HABITAT":
@@ -1280,7 +1320,7 @@ def validate(out, data, bounds, tile_size, landmarks, levels, lm_problems, formu
                                 % (zone.get("slug"), key))
                 counts["orphanAreas"] += 1
     for obj in data["objects"].get("objects", []):
-        if obj.get("areaSlug") and obj["areaSlug"] not in area_slugs:
+        if obj.get("areaSlug") and not obj.get("interiorId") and obj["areaSlug"] not in area_slugs:
             problems.append("object %s -> missing area %s"
                             % (obj.get("label") or obj.get("id"), obj["areaSlug"]))
             counts["orphanObjects"] += 1
@@ -1418,7 +1458,7 @@ def make_overlay(out, data, bounds, tile_size):
                 draw.line(pts + [pts[0]], fill=colour, width=1)
     for obj in data["objects"].get("objects", []):
         x, y = obj.get("x"), obj.get("y")
-        if x is None or y is None:
+        if x is None or y is None or obj.get("interiorId"):
             continue
         px = (x * tile_size - bounds["min_col"] * tile_size) * per_px
         py = (y * tile_size - bounds["min_row"] * tile_size) * per_px
@@ -1557,6 +1597,19 @@ def extract(args, scope=None):
     if not data["areas"]:
         raise DiscoveryError("areas table empty or missing - cannot continue")
 
+    scope_names = sorted(a for a in disc.assets if a.startswith(scope + "."))
+    write_json(os.path.join(out, "all_asset_names.json"), scope_names)
+    known_files = {v for v in tables.values() if v}
+    for name in [n for n in scope_names if n not in known_files and n.endswith(".json")]:
+        try:
+            body = fetcher.get("%s/assets/%s" % (BASE, name), allow_404=True)
+        except DiscoveryError as exc:
+            todo("extra table " + name, "assets", str(exc))
+            continue
+        if body:
+            write_bytes(os.path.join(out, "data", "extra", name), body)
+            print("      extra table: %s" % name)
+    write_text(os.path.join(out, "hints_site_code.txt"), disc.code_hints())
     write_json(os.path.join(out, "data", "areas.json"), data["areas"])
     if data["preview"]:
         write_json(os.path.join(out, "data", "areasPreview.json"), data["preview"])
