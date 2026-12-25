@@ -496,19 +496,52 @@ class Discovery:
                 r"['\"]([a-z][a-z0-9_\-]{2,24})['\"]\s*:\s*['\"](#[0-9a-fA-F]{3,8})['\"]", src):
             self.colours.setdefault(kind, hexcol)
 
-    def pick_scope(self, page_url):
-        if len(self.scopes) == 1:
-            return next(iter(self.scopes))
-        tail = (urlparse(page_url).path.strip("/").split("/") or [""])[-1]
-        cands = [s for s in self.scopes if s.endswith("-" + tail) or s == tail]
+    def valid_scopes(self):
+        """The real maps: those the site ships an 'areas' table for (the rest of what looks like a scope is noise)."""
+        out = set()
+        for name in self.assets:
+            m = re.match(r"^([\w\-]+?)\.areas-[\w\-]+\.json$", name)
+            if m:
+                out.add(m.group(1))
+        return sorted(out)
+
+    def _nearness(self, scope, tokens):
+        """How many words of the page address appear close to this scope name in the site's code."""
+        best = 0
+        for src in self.bundles.values():
+            for m in re.finditer(re.escape(scope), src):
+                window = src[max(0, m.start() - 300): m.end() + 300]
+                best = max(best, sum(1 for t in tokens if t in window))
+        return best
+
+    def pick_scope(self, page_url, forced=None, interactive=False):
+        valid = self.valid_scopes() or sorted(self.scopes)
+        if forced:
+            if forced not in valid:
+                raise DiscoveryError("scope %r is not one of: %s" % (forced, ", ".join(valid)))
+            return forced
+        if len(valid) == 1:
+            return valid[0]
+        tokens = [t.lower() for t in urlparse(page_url).path.strip("/").split("/") if t and t not in ("maps", "map")]
+        tail = tokens[-1] if tokens else ""
+        cands = [s for s in valid if s.endswith("-" + tail) or s == tail]
         if len(cands) == 1:
             return cands[0]
-        for cand in sorted(self.scopes):
-            if self.f.probe("%s/assets/maps/%s/" % (BASE, cand)):
-                return cand
-        raise DiscoveryError(
-            "could not determine the map scope slug. Regex /assets/maps/([\\w\\-]+)/ "
-            "and \\bgen\\d+-[a-z0-9\\-]+\\b matched: %s" % (sorted(self.scopes) or "nothing"))
+        pool = cands or valid
+        ranked = sorted(((self._nearness(c, tokens), c) for c in pool), reverse=True)
+        if ranked and ranked[0][0] > 0 and (len(ranked) == 1 or ranked[0][0] > ranked[1][0]):
+            return ranked[0][1]
+        shortlist = [c for _, c in ranked[:12]]
+        if interactive:
+            print("  Which map is this? Type the number:")
+            for i, c in enumerate(shortlist, 1):
+                print("    %d) %s" % (i, c))
+            while True:
+                choice = input("  Number: ").strip()
+                if choice.isdigit() and 1 <= int(choice) <= len(shortlist):
+                    return shortlist[int(choice) - 1]
+        raise DiscoveryError("could not tell which map %s is. Candidates: %s. Rerun with --scope <name>."
+                             % (page_url, ", ".join(shortlist)))
 
     def _scan_tile_context(self, src):
         """Fragments near 'tiles/': the suffix literal, level words, extensions."""
@@ -877,7 +910,7 @@ def build_names_fr(fetcher, data):
 
 def find_asset(assets, kind, scope):
     """The table of THIS map only: the site's code lists the files of every map."""
-    pat = re.compile(r"^%s\.%s-[\w]+\.json$" % (re.escape(scope), re.escape(kind)))
+    pat = re.compile(r"^%s\.%s-[\w\-]+\.json$" % (re.escape(scope), re.escape(kind)))
     hits = sorted(a for a in assets if pat.search(a))
     return hits[0] if hits else None
 
@@ -1418,22 +1451,22 @@ def write_todo(out):
 # extraction
 # --------------------------------------------------------------------------
 
-def find_map_urls(fetcher):
-    html = fetcher.get_text(INDEX_URL)
-    urls = set()
-    for m in re.findall(r'href=["\'](/maps?/[\w\-/]+)["\']', html):
-        if m.rstrip("/").count("/") >= 3:      # /maps/<series>/<map>
-            urls.add(BASE + m.rstrip("/"))
-    if not urls:
-        raise DiscoveryError("no map links on %s (regex /maps?/[\\w\\-/]+)" % INDEX_URL)
-    return sorted(urls)
+def discover(fetcher, page_url):
+    disc = Discovery(fetcher, page_url)
+    disc.fetch_page()
+    entry = disc.collect_page_refs()
+    if not entry:
+        raise DiscoveryError('no <script type="module" src> or modulepreload on the page')
+    disc.crawl_bundles(entry)
+    disc.scan()
+    return disc
 
 
 def list_maps(fetcher):
-    urls = find_map_urls(fetcher)
-    for u in urls:
-        print(u)
-    print("\n%d map page(s)." % len(urls))
+    scopes = discover(fetcher, BASE + "/maps").valid_scopes()
+    for sc in scopes:
+        print(sc)
+    print("\n%d map(s). Use: --scope <name>" % len(scopes))
 
 
 def is_root(url):
@@ -1443,22 +1476,25 @@ def is_root(url):
 def extract_all(args):
     """Every map of the site, one after the other. A failing map does not stop the others."""
     fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
-    urls = find_map_urls(fetcher)
-    print("%d maps found.\n" % len(urls))
+    scopes = discover(fetcher, args.url).valid_scopes()
+    if not scopes:
+        raise DiscoveryError("no map found in the site's code (no '<scope>.areas-<hash>.json' name)")
+    print("%d maps found: %s\n" % (len(scopes), ", ".join(scopes)))
     done, failed = [], []
-    for i, url in enumerate(urls, 1):
+    for i, scope in enumerate(scopes, 1):
         print("=" * 62)
-        print("MAP %d/%d  %s" % (i, len(urls), url))
+        print("MAP %d/%d  %s" % (i, len(scopes), scope))
         print("=" * 62)
         one = argparse.Namespace(**vars(args))
-        one.url = url
+        one.url = BASE + "/maps"
+        one.interactive = False
         try:
-            if extract(one) == 0:
-                done.append(url)
+            if extract(one, scope=scope) == 0:
+                done.append(scope)
         except KeyboardInterrupt:
             raise
         except Exception as exc:
-            failed.append((url, "%s: %s" % (type(exc).__name__, exc)))
+            failed.append((scope, "%s: %s" % (type(exc).__name__, exc)))
             print("  ! skipped: %s" % exc)
     lines = ["# All maps", "", "Done: %d, failed: %d" % (len(done), len(failed)), ""]
     lines += ["- OK  " + u for u in done] + ["- FAILED  %s  (%s)" % f for f in failed]
@@ -1468,7 +1504,7 @@ def extract_all(args):
     return 0 if not failed else 2
 
 
-def extract(args):
+def extract(args, scope=None):
     global OUT_DIR
     TODO.clear()
     page_url = args.url.rstrip("/")
@@ -1487,7 +1523,7 @@ def extract(args):
     print("      %d bundles, %d asset names, %d scopes, %d tile templates"
           % (len(disc.bundles), len(disc.assets), len(disc.scopes), len(disc.tile_templates)))
 
-    scope = disc.pick_scope(page_url)
+    scope = disc.pick_scope(page_url, forced=scope or args.scope, interactive=getattr(args, "interactive", False))
     out = os.path.join(args.out, scope)
     OUT_DIR = out
     os.makedirs(out, exist_ok=True)
@@ -1708,7 +1744,8 @@ def build_parser():
     p.add_argument("--workers", type=int, default=MAX_WORKERS)
     p.add_argument("--landmark", action="append", default=[], metavar="NAME=X,Y",
                    help="extra landmark in map units; derived ones are automatic")
-    p.add_argument("--list", action="store_true")
+    p.add_argument("--list", action="store_true", help="print the maps the site has")
+    p.add_argument("--scope", default=None, help="map name as printed by --list (when the address is ambiguous)")
     p.add_argument("--tile-template", default=None,
                    help="exact tile URL with ${row}/${col}/${level}; skips discovery")
     return p
@@ -1775,6 +1812,7 @@ def main(argv=None):
     guided = args.url is None and not args.list
     if guided:
         args = ask_interactively(parser)
+        args.interactive = True
         print("Starting. Do not close this window.\n")
 
     rc = 0
