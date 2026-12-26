@@ -528,7 +528,7 @@ class Discovery:
     def code_hints(self):
         """Pieces of the site's code that talk about interiors / floors / map file paths (to read by hand)."""
         out, seen = [], set()
-        for pat, cap in ((r"interior", 60), (r"levelId", 20), (r"/assets/maps/[^'\"`\s]{0,140}", 120)):
+        for pat, cap in ((r"interior", 60), (r"levelId", 20), (r"interiors/", 40), (r"preview\.png|group-\d|\.png[`'\"]", 40), (r"/assets/maps/[^'\"`\s]{0,140}", 120)):
             n = 0
             for url, src in self.bundles.items():
                 for m in re.finditer(pat, src, re.I):
@@ -1240,6 +1240,61 @@ def fetch_icons(fetcher, out, disc, data):
     return report
 
 
+def fetch_interiors(fetcher, out, scope):
+    """Download the interior plan images listed in the interiorConnections table."""
+    folder = os.path.join(out, "data", "extra")
+    table = None
+    if os.path.isdir(folder):
+        for n in sorted(os.listdir(folder)):
+            if "interiorConnections" in n:
+                with open(os.path.join(folder, n), encoding="utf-8") as fh:
+                    table = json.load(fh)
+    if not table:
+        return {"count": 0}
+    rels = []
+    for it in table.get("interiors", []):
+        if it.get("image"):
+            rels.append(it["image"])
+    for it in table.get("assets", []):
+        if it.get("image"):
+            rels.append(it["image"])
+    rels = sorted(set(rels))
+    if not rels:
+        return {"count": 0}
+    bases = ["/assets/maps/%s/interiors/" % scope, "/assets/maps/%s/" % scope,
+             "/assets/interiors/%s/" % scope, "/assets/interiors/", "/assets/maps/interiors/%s/" % scope,
+             "/interiors/%s/" % scope, "/assets/maps/%s/interior/" % scope]
+    exts = ["", ".webp"]
+    probe_rels = [rels[0], rels[len(rels) // 2], rels[-1]]
+    found = None
+    for base in bases:
+        for ext in exts:
+            ok = 0
+            for rel in probe_rels:
+                r = rel if not ext else rel.rsplit(".", 1)[0] + ext
+                if fetcher.probe(urljoin(BASE + "/", base + r)):
+                    ok += 1
+            if ok:
+                found = (base, ext)
+                break
+        if found:
+            break
+    if not found:
+        todo("interior plan images", "probed %d folders" % len(bases),
+             "none answered; read hints_site_code.txt (search 'interiors/')")
+        return {"count": 0, "tried": bases}
+    base, ext = found
+    print("      interior images: %s%s (%d files)" % (base, "<file>" + (ext or ""), len(rels)))
+    urls = [urljoin(BASE + "/", base + (r if not ext else r.rsplit(".", 1)[0] + ext)) for r in rels]
+    got = 0
+    for (url, body), rel in zip(fetcher.get_many(urls), rels):
+        if body:
+            write_bytes(os.path.join(out, "interiors", rel), body)
+            got += 1
+    print("      interior images downloaded: %d/%d" % (got, len(rels)))
+    return {"count": got, "wanted": len(rels), "base": base, "ext": ext}
+
+
 def urlsplit_path(url):
     return urlparse(url).path
 
@@ -1654,6 +1709,7 @@ def extract(args, scope=None):
             write_bytes(os.path.join(out, "data", "extra", name), body)
             print("      extra table: %s" % name)
     write_text(os.path.join(out, "hints_site_code.txt"), disc.code_hints())
+    interior_info = fetch_interiors(fetcher, out, scope)
     write_json(os.path.join(out, "data", "areas.json"), data["areas"])
     if data["preview"]:
         write_json(os.path.join(out, "data", "areasPreview.json"), data["preview"])
@@ -1799,6 +1855,7 @@ def extract(args, scope=None):
             "sprites": len(sprites_index),
             "tiles": sum(l["cells"] for l in levels_downloaded),
         },
+        "interiors": interior_info,
         "spriteTemplate": sprite_tpl.raw if sprite_tpl else None,
         "iconTemplates": [t.raw for t in disc.icon_templates][:20],
         "itemIconRoute": icon_report["itemRoute"],
