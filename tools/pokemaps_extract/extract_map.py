@@ -1722,6 +1722,8 @@ def _refs_in(url, text, kind):
         if not c or c.startswith(("data:", "blob:", "mailto:", "javascript:", "#")) or "${" in c or "{" in c:
             continue
         c = c.split("#")[0]
+        if re.search(r"[\s,;=]", c.split("?")[0]) or c.startswith(("width", "text/", "application/")):
+            continue    # a setting such as "width=device-width, initial-scale=1", not an address
         if c.startswith("//"):
             c = "https:" + c
         opts = [urljoin(url, c)]
