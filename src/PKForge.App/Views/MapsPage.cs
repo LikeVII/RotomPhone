@@ -158,7 +158,7 @@ public sealed class MapData
         {
             if (Directory.Exists(Root))
                 foreach (var d in Directory.EnumerateDirectories(Root))
-                    if (File.Exists(Path.Combine(d, "imported.txt"))) list.Add(Path.GetFileName(d));
+                    if (File.Exists(Path.Combine(d, "imported.txt")) && File.Exists(Path.Combine(d, "manifest.json")) && File.Exists(Path.Combine(d, "areas.json"))) list.Add(Path.GetFileName(d));
         }
         catch { /* none */ }
         list.Sort(StringComparer.Ordinal);
@@ -597,23 +597,31 @@ public sealed class MapsView : SKCanvasView
 
     private async Task LoadAsync()
     {
-        try
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var scopes = MapData.InstalledScopes();
-            if (scopes.Count == 0)
+            try
             {
-                await Task.Yield();
-                await OfferImportAsync();
-                scopes = MapData.InstalledScopes();
+                var scopes = MapData.InstalledScopes();
+                if (scopes.Count == 0)
+                {
+                    _error = "Aucune carte importée.";
+                    Redraw();
+                    await Task.Yield();
+                    await OfferImportAsync();
+                    scopes = MapData.InstalledScopes();
+                }
+                if (scopes.Count == 0) { _error = "Aucune carte importée : rouvre l'écran pour importer un zip."; Redraw(); return; }
+                var scope = await ChooseScopeAsync(scopes);
+                await OpenScopeAsync(scope);
+                _error = null;
+                return;
             }
-            if (scopes.Count == 0) { _error = "Aucune carte importée : ouvre le menu « ? » pour importer un zip."; Redraw(); return; }
-            var scope = await ChooseScopeAsync(scopes);
-            await OpenScopeAsync(scope);
-        }
-        catch (Exception ex)
-        {
-            _error = "Carte indisponible : " + ex.Message;
-            Redraw();
+            catch (Exception ex)
+            {
+                _error = "Carte indisponible : " + ex.Message;
+                Redraw();
+                if (attempt == 0) { await Task.Yield(); await OfferImportAsync(); }
+            }
         }
     }
 
@@ -1413,11 +1421,6 @@ public sealed class MapsView : SKCanvasView
             canvas.RotateDegrees(_rotation, compass.MidX, compass.MidY);
             Asset(canvas, "boussole", compass);
             canvas.Restore();
-            if (_rotateFree)
-            {
-                using var ring = new SKPaint { Color = SKColor.Parse("#F8B91C"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5 * u };
-                canvas.DrawCircle(compass.MidX, compass.MidY, compass.Width * 0.58f, ring);
-            }
             _hot.Add(new Hotspot(new SKRect(compass.Left - 30 * u, compass.Top - 10 * u, compass.Right + 30 * u, compass.Bottom + 30 * u), CompassTap));
         }
 
