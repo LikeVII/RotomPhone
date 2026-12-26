@@ -118,6 +118,19 @@ public sealed class MapData
         return null;
     }
 
+    public IEnumerable<Enc> RowsAt(string location, int group)
+    {
+        if (!_byLocation.TryGetValue(location, out var list) || group < 0 || group >= Groups.Count) return [];
+        var keys = Groups[group].Keys;
+        var rows = new List<Enc>();
+        foreach (var e in list)
+        {
+            var v = keys.Where(k => e.Versions.Contains(k)).ToArray();
+            if (v.Length > 0) rows.Add(e with { Versions = v });
+        }
+        return rows;
+    }
+
     public IEnumerable<Area> Habitats(string location) => Areas.Where(a => a.Methods is not null && a.Location == location);
 
     public List<VGroup> Groups { get; private set; } = [];
@@ -662,7 +675,7 @@ public sealed class MapsView : SKCanvasView
     private Table? _lastTapTable, _dragging;
     private bool _moved, _tableMove;
     private float _density = 1f;
-    private int _layers = 1 | 2 | 4 | 8;
+    private int _layers = 2 | 4 | 8;
     private readonly Dictionary<string, List<MapData.Enc>> _rows = [];
     private readonly Dictionary<string, SKPoint[]> _spots = [];
     private const int LayerPokemon = 1, LayerTrainers = 2, LayerItems = 4, LayerPlaces = 8, LayerNpc = 16;
@@ -678,7 +691,7 @@ public sealed class MapsView : SKCanvasView
         _species = species;
         _fromDex = fromDex;
         _versionKey = version;
-        try { _layers = Preferences.Default.Get("maps_layers", _layers); } catch { /* defaults */ }
+        try { _layers = Preferences.Default.Get("maps_layers2", _layers); } catch { /* defaults */ }
         _ = RotomFont.WarmAsync().ContinueWith(_ => Redraw());
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
@@ -743,7 +756,8 @@ public sealed class MapsView : SKCanvasView
         try { Preferences.Default.Set("maps_scope", scope); } catch { /* not kept */ }
         _data = null;
         _rows.Clear(); _spots.Clear(); _paths.Clear(); _tables.Clear();
-        _avail = null; _focusSlug = null;
+        _avail = null; _focusSlug = null; _in = null;
+        _regionSpots.Clear(); _pictures.Clear(); _plans.Clear();
         _dx = _dy = 0f;
         try
         {
@@ -789,7 +803,7 @@ public sealed class MapsView : SKCanvasView
 
     // ── Camera ───────────────────────────────────────────────────────────────
 
-    private static RectF MapBounds => MapData.Bounds ?? new RectF(0, 0, MapData.Width, MapData.Height);
+    private RectF MapBounds => _in?.Bounds ?? MapData.Bounds ?? new RectF(0, 0, MapData.Width, MapData.Height);
 
     // Half of the screen's footprint on the map (in map pixels) once the map is turned: the camera keeps it inside the map.
     private (float X, float Y) Reach(float w, float h)
@@ -852,7 +866,7 @@ public sealed class MapsView : SKCanvasView
     private List<MapData.Area> Markers()
     {
         if (_data is null) return [];
-        return [.. _data.Areas.Where(a =>
+        return [.. _data.Areas.Where(a => !a.Locked).Where(a =>
         {
             var rows = Rows(a.Slug);
             return _species == 0 ? rows.Count > 0 : rows.Any(r => r.Species == _species && r.Form == _form);
@@ -936,6 +950,7 @@ public sealed class MapsView : SKCanvasView
         }
         _zoom = Math.Clamp(_zoom, Fit(w, h), Math.Max(Fit(w, h), MaxZoom));
         ClampCamera(w, h);
+        if (_in is not null) { DrawInside(canvas, w, h); return; }
 
         // Tiles.
         canvas.Save();
@@ -966,45 +981,30 @@ public sealed class MapsView : SKCanvasView
                 if (tile is not null) canvas.DrawImage(tile, new SKRect(c * MapData.Tile - 0.4f, r * MapData.Tile - 0.4f, (c + 1) * MapData.Tile + 0.4f, (r + 1) * MapData.Tile + 0.4f), sampling);
             }
 
-        // Zones: the dashed border of every place, like on pokemaps; the zones with an open table are filled.
+        // Zones: no border until a zone is touched; the touched ones get a white dashed border and a light fill, like on pokemaps.
         var markers = Markers();
-        var open = _tables.Select(t => t.Slug).ToHashSet();
+        var selected = SelectedSlugs();
         canvas.Translate(_dx, _dy);
-        using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
-        using var stroke = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3f / _zoom };
         var px = _density / _zoom;
-        using var under = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 3.4f * px, Color = new SKColor(255, 255, 255, 200), StrokeJoin = SKStrokeJoin.Round };
-        using var solid = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.7f * px, Color = new SKColor(255, 150, 20), StrokeJoin = SKStrokeJoin.Round };
-        // Dashes only on the selected place; their length is in map units so they stay put when the map is zoomed.
+        using var haze = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill, Color = new SKColor(255, 255, 255, 70) };
+        using var shade = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 4.2f * px, Color = new SKColor(0, 0, 0, 70), StrokeJoin = SKStrokeJoin.Round };
         using var dash = new SKPaint
         {
-            IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.6f * px, Color = new SKColor(255, 120, 0), StrokeJoin = SKStrokeJoin.Round,
-            PathEffect = SKPathEffect.CreateDash([34f, 20f], 0),
+            IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.6f * px, Color = SKColors.White, StrokeJoin = SKStrokeJoin.Round,
+            PathEffect = SKPathEffect.CreateDash([30f, 18f], 0),
         };
-        var view = new SKRect(minX - _dx, minY - _dy, maxX - _dx, maxY - _dy);
-        foreach (var area in _data.Areas.Where(a => !a.IsPatch))
+        foreach (var area in _data.Areas.Where(a => !a.Locked && selected.Contains(a.Slug)))
         {
             var path = PathOf(area);
-            path.GetBounds(out var bounds);
-            if (!bounds.IntersectsWith(view)) continue;
-            canvas.DrawPath(path, under);
-            canvas.DrawPath(path, open.Contains(area.Slug) ? dash : solid);
-        }
-        if (_species > 0)
-        {
-            using var mark = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.4f * px, Color = new SKColor(255, 255, 255, 230) };
-            foreach (var area in markers.Where(a => a.IsPatch && !open.Contains(a.Slug))) canvas.DrawPath(PathOf(area), mark);
-        }
-        foreach (var area in markers.Where(a => open.Contains(a.Slug)))
-        {
-            fill.Color = new SKColor(255, 216, 74, 90);
-            stroke.Color = new SKColor(255, 200, 0, 255);
-            canvas.DrawPath(PathOf(area), fill);
-            canvas.DrawPath(PathOf(area), stroke);
+            canvas.DrawPath(path, haze);
+            canvas.DrawPath(path, shade);
+            canvas.DrawPath(path, dash);
         }
         canvas.Restore();
 
-        if ((_layers & LayerPokemon) != 0) DrawSprites(canvas, markers, w, h);
+        // Pokémon only appear on the touched zones, unless the Pokémon layer (filters) or a search asks for all of them.
+        var shown = (_layers & LayerPokemon) != 0 || _species > 0 ? markers : [.. markers.Where(a => selected.Contains(a.Slug))];
+        DrawSprites(canvas, shown, w, h);
         DrawObjects(canvas, w, h);
         foreach (var table in _tables) DrawTable(canvas, table, w, h);
         DrawInterface(canvas, w, h, markers);
@@ -1042,42 +1042,163 @@ public sealed class MapsView : SKCanvasView
 
     // ── Pokémon of every zone, all at once ───────────────────────────────────
 
-    private void DrawSprites(SKCanvas canvas, List<MapData.Area> markers, float w, float h)
+    // ── Where the Pokémon sit ────────────────────────────────────────────────
+
+    private sealed record Spawn(int Species, int Form, SKPoint P, bool Static);
+    private readonly Dictionary<string, SKPoint[]> _regionSpots = [];
+
+    private static bool IsStatic(string method) => method.StartsWith("Static", StringComparison.Ordinal);
+
+    // Points spread over a region (each one the farthest from the ones before), so the first of them are always well apart.
+    private SKPoint[] RegionSpots(string key, List<SKPath> paths)
+    {
+        if (_regionSpots.TryGetValue(key, out var cached)) return cached;
+        var candidates = new List<SKPoint>();
+        foreach (var path in paths)
+        {
+            path.GetBounds(out var b);
+            var step = Math.Max(Math.Max(b.Width, b.Height) / 24f, 6f);
+            for (var y = b.Top + step / 2f; y < b.Bottom; y += step)
+                for (var x = b.Left + step / 2f; x < b.Right; x += step)
+                    if (path.Contains(x, y)) candidates.Add(new SKPoint(x, y));
+            if (candidates.Count == 0) candidates.Add(new SKPoint(b.MidX, b.MidY));
+        }
+        if (candidates.Count > 700)
+        {
+            var every = candidates.Count / 700 + 1;
+            candidates = [.. candidates.Where((_, i) => i % every == 0)];
+        }
+        var cx = candidates.Average(c => c.X);
+        var cy = candidates.Average(c => c.Y);
+        var chosen = new List<SKPoint> { candidates.OrderBy(c => Dist(c, new SKPoint(cx, cy))).First() };
+        var nearest = candidates.Select(c => Dist(c, chosen[0])).ToArray();
+        while (chosen.Count < 40 && chosen.Count < candidates.Count)
+        {
+            var best = 0;
+            for (var i = 1; i < nearest.Length; i++) if (nearest[i] > nearest[best]) best = i;
+            if (nearest[best] <= 0f) break;
+            var pick = candidates[best];
+            chosen.Add(pick);
+            for (var i = 0; i < nearest.Length; i++) nearest[i] = Math.Min(nearest[i], Dist(candidates[i], pick));
+        }
+        return _regionSpots[key] = [.. chosen];
+    }
+
+    // The Pokémon of one region placed on its spots: rarest first when there are few spots, and the same Pokémon several times when there are many.
+    private List<Spawn> Place(string key, List<SKPath> paths, List<MapData.Enc> rows, int slots, bool isStatic)
+    {
+        var result = new List<Spawn>();
+        var spots = RegionSpots(key, paths);
+        var kinds = rows.GroupBy(r => (r.Species, r.Form))
+            .Select(g => (g.Key.Species, g.Key.Form, Weight: Math.Max(1, g.Sum(r => r.Rate ?? 1)))).OrderBy(k => k.Weight).ToList();
+        if (kinds.Count == 0 || spots.Length == 0) return result;
+        slots = Math.Min(slots, spots.Length);
+        if (isStatic) slots = Math.Min(kinds.Count, spots.Length);
+        if (slots <= 0) return result;
+        if (slots <= kinds.Count)
+        {
+            for (var i = 0; i < slots; i++) result.Add(new Spawn(kinds[i].Species, kinds[i].Form, spots[i], isStatic));
+            return result;
+        }
+        var counts = kinds.Select(_ => 1).ToArray();
+        var extra = slots - kinds.Count;
+        var total = kinds.Sum(k => (double)k.Weight);
+        var shares = kinds.Select(k => extra * k.Weight / total).ToArray();
+        for (var i = 0; i < counts.Length; i++) counts[i] += (int)shares[i];
+        var left = slots - counts.Sum();
+        foreach (var i in Enumerable.Range(0, counts.Length).OrderByDescending(i => shares[i] - Math.Floor(shares[i])).Take(Math.Max(0, left))) counts[i]++;
+        var order = new List<(double Key, int Kind)>();
+        for (var i = 0; i < counts.Length; i++)
+            for (var j = 0; j < counts[i]; j++) order.Add(((j + 0.5) / counts[i], i));
+        var sequence = order.OrderBy(o => o.Key).ThenBy(o => o.Kind).ToList();
+        for (var n = 0; n < sequence.Count && n < spots.Length; n++)
+        {
+            var k = kinds[sequence[n].Kind];
+            result.Add(new Spawn(k.Species, k.Form, spots[n], false));
+        }
+        return result;
+    }
+
+    private int Budget() => _zoom < 0.3f ? 4 : _zoom < 0.5f ? 6 : _zoom < 0.8f ? 10 : _zoom < 1.2f ? 16 : _zoom < 2f ? 24 : 36;
+
+    // All the Pokémon of one zone: gifts never appear on the map; static ones are alone on their own spot.
+    private List<Spawn> SpawnsOf(MapData.Area area)
+    {
+        var rows = Rows(area.Slug).Where(r => r.Method != "Gift").ToList();
+        if (_species > 0) rows = [.. rows.Where(r => r.Species == _species && r.Form == _form)];
+        else if (rows.Any(r => r.Method != "SOS Encounter")) rows = [.. rows.Where(r => r.Method != "SOS Encounter")];
+        var groups = new Dictionary<string, (List<SKPath> Paths, List<MapData.Enc> Rows)>();
+        foreach (var r in rows)
+        {
+            List<MapData.Area> habitats = [];
+            if (!area.IsPatch && MapData.LockPatches) habitats = [.. _data!.Habitats(area.Location).Where(h => h.Methods!.Contains(r.Method))];
+            string key;
+            List<SKPath> paths;
+            if (habitats.Count > 0) { key = area.Location + "|" + string.Join(",", habitats.Select(h => h.Slug)); paths = [.. habitats.Select(PathOf)]; }
+            else if (MapData.LockPatches && !area.IsPatch) continue; // no place for this way of meeting it (trade, roaming...)
+            else { key = area.Slug; paths = [PathOf(area)]; }
+            if (IsStatic(r.Method)) key += "|static";
+            if (!groups.TryGetValue(key, out var g)) groups[key] = g = (paths, []);
+            g.Rows.Add(r);
+        }
+        var totalKinds = groups.Where(g => !g.Key.EndsWith("|static", StringComparison.Ordinal)).Sum(g => g.Value.Rows.Select(r => (r.Species, r.Form)).Distinct().Count());
+        var budget = Budget();
+        var result = new List<Spawn>();
+        foreach (var (key, g) in groups)
+        {
+            var isStatic = key.EndsWith("|static", StringComparison.Ordinal);
+            var kindCount = g.Rows.Select(r => (r.Species, r.Form)).Distinct().Count();
+            var slots = isStatic ? kindCount : (int)MathF.Max(1, MathF.Round(budget * kindCount / (float)Math.Max(1, totalKinds)));
+            if (_species > 0) slots = Math.Min(slots, 10);
+            result.AddRange(Place(key, g.Paths, g.Rows, slots, isStatic));
+        }
+        return result;
+    }
+
+    private HashSet<string> SelectedSlugs()
+    {
+        var set = _tables.Select(t => t.Slug).ToHashSet();
+        if (_focusSlug is not null) set.Add(_focusSlug);
+        return set;
+    }
+
+    private void DrawSprites(SKCanvas canvas, List<MapData.Area> zones, float w, float h)
     {
         var u = _density * (float)Width / 1080f;
-        foreach (var area in markers)
+        var size = (84f - 38f * Math.Clamp((_zoom - 0.25f) / 1.25f, 0f, 1f)) * u;
+        var taken = new List<SKRect>();
+        foreach (var area in zones)
         {
-            var rows = Rows(area.Slug);
-            List<(int Species, int Form)> kinds;
-            if (_species > 0) kinds = [(_species, _form)];
-            else kinds = rows.Where(r => r.Method != "SOS Encounter" || rows.All(o => o.Method == "SOS Encounter"))
-                .GroupBy(r => (r.Species, r.Form)).OrderBy(g => g.Max(r => r.Rate ?? 100)).Select(g => g.Key).ToList(); // rarest first
-            if (kinds.Count == 0) continue;
-            var spots = Spots(area);
-            // Zoomed out only a couple (the rarest) are shown; zoomed in, all of them.
-            var shown = _species > 0 ? 1 : _zoom < 0.4f ? 2 : _zoom < 0.7f ? 3 : _zoom < 1.1f ? 5 : 8;
-            var count = Math.Min(Math.Min(kinds.Count, shown), spots.Length);
-            PathOf(area).GetBounds(out var pb);
-            // Bigger when zoomed out; when zoomed in they shrink to fit side by side in their patch.
-            var fit = 0.9f * MathF.Sqrt(Math.Max(pb.Width * pb.Height, 1f)) * _zoom / MathF.Ceiling(MathF.Sqrt(count));
-            var low = (38f + 40f * Math.Clamp(1f - _zoom, 0f, 1f)) * u;
-            var size = Math.Clamp(fit, low, 96f * u);
-            for (var i = 0; i < count; i++)
+            var spawns = SpawnsOf(area);
+            // The static ones are drawn last so they stay on top.
+            foreach (var spawn in spawns.OrderBy(s => s.Static))
             {
-                var p = Project(spots[i].X + _dx, spots[i].Y + _dy, w, h);
-                if (p.X < -size || p.Y < -size || p.X > w + size || p.Y > h + size) continue;
-                var (species, form) = kinds[i];
-                var rect = new SKRect(p.X - size / 2f, p.Y - size / 2f, p.X + size / 2f, p.Y + size / 2f);
-                var bitmap = _sprites.GetSprite(species, form, false);
-                if (bitmap is null) _sprites.Warm(species, form, false, Redraw);
-                else canvas.DrawBitmap(bitmap, rect, null);
+                var s = spawn.Static ? size * 1.35f : size;
+                var p = Project(spawn.P.X + _dx, spawn.P.Y + _dy, w, h);
+                if (p.X < -s || p.Y < -s || p.X > w + s || p.Y > h + s) continue;
+                var rect = new SKRect(p.X - s / 2f, p.Y - s / 2f, p.X + s / 2f, p.Y + s / 2f);
+                if (!spawn.Static)
+                {
+                    var tight = SKRect.Inflate(rect, -s * 0.18f, -s * 0.18f);
+                    if (taken.Any(t => t.IntersectsWith(tight))) continue;
+                    taken.Add(tight);
+                }
+                var bitmap = _sprites.GetSprite(spawn.Species, spawn.Form, false);
+                if (bitmap is null) { _sprites.Warm(spawn.Species, spawn.Form, false, Redraw); continue; }
+                if (spawn.Static)
+                {
+                    // A purple outline around the static Pokémon.
+                    using var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(SKColor.Parse("#C21BD6"), SKBlendMode.SrcIn) };
+                    var o = Math.Max(2f, s * 0.035f);
+                    foreach (var (ox, oy) in new[] { (-o, 0f), (o, 0f), (0f, -o), (0f, o), (-o, -o), (o, -o), (-o, o), (o, o) })
+                        canvas.DrawBitmap(bitmap, SKRect.Offset(rect, ox, oy), tint);
+                }
+                canvas.DrawBitmap(bitmap, rect, null);
                 var slug = area.Slug;
                 _hot.Add(new Hotspot(rect, () => OpenTable(slug), true));
             }
         }
     }
-
-    // ── Trainers, items and places ───────────────────────────────────────────
 
     private static string Norm(string text) => string.Concat(text.ToLowerInvariant().Where(char.IsLetterOrDigit));
     private static Dictionary<string, string>? _itemNames, _speciesNames;
@@ -1122,76 +1243,133 @@ public sealed class MapsView : SKCanvasView
         };
     }
 
+    private readonly Dictionary<string, SKBitmap?> _pictures = [];
+
+    // A picture kept in the map's own folder (item icons, trainer sprites); null when the zip did not have it.
+    private SKBitmap? Picture(string folder, string name)
+    {
+        var key = folder + "/" + name;
+        if (_pictures.TryGetValue(key, out var cached)) return cached;
+        SKBitmap? bitmap = null;
+        try
+        {
+            foreach (var ext in new[] { "png", "webp", "gif" })
+            {
+                var path = Path.Combine(MapData.Dir, folder.Replace('/', Path.DirectorySeparatorChar), name + "." + ext);
+                if (File.Exists(path)) { bitmap = SKBitmap.Decode(path); break; }
+            }
+        }
+        catch { /* no picture */ }
+        return _pictures[key] = bitmap;
+    }
+
+    private static readonly HashSet<string> DoorKinds = ["entrance", "gym", "pokecenter", "shop", "service", "secret-base", "interior-link"];
+
     private void DrawObjects(SKCanvas canvas, float w, float h)
     {
-        if (_data is null || _data.Objects.Count == 0 || _zoom < 0.4f) return;
+        if (_data is null || _data.Objects.Count == 0) return;
+        DrawObjectList(canvas, w, h, _data.Objects.Select(o => (o, new SKPoint(o.X + _dx, o.Y + _dy))), true);
+    }
+
+    // Draws objects at points of the current world (the map or an interior plan). Sprites keep their pixels square, like the pictures of the site.
+    private void DrawObjectList(SKCanvas canvas, float w, float h, IEnumerable<(MapData.Obj O, SKPoint World)> list, bool overworld)
+    {
         var u = _density * (float)Width / 1080f;
-        var s = 40f * u * Math.Clamp(0.65f + _zoom * 0.5f, 0.8f, 1.2f);
-        var margin = s;
+        var sc = Math.Max(_zoom, 0.95f * _density);
+        var tile = 16f * sc;
+        var margin = tile * 3f;
         using var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill };
         using var line = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.5f * u, Color = new SKColor(20, 30, 40, 230) };
         using var text = new SKPaint { IsAntialias = true, Color = SKColors.White };
-        foreach (var o in _data.Objects)
+        using var sharp = new SKPaint { IsAntialias = false };
+        foreach (var (o, world) in list)
         {
             if (!Visible(o)) continue;
-            var p = Project(o.X + _dx, o.Y + _dy, w, h);
+            var isDoor = DoorKinds.Contains(o.Kind);
+            if (_zoom < (isDoor ? 0.22f : 0.4f)) continue;
+            var p = Project(world.X, world.Y, w, h);
             if (p.X < -margin || p.Y < -margin || p.X > w + margin || p.Y > h + margin) continue;
-            var r = s / 2f;
-            switch (o.Kind)
+            var r = tile / 2f;
+            SKRect hit;
+            if (isDoor)
             {
-                case "trainer":
-                    {
-                        var box = new SKRect(p.X - r, p.Y - r * 0.8f, p.X + r, p.Y + r * 0.8f);
-                        fill.Color = SKColor.Parse("#2F6FE0");
-                        canvas.DrawRoundRect(box, 6 * u, 6 * u, fill);
-                        line.Color = SKColors.White;
-                        canvas.DrawRoundRect(box, 6 * u, 6 * u, line);
-                        canvas.DrawText("VS", p.X, p.Y + s * 0.2f, SKTextAlign.Center, Font(s * 0.55f, true), text);
-                        break;
-                    }
-                case "item" or "hidden-item" or "tm" or "berry-spot":
-                    {
-                        var rad = o.Kind == "hidden-item" ? r * 0.62f : r * 0.8f;
-                        var ball = new SKRect(p.X - rad, p.Y - rad, p.X + rad, p.Y + rad);
-                        if (o.Kind == "tm") { fill.Color = SKColor.Parse("#5B3FA5"); canvas.DrawCircle(p, rad, fill); fill.Color = SKColor.Parse("#D9CCF5"); canvas.DrawCircle(p, rad * 0.45f, fill); fill.Color = SKColor.Parse("#5B3FA5"); canvas.DrawCircle(p, rad * 0.14f, fill); }
-                        else if (o.Kind == "berry-spot") { fill.Color = SKColor.Parse("#E85D9E"); canvas.DrawCircle(p, rad, fill); fill.Color = SKColor.Parse("#6CC24A"); canvas.DrawCircle(p.X + rad * 0.2f, p.Y - rad * 0.55f, rad * 0.35f, fill); }
-                        else
-                        {
-                            fill.Color = SKColors.White; canvas.DrawCircle(p, rad, fill);
-                            fill.Color = o.Kind == "hidden-item" ? SKColor.Parse("#F2B632") : SKColor.Parse("#E5483F");
-                            canvas.DrawArc(ball, 180, 180, true, fill);
-                            fill.Color = SKColor.Parse("#20303B"); canvas.DrawRect(p.X - rad, p.Y - rad * 0.08f, rad * 2f, rad * 0.16f, fill);
-                            fill.Color = SKColors.White; canvas.DrawCircle(p, rad * 0.26f, fill);
-                        }
-                        line.Color = new SKColor(20, 30, 40, 230);
-                        canvas.DrawCircle(p, rad, line);
-                        break;
-                    }
-                case "pokecenter" or "shop" or "service":
-                    {
-                        var box = new SKRect(p.X - r, p.Y - r, p.X + r, p.Y + r);
-                        fill.Color = o.Kind == "pokecenter" ? Accent : o.Kind == "shop" ? SKColor.Parse("#2F6FE0") : SKColor.Parse("#3BAA6B");
-                        canvas.DrawRoundRect(box, 9 * u, 9 * u, fill);
-                        line.Color = SKColors.White;
-                        canvas.DrawRoundRect(box, 9 * u, 9 * u, line);
-                        if (o.Kind == "pokecenter")
-                        {
-                            fill.Color = SKColors.White;
-                            canvas.DrawRect(p.X - r * 0.6f, p.Y - r * 0.18f, r * 1.2f, r * 0.36f, fill);
-                            canvas.DrawRect(p.X - r * 0.18f, p.Y - r * 0.6f, r * 0.36f, r * 1.2f, fill);
-                        }
-                        else canvas.DrawText(o.Kind == "shop" ? "M" : "S", p.X, p.Y + s * 0.19f, SKTextAlign.Center, Font(s * 0.55f, true), text);
-                        break;
-                    }
-                default:
-                    fill.Color = new SKColor(255, 255, 255, 210);
-                    canvas.DrawCircle(p, r * 0.55f, fill);
-                    line.Color = new SKColor(60, 70, 80, 230);
-                    canvas.DrawCircle(p, r * 0.55f, line);
-                    break;
+                // The blue frame around a door.
+                var box = new SKRect(p.X - r, p.Y - r, p.X + r, p.Y + r);
+                line.Color = SKColor.Parse("#2F6FE0");
+                line.StrokeWidth = Math.Max(2f * u, tile * 0.12f);
+                canvas.DrawRoundRect(box, tile * 0.18f, tile * 0.18f, line);
+                line.StrokeWidth = 2.5f * u;
+                hit = SKRect.Inflate(box, tile * 0.4f, tile * 0.4f);
+            }
+            else if (o.Kind == "sign")
+            {
+                var box = new SKRect(p.X - r, p.Y - r, p.X + r, p.Y + r);
+                fill.Color = SKColor.Parse("#2F6FE0");
+                canvas.DrawRoundRect(box, tile * 0.2f, tile * 0.2f, fill);
+                line.Color = new SKColor(255, 255, 255, 230);
+                canvas.DrawRoundRect(box, tile * 0.2f, tile * 0.2f, line);
+                for (var k = 0; k < 3; k++) canvas.DrawLine(box.Left + tile * 0.25f, box.Top + tile * (0.3f + k * 0.2f), box.Right - tile * 0.25f, box.Top + tile * (0.3f + k * 0.2f), line);
+                hit = SKRect.Inflate(box, tile * 0.3f, tile * 0.3f);
+            }
+            else if (o.Kind is "trainer" or "npc" && o.Sprite.Length > 0 && Picture("sprites_ow", o.Sprite.Split('/')[^1]) is { } person)
+            {
+                // Standing sprite, feet on the spot.
+                var ph = Math.Min(person.Height, 32f) * sc;
+                var pw = ph * person.Width / person.Height;
+                var dest = new SKRect(p.X - pw / 2f, p.Y + r - ph, p.X + pw / 2f, p.Y + r);
+                canvas.DrawBitmap(person, new SKRect(0, 0, person.Width, person.Height), dest, sharp);
+                hit = SKRect.Inflate(dest, tile * 0.2f, tile * 0.2f);
+            }
+            else if (o.Kind is "item" or "hidden-item" or "tm" && o.Item.Length > 0 && (Picture("icons/items", o.Item) ?? Picture("icons/items_site", o.Item)) is { } icon)
+            {
+                var dest = new SKRect(p.X - tile * 0.6f, p.Y - tile * 0.6f, p.X + tile * 0.6f, p.Y + tile * 0.6f);
+                if (o.Kind == "hidden-item")
+                {
+                    using var ring = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Math.Max(1.5f * u, tile * 0.07f), Color = SKColor.Parse("#F2B632") };
+                    canvas.DrawCircle(p, tile * 0.62f, ring);
+                }
+                canvas.DrawBitmap(icon, new SKRect(0, 0, icon.Width, icon.Height), dest, sharp);
+                hit = SKRect.Inflate(dest, tile * 0.2f, tile * 0.2f);
+            }
+            else if (o.Kind == "trainer")
+            {
+                var box = new SKRect(p.X - r, p.Y - r * 0.8f, p.X + r, p.Y + r * 0.8f);
+                fill.Color = SKColor.Parse("#2F6FE0");
+                canvas.DrawRoundRect(box, 6 * u, 6 * u, fill);
+                line.Color = SKColors.White;
+                canvas.DrawRoundRect(box, 6 * u, 6 * u, line);
+                canvas.DrawText("VS", p.X, p.Y + tile * 0.2f, SKTextAlign.Center, Font(tile * 0.55f, true), text);
+                hit = SKRect.Inflate(box, tile * 0.3f, tile * 0.3f);
+            }
+            else if (o.Kind is "item" or "hidden-item" or "tm" or "berry-spot")
+            {
+                var rad = o.Kind == "hidden-item" ? r * 0.62f : r * 0.8f;
+                var ball = new SKRect(p.X - rad, p.Y - rad, p.X + rad, p.Y + rad);
+                if (o.Kind == "tm") { fill.Color = SKColor.Parse("#5B3FA5"); canvas.DrawCircle(p, rad, fill); fill.Color = SKColor.Parse("#D9CCF5"); canvas.DrawCircle(p, rad * 0.45f, fill); fill.Color = SKColor.Parse("#5B3FA5"); canvas.DrawCircle(p, rad * 0.14f, fill); }
+                else if (o.Kind == "berry-spot") { fill.Color = SKColor.Parse("#E85D9E"); canvas.DrawCircle(p, rad, fill); fill.Color = SKColor.Parse("#6CC24A"); canvas.DrawCircle(p.X + rad * 0.2f, p.Y - rad * 0.55f, rad * 0.35f, fill); }
+                else
+                {
+                    fill.Color = SKColors.White; canvas.DrawCircle(p, rad, fill);
+                    fill.Color = o.Kind == "hidden-item" ? SKColor.Parse("#F2B632") : SKColor.Parse("#E5483F");
+                    canvas.DrawArc(ball, 180, 180, true, fill);
+                    fill.Color = SKColor.Parse("#20303B"); canvas.DrawRect(p.X - rad, p.Y - rad * 0.08f, rad * 2f, rad * 0.16f, fill);
+                    fill.Color = SKColors.White; canvas.DrawCircle(p, rad * 0.26f, fill);
+                }
+                line.Color = new SKColor(20, 30, 40, 230);
+                canvas.DrawCircle(p, rad, line);
+                hit = SKRect.Inflate(ball, tile * 0.3f, tile * 0.3f);
+            }
+            else
+            {
+                fill.Color = new SKColor(255, 255, 255, 210);
+                canvas.DrawCircle(p, r * 0.55f, fill);
+                line.Color = new SKColor(60, 70, 80, 230);
+                canvas.DrawCircle(p, r * 0.55f, line);
+                hit = new SKRect(p.X - r, p.Y - r, p.X + r, p.Y + r);
             }
             var obj = o;
-            _hot.Add(new Hotspot(new SKRect(p.X - r * 1.3f, p.Y - r * 1.3f, p.X + r * 1.3f, p.Y + r * 1.3f), () => _ = ShowObjectAsync(obj), true));
+            if (overworld && isDoor && o.TileX >= 0 && _data!.DoorAt(o.TileX, o.TileY) is { } door) _hot.Add(new Hotspot(hit, () => EnterInterior(door), true));
+            else _hot.Add(new Hotspot(hit, () => _ = ShowObjectAsync(obj), true));
         }
     }
 
@@ -1232,6 +1410,231 @@ public sealed class MapsView : SKCanvasView
         var parts = new List<string> { Describe(o) };
         parts.AddRange(o.Also.Where(a => a.Versions.Length == 0 || a.Versions.Any(_data!.Groups[_version].Keys.Contains)).Select(Describe));
         await Tell(o.Kind == "trainer" ? "Dresseur" : "Carte", string.Join("\n\n", parts));
+    }
+
+    // ── Inside buildings and caves ───────────────────────────────────────────
+
+    private sealed class Inside { public MapData.Instance Inst = null!; public int Level; public RectF Bounds; }
+    private Inside? _in;
+    private (float X, float Y, float Zoom, bool ZoomedIn) _outer;
+    private readonly Dictionary<string, SKImage?> _plans = [];
+
+    private (float CW, float CH) CellSize(MapData.IntLevel level)
+    {
+        float cw = 0, ch = 0;
+        foreach (var p in level.Placements)
+            if (_data!.InteriorAssets.TryGetValue(p.Asset, out var a)) { cw = Math.Max(cw, a.W); ch = Math.Max(ch, a.H); }
+        return (cw > 0 ? cw : 480f, ch > 0 ? ch : 512f);
+    }
+
+    private SKImage? Plan(string asset)
+    {
+        if (_plans.TryGetValue(asset, out var cached)) return cached;
+        SKImage? image = null;
+        try
+        {
+            if (_data!.InteriorAssets.TryGetValue(asset, out var info))
+            {
+                var path = Path.Combine(MapData.Dir, "interiors", info.Image.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(path)) image = SKImage.FromEncodedData(path)?.ToRasterImage();
+            }
+        }
+        catch { /* the plan is missing */ }
+        return _plans[asset] = image;
+    }
+
+    // Where a door cell of a placement is on the plan of its floor.
+    private bool PlanPoint(MapData.Instance inst, int level, string placementId, SKPoint cell, out SKPoint point)
+    {
+        point = default;
+        var l = inst.Levels[level];
+        var (cw, ch) = CellSize(l);
+        var pl = l.Placements.FirstOrDefault(p => p.InteriorId == placementId);
+        if (pl is null) return false;
+        float aw = cw, ah = ch;
+        if (_data!.InteriorAssets.TryGetValue(pl.Asset, out var a)) { aw = a.W; ah = a.H; }
+        // The pictures of the site show the map with a margin of 8 tiles around it.
+        point = new SKPoint(pl.Col * cw + (cw - aw) / 2f + cell.X * 16f + 8f + 128f, pl.Row * ch + (ch - ah) / 2f + cell.Y * 16f + 8f + 128f);
+        return true;
+    }
+
+    private bool FindPlacement(string placementId, out MapData.Instance inst, out int level)
+    {
+        foreach (var i in _data!.Instances)
+            for (var l = 0; l < i.Levels.Count; l++)
+                if (i.Levels[l].Placements.Any(p => p.InteriorId == placementId)) { inst = i; level = l; return true; }
+        inst = null!; level = 0;
+        return false;
+    }
+
+    private void EnterInterior(MapData.Link link)
+    {
+        if (_data is null || !FindPlacement(link.B.InteriorId, out var inst, out var level)) { Redraw(); return; }
+        if (_in is null) _outer = (_camX, _camY, _zoom, _zoomedIn);
+        _tables.Clear();
+        ShowLevel(inst, level, link.B.Cells.Count > 0 ? link.B.Cells[0] : null, link.B.InteriorId);
+    }
+
+    private void ShowLevel(MapData.Instance inst, int level, SKPoint? cell, string? placementId)
+    {
+        _in = new Inside { Inst = inst, Level = level };
+        var l = inst.Levels[level];
+        var (cw, ch) = CellSize(l);
+        _in.Bounds = new RectF(0, 0, cw * l.Cols, ch * l.Rows);
+        var w = (float)CanvasSize.Width;
+        var h = (float)CanvasSize.Height;
+        _rotation = 0f;
+        _zoom = Fit(w, h);
+        _camX = _in.Bounds.Width / 2f;
+        _camY = _in.Bounds.Height / 2f;
+        if (cell is { } c && placementId is not null && PlanPoint(inst, level, placementId, c, out var pt))
+        {
+            _zoom = Math.Max(_zoom, Math.Min(MaxZoom, 2.2f * _density));
+            _camX = pt.X; _camY = pt.Y;
+        }
+        ClampCamera(w, h);
+        InvalidateSurface();
+    }
+
+    private void ExitInterior(SKPoint? tile)
+    {
+        if (_in is null) return;
+        _in = null;
+        _camX = _outer.X; _camY = _outer.Y; _zoom = _outer.Zoom; _zoomedIn = _outer.ZoomedIn;
+        if (tile is { } t)
+        {
+            _camX = (t.X + 0.5f) * MapData.Tile / 32f + _dx;
+            _camY = (t.Y + 0.5f) * MapData.Tile / 32f + _dy;
+            _zoom = Math.Max(_zoom, 1.5f);
+            _zoomedIn = true;
+        }
+        ClampCamera((float)CanvasSize.Width, (float)CanvasSize.Height);
+        InvalidateSurface();
+    }
+
+    private void Traverse(MapData.Link link, MapData.Side from)
+    {
+        var other = ReferenceEquals(from, link.A) ? link.B : link.A;
+        if (other.Kind == "overworld") { ExitInterior(other.Cells.Count > 0 ? other.Cells[0] : null); return; }
+        if (FindPlacement(other.InteriorId, out var inst, out var level)) ShowLevel(inst, level, other.Cells.Count > 0 ? other.Cells[0] : null, other.InteriorId);
+    }
+
+    private bool LevelHolds(string levelId, MapData.IntLevel l) =>
+        levelId == l.Slug || levelId.StartsWith(l.Slug + "-", StringComparison.Ordinal) || l.Placements.Any(p => p.Asset.EndsWith("/" + levelId, StringComparison.Ordinal));
+
+    private void DrawInside(SKCanvas canvas, float w, float h)
+    {
+        var u = _density * (float)Width / 1080f;
+        var inside = _in!;
+        var level = inside.Inst.Levels[inside.Level];
+        canvas.Clear(SKColor.Parse("#101820"));
+        var (cw, ch) = CellSize(level);
+        canvas.Save();
+        canvas.Translate(w / 2f, h / 2f);
+        canvas.RotateDegrees(_rotation);
+        canvas.Scale(_zoom);
+        canvas.Translate(-_camX, -_camY);
+        var sampling = new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None);
+        foreach (var pl in level.Placements)
+        {
+            var image = Plan(pl.Asset);
+            if (image is null) continue;
+            var x = pl.Col * cw + (cw - image.Width) / 2f;
+            var y = pl.Row * ch + (ch - image.Height) / 2f;
+            canvas.DrawImage(image, new SKRect(x, y, x + image.Width, y + image.Height), sampling);
+        }
+        canvas.Restore();
+
+        // Pokémon of the floor, when they are asked for.
+        if ((_layers & LayerPokemon) != 0 || _species > 0)
+        {
+            var size = (84f - 38f * Math.Clamp((_zoom - 0.25f) / 1.25f, 0f, 1f)) * u;
+            var taken = new List<SKRect>();
+            var index = 0;
+            foreach (var hab in _data!.InteriorHabs.Where(x => x.Map == inside.Inst.MapId && LevelHolds(x.Level, level)))
+            {
+                index++;
+                var rows = _data.RowsAt(inside.Inst.MapId, _version).Where(r => r.Method != "Gift" && hab.Methods.Contains(r.Method) && (_species == 0 || (r.Species == _species && r.Form == _form))).ToList();
+                if (rows.Count == 0) continue;
+                var path = new SKPath { FillType = SKPathFillType.EvenOdd };
+                foreach (var poly in hab.Polys)
+                {
+                    path.MoveTo(poly[0].X * cw * level.Cols, poly[0].Y * ch * level.Rows);
+                    for (var i = 1; i < poly.Length; i++) path.LineTo(poly[i].X * cw * level.Cols, poly[i].Y * ch * level.Rows);
+                    path.Close();
+                }
+                var statics = rows.Where(r => IsStatic(r.Method)).ToList();
+                var normal = rows.Where(r => !IsStatic(r.Method)).ToList();
+                var key = $"in|{inside.Inst.Id}|{inside.Level}|{index}";
+                var spawns = Place(key, [path], normal, Budget(), false);
+                spawns.AddRange(Place(key + "|s", [path], statics, statics.Count, true));
+                foreach (var spawn in spawns.OrderBy(s => s.Static))
+                {
+                    var s = spawn.Static ? size * 1.35f : size;
+                    var p = Project(spawn.P.X, spawn.P.Y, w, h);
+                    var rect = new SKRect(p.X - s / 2f, p.Y - s / 2f, p.X + s / 2f, p.Y + s / 2f);
+                    if (!spawn.Static)
+                    {
+                        var tight = SKRect.Inflate(rect, -s * 0.18f, -s * 0.18f);
+                        if (taken.Any(t => t.IntersectsWith(tight))) continue;
+                        taken.Add(tight);
+                    }
+                    var bitmap = _sprites.GetSprite(spawn.Species, spawn.Form, false);
+                    if (bitmap is null) { _sprites.Warm(spawn.Species, spawn.Form, false, Redraw); continue; }
+                    if (spawn.Static)
+                    {
+                        using var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(SKColor.Parse("#C21BD6"), SKBlendMode.SrcIn) };
+                        var o = Math.Max(2f, s * 0.035f);
+                        foreach (var (ox, oy) in new[] { (-o, 0f), (o, 0f), (0f, -o), (0f, o), (-o, -o), (o, -o), (-o, o), (o, o) })
+                            canvas.DrawBitmap(bitmap, SKRect.Offset(rect, ox, oy), tint);
+                    }
+                    canvas.DrawBitmap(bitmap, rect, null);
+                }
+            }
+        }
+
+        // Trainers and items of the floor.
+        var inner = _data!.InteriorObjects.Where(x => x.Map == inside.Inst.MapId && LevelHolds(x.Level, level))
+            .Select(x => (x.O, new SKPoint(x.O.X / MapData.Pxu * cw, x.O.Y / MapData.Pxu * ch)));
+        DrawObjectList(canvas, w, h, inner, false);
+
+        // Doors: the way out, and to the other rooms.
+        var tile = 16f * Math.Max(_zoom, 0.95f * _density);
+        using var frame = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Math.Max(2f * u, tile * 0.12f), Color = SKColor.Parse("#2F6FE0") };
+        foreach (var link in _data.Links)
+            foreach (var side in new[] { link.A, link.B })
+            {
+                if (side.Kind != "interior" || side.Cells.Count == 0 || !level.Placements.Any(p => p.InteriorId == side.InteriorId)) continue;
+                if (!PlanPoint(inside.Inst, inside.Level, side.InteriorId, new SKPoint(side.Cells.Average(c => c.X), side.Cells.Average(c => c.Y)), out var pt)) continue;
+                var q = Project(pt.X, pt.Y, w, h);
+                var box = new SKRect(q.X - tile / 2f, q.Y - tile / 2f, q.X + tile / 2f, q.Y + tile / 2f);
+                canvas.DrawRoundRect(box, tile * 0.18f, tile * 0.18f, frame);
+                var captured = (link, side);
+                _hot.Add(new Hotspot(SKRect.Inflate(box, tile * 0.5f, tile * 0.5f), () => Traverse(captured.link, captured.side), true));
+            }
+
+        // Title, the way back, and the floors.
+        var bar = new SKRect(20 * u, 24 * u, 1060 * u, 120 * u);
+        using var glass = new SKPaint { Color = new SKColor(16, 24, 32, 215), IsAntialias = true };
+        canvas.DrawRoundRect(bar, 48 * u, 48 * u, glass);
+        canvas.DrawText("‹  " + inside.Inst.Label, bar.MidX, bar.MidY + 15 * u, SKTextAlign.Center, Font(42 * u, true), Paint(SKColors.White, 0));
+        _hot.Add(new Hotspot(bar, () => ExitInterior(null)));
+        if (inside.Inst.Levels.Count > 1)
+        {
+            var count = inside.Inst.Levels.Count;
+            var pillW = Math.Min(190f, 940f / count) * u;
+            var left = (w - pillW * count) / 2f;
+            for (var i = 0; i < count; i++)
+            {
+                var pill = new SKRect(left + i * pillW + 4 * u, h - 190 * u, left + (i + 1) * pillW - 4 * u, h - 90 * u);
+                using var back = new SKPaint { Color = i == inside.Level ? SKColor.Parse("#2F6FE0") : new SKColor(16, 24, 32, 215), IsAntialias = true };
+                canvas.DrawRoundRect(pill, 40 * u, 40 * u, back);
+                var name = inside.Inst.Levels[i].Label.Length > 0 ? inside.Inst.Levels[i].Label : inside.Inst.Levels[i].Slug;
+                canvas.DrawText(name, pill.MidX, pill.MidY + 13 * u, SKTextAlign.Center, Font(36 * u, true), Paint(SKColors.White, 0));
+                var target = i;
+                _hot.Add(new Hotspot(pill, () => ShowLevel(inside.Inst, target, null, null)));
+            }
+        }
     }
 
     private void OpenTable(string slug)
@@ -1563,6 +1966,12 @@ public sealed class MapsView : SKCanvasView
             canvas.DrawText(FormName(_species, _form), box.MidX, box.Bottom - 6 * u, SKTextAlign.Center, Font(34 * u, true), whiteText);
             _hot.Add(new Hotspot(new SKRect(box.Left, box.Top, box.Left + 100 * u, box.Bottom), () => StepSpecies(-1)));
             _hot.Add(new Hotspot(new SKRect(box.Right - 100 * u, box.Top, box.Right, box.Bottom), () => StepSpecies(1)));
+            // A tap on the Pokémon itself lets go of it: the map shows everything again.
+            _hot.Add(new Hotspot(new SKRect(box.Left + 100 * u, box.Top, box.Right - 100 * u, box.Bottom), () =>
+            {
+                _species = 0; _form = 0; _tables.Clear(); _focusSlug = null; _zoomedIn = false;
+                Redraw();
+            }));
         }
 
         if (_menu) DrawMenu(canvas, w, h, u, Bot);
@@ -1653,7 +2062,7 @@ public sealed class MapsView : SKCanvasView
             if (i >= 0) { _species = 0; _form = 0; await OpenScopeAsync(scopes[i]); }
         }
         else if (picked == "Comment ça marche" && Tell is not null)
-            await Tell("Légende", "Les contours orange entourent les lieux ; chaque touffe d'herbe montre ses Pokémon.\nVS = dresseur, boule = objet, boule dorée = objet caché ; touche une icône pour les détails (filtres dans la recherche).\nTouche une zone pour ouvrir son tableau, touche un Pokémon du tableau pour le suivre.\nGlisse un tableau pour le déplacer, pince-le pour l'agrandir ou le réduire, double appui pour le fermer.\n\nCarte et données : pokemaps.net.");
+            await Tell("Légende", "La carte est vide au départ ; le filtre « Pokémon » montre tous les Pokémon d'un coup.\nVS = dresseur, boule = objet, boule dorée = objet caché ; touche une icône pour les détails (filtres dans la recherche).\nTouche une zone pour voir ses Pokémon et ouvrir son tableau, touche un Pokémon du tableau pour le suivre ; touche-le en bas à gauche pour le lâcher. Touche une porte bleue pour entrer dans un bâtiment.\nGlisse un tableau pour le déplacer, pince-le pour l'agrandir ou le réduire, double appui pour le fermer.\n\nCarte et données : pokemaps.net.");
     }
 
     private static readonly int[] AlolaForms = [19, 20, 26, 27, 28, 37, 38, 50, 51, 52, 53, 74, 75, 76, 88, 89, 103, 105];
@@ -1686,7 +2095,7 @@ public sealed class MapsView : SKCanvasView
 
     private void SaveLayers()
     {
-        try { Preferences.Default.Set("maps_layers", _layers); } catch { /* not kept */ }
+        try { Preferences.Default.Set("maps_layers2", _layers); } catch { /* not kept */ }
     }
 
     private void DrawSearch(SKCanvas canvas, float w, float h, float u)
@@ -1727,7 +2136,7 @@ public sealed class MapsView : SKCanvasView
         var resetX = panel.Left + 30 * u + 3 * (cw + 12 * u);
         Pill(new SKRect(resetX, chipTop, resetX + cw, chipTop + 70 * u), "Réinit.", false, () =>
         {
-            _species = 0; _form = 0; _layers = LayerPokemon | LayerTrainers | LayerItems | LayerPlaces;
+            _species = 0; _form = 0; _layers = LayerTrainers | LayerItems | LayerPlaces;
             _tables.Clear(); _focusSlug = null;
             SaveLayers();
             Redraw();
@@ -1992,7 +2401,7 @@ public sealed class MapsView : SKCanvasView
             _hot[i].Action();
             return;
         }
-        if (_data is null || tableHit is not null) return;
+        if (_data is null || tableHit is not null || _in is not null) return;
         // A tap on a zone of the map opens its table (the smallest zone under the finger).
         var world = ToWorld(p.X, p.Y, w, h);
         var hit = Markers().Where(a => PathOf(a).Contains(world.X - _dx, world.Y - _dy))
