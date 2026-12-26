@@ -32,28 +32,66 @@ public sealed class MapsPage : ContentPage
     }
 }
 
-/// <summary>The Alola map: zones and encounters read from pokemaps.net's files, plus the tiles of the picture.</summary>
+/// <summary>The map of one game region: zones and encounters read from the person's own extraction zip, plus the tiles of the picture.</summary>
 public sealed class MapData
 {
-    public const int Tile = 512, Cols = 16, Rows = 15;
-    public const float Pxu = Tile; // one unit of the zone files = one tile (the polygons span 0.9-15.3 over 16 columns)
-    public const float Width = Cols * Tile, Height = Rows * Tile;
-    private const string Base = "https://pokemaps.net/assets";
-    private static readonly string[] Files =
-    [
-        "gen7-alola.areas-BaBlkGV_.json", "gen7-alola.areaEncounters-BQxSB9eY.json", "gen7-alola.floorEncounters-DVflQRkv.json", "gen7-alola.ingameObjects-CdDvwqL6.json",
-    ];
-    private static readonly string[] Names = ["areas3.json", "encounters.json", "floor.json", "objects.json"];
+    public static string Scope = "gen7-alola";
+    public static int Tile = 512, Cols = 16, Rows = 15;
+    public static float Pxu => Tile; // one unit of the zone files = one large tile (pixel = unit * tile size)
+    public static float Width => Cols * Tile;
+    public static float Height => Rows * Tile;
+    /// <summary>Picture levels from the smallest to the largest, and how many picture pixels each has per world unit.</summary>
+    public static string[] Levels = ["small", "large"];
+    public static float[] Density = [0.25f, 1f];
 
     /// <summary>A zone of the map: a named area (a whole route...) or one patch of grass with its own encounter table.</summary>
-    public sealed record Area(string Slug, string Label, string Name, List<SKPoint[]> Polygons, SKPoint Center, string Location, string? EncKey);
+    public sealed record Area(string Slug, string Label, string Name, List<SKPoint[]> Polygons, SKPoint Center, string Location, string? EncKey, string[]? Methods = null)
+    {
+        public bool IsPatch => EncKey is not null || Methods is not null;
+    }
     /// <summary>Something placed on the map: a trainer, an item, a shop... Objects at the same spot are stacked in <c>Also</c>.</summary>
     public sealed record Obj(string Kind, float X, float Y, string Label, string[] Versions, string Item, string Class, List<(string Species, string Form, int Level)> Party,
         List<(string Item, int Price, string Currency)> Sells, string[] Services, string[] Pokemon, string[] Awards, List<Obj> Also);
     public sealed record Enc(int Species, int Form, string Slug, string Method, int Min, int Max, int? Rate, Dictionary<string, int> Rates, int Time, string[] Callers, string[] Conditions, string[] Versions);
+    /// <summary>Games that share one map and one table (Soleil + Lune...).</summary>
+    public sealed record VGroup(string Name, string[] Keys);
 
-    public string[] VersionNames { get; } = ["Soleil", "Lune", "Ultra-Soleil", "Ultra-Lune"];
-    public static readonly string[] VersionKeys = ["sun", "moon", "ultra-sun", "ultra-moon"];
+    private static readonly string[][] Pairs =
+    [
+        ["red", "blue"], ["yellow"], ["gold", "silver"], ["crystal"], ["ruby", "sapphire"], ["emerald"], ["firered", "leafgreen"],
+        ["diamond", "pearl"], ["platinum"], ["heartgold", "soulsilver"], ["black", "white"], ["black-2", "white-2"], ["x", "y"],
+        ["omega-ruby", "alpha-sapphire"], ["sun", "moon"], ["ultra-sun", "ultra-moon"], ["lets-go-pikachu", "lets-go-eevee"],
+        ["sword", "shield"], ["brilliant-diamond", "shining-pearl"], ["legends-arceus"], ["scarlet", "violet"],
+    ];
+    private static readonly Dictionary<string, (string Label, string Stamp)> Games = new()
+    {
+        ["red"] = ("Rouge", "rouge"), ["blue"] = ("Bleu", "bleu"), ["yellow"] = ("Jaune", "jaune"), ["green"] = ("Vert", "vert"),
+        ["gold"] = ("Or", "or"), ["silver"] = ("Argent", "argent"), ["crystal"] = ("Cristal", "cristal"),
+        ["ruby"] = ("Rubis", "rubis"), ["sapphire"] = ("Saphir", "saphir"), ["emerald"] = ("Émeraude", "emeraude"),
+        ["firered"] = ("Rouge Feu", "rouge_feu"), ["leafgreen"] = ("Vert Feuille", "vert_feuille"),
+        ["diamond"] = ("Diamant", "diamant"), ["pearl"] = ("Perle", "perle"), ["platinum"] = ("Platine", "platine"),
+        ["heartgold"] = ("HeartGold", "heart_gold"), ["soulsilver"] = ("SoulSilver", "soul_silver"),
+        ["black"] = ("Noir", "noir"), ["white"] = ("Blanc", "blanc"), ["black-2"] = ("Noir 2", "noir2"), ["white-2"] = ("Blanc 2", "blanc2"),
+        ["x"] = ("X", "x"), ["y"] = ("Y", "y"), ["omega-ruby"] = ("Rubis Oméga", "rubis_omega"), ["alpha-sapphire"] = ("Saphir Alpha", "saphir_alpha"),
+        ["sun"] = ("Soleil", "soleil"), ["moon"] = ("Lune", "lune"), ["ultra-sun"] = ("Ultra-Soleil", "ultra_soleil"), ["ultra-moon"] = ("Ultra-Lune", "ultra_lune"),
+        ["lets-go-pikachu"] = ("Let's Go Pikachu", "letsgo_pikachu"), ["lets-go-eevee"] = ("Let's Go Évoli", "letsgo_evolie"),
+        ["sword"] = ("Épée", "epee"), ["shield"] = ("Bouclier", "bouclier"),
+        ["brilliant-diamond"] = ("Diamant Étincelant", "diamant_etincelant"), ["shining-pearl"] = ("Perle Scintillante", "perle_scintillante"),
+        ["legends-arceus"] = ("Légendes Arceus", "legends_arceus"), ["scarlet"] = ("Écarlate", "ecarlate"), ["violet"] = ("Violet", "violet"),
+    };
+    private static readonly Dictionary<string, string> Regions = new()
+    {
+        ["gen1-kanto"] = "Kanto (Rouge, Bleu, Jaune)", ["gen2-johto"] = "Johto (Or, Argent, Cristal)", ["gen3-hoenn"] = "Hoenn (Rubis, Saphir, Émeraude)",
+        ["gen3-kanto"] = "Kanto (Rouge Feu, Vert Feuille)", ["gen3-orre"] = "Orre", ["gen3-sevii"] = "Îles Sevii", ["gen4-johto"] = "Johto (HeartGold, SoulSilver)",
+        ["gen4-sinnoh"] = "Sinnoh (Diamant, Perle, Platine)", ["gen5-unova"] = "Unys", ["gen6-kalos"] = "Kalos", ["gen7-alola"] = "Alola",
+        ["gen8-galar"] = "Galar", ["gen8-hisui"] = "Hisui", ["gen8-sinnoh"] = "Sinnoh (Diamant Étincelant, Perle Scintillante)",
+        ["gen9-blueberry"] = "Myrtille", ["gen9-kitakami"] = "Kitakami", ["gen9-lumiose"] = "Illumis", ["gen9-paldea"] = "Paldea",
+    };
+    public static string RegionLabel(string scope) => Regions.GetValueOrDefault(scope, scope);
+    public static string GameLabel(string key) => Games.TryGetValue(key, out var g) ? g.Label : key;
+    public static string StampOf(string key) => "rotomphone/pokedex/stamp_" + (Games.TryGetValue(key, out var g) ? g.Stamp : key.Replace('-', '_'));
+
+    public List<VGroup> Groups { get; private set; } = [];
     public List<Area> Areas { get; } = [];
     public List<Obj> Objects { get; } = [];
     private readonly Dictionary<string, List<Enc>> _byLocation = [];
@@ -62,82 +100,145 @@ public sealed class MapData
     private readonly Dictionary<(string Location, int Species), string> _exclusive = [];
     private readonly Dictionary<string, Area> _bySlug = [];
 
-    public static string Dir => Path.Combine(FileSystem.AppDataDirectory, "maps", "alola");
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
+    public static string Root => Path.Combine(FileSystem.AppDataDirectory, "maps");
+    public static string Dir => Path.Combine(Root, Scope);
     private static MapData? _cached;
+    private static string? _cachedScope;
 
     private static readonly string[] WalkLike = ["Walk", "Wild Encounter", "SOS Encounter"];
 
-    /// <summary>The encounters of a zone in one game, with the rate that applies to that game.</summary>
-    public IEnumerable<Enc> For(string slug, int version)
+    /// <summary>Index of the group that holds this game (0 if unknown).</summary>
+    public int GroupOf(string? key)
     {
-        if (!_bySlug.TryGetValue(slug, out var area)) return [];
-        var key = VersionKeys[version];
+        if (key is null) return 0;
+        var i = Groups.FindIndex(g => g.Keys.Contains(key));
+        return i < 0 ? 0 : i;
+    }
+
+    /// <summary>The encounters of a zone in one group of games; each row lists the games of the group that really have it.</summary>
+    public IEnumerable<Enc> For(string slug, int group)
+    {
+        if (!_bySlug.TryGetValue(slug, out var area) || group < 0 || group >= Groups.Count) return [];
+        var keys = Groups[group].Keys;
         if (area.EncKey is not null)
         {
             // The grass patches come from the Ultra Moon game files (Ultra Sun is given the same tables).
-            if (version < 2 || !_floor.TryGetValue(area.EncKey, out var rows)) return [];
-            // A Pokémon that only one of the two Ultra games has (known from the places' own tables) is not shown in the other.
-            var other = version == 2 ? "ultra-moon" : "ultra-sun";
-            return rows.Where(e => (e.Versions.Contains(key) || (version == 2 && e.Versions.Contains("ultra-moon")))
-                && !(_exclusive.TryGetValue((area.Location, e.Species), out var only) && only == other));
+            if (!_floor.TryGetValue(area.EncKey, out var floor)) return [];
+            var result = new List<Enc>();
+            foreach (var e in floor)
+            {
+                var v = keys.Where(k => (e.Versions.Contains(k) || (k == "ultra-sun" && e.Versions.Contains("ultra-moon")))
+                    && !(_exclusive.TryGetValue((area.Location, e.Species), out var only) && only != k)).ToArray();
+                if (v.Length > 0) result.Add(e with { Versions = v });
+            }
+            return result;
         }
         if (!_byLocation.TryGetValue(area.Location, out var list)) return [];
-        var hasPatches = version >= 2 && _patchLocations.Contains(area.Location);
-        return list.Where(e => e.Versions.Contains(key) && !(hasPatches && WalkLike.Contains(e.Method)))
-            .Select(e => e with { Rate = e.Rates.TryGetValue(key, out var r) ? r : e.Rate });
+        var hasPatches = keys.Any(k => k.StartsWith("ultra-", StringComparison.Ordinal)) && _patchLocations.Contains(area.Location);
+        var rows = new List<Enc>();
+        foreach (var e in list)
+        {
+            if (area.Methods is not null && !area.Methods.Contains(e.Method)) continue;
+            if (hasPatches && WalkLike.Contains(e.Method)) continue;
+            var v = keys.Where(k => e.Versions.Contains(k)).ToArray();
+            if (v.Length == 0) continue;
+            rows.Add(e with { Rate = e.Rates.TryGetValue(v[0], out var r) ? r : e.Rate, Versions = v });
+        }
+        return rows;
     }
 
     private static string Slugify(string name) => name.ToLowerInvariant();
 
+    // ── Which maps are on the phone ─────────────────────────────────────────
+
+    public static List<string> InstalledScopes()
+    {
+        var list = new List<string>();
+        try
+        {
+            if (Directory.Exists(Root))
+                foreach (var d in Directory.EnumerateDirectories(Root))
+                    if (File.Exists(Path.Combine(d, "imported.txt"))) list.Add(Path.GetFileName(d));
+        }
+        catch { /* none */ }
+        list.Sort(StringComparer.Ordinal);
+        return list;
+    }
+
+    public static string[] VersionsOf(string scope)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Root, scope, "manifest.json")));
+            return [.. doc.RootElement.GetProperty("versions").EnumerateArray().Select(v => v.GetString() ?? "")];
+        }
+        catch { return []; }
+    }
+
+    /// <summary>Reads the sizes of the picture (tile size, number of tiles, resolutions) from the manifest the extractor wrote.</summary>
+    public static void Use(string scope)
+    {
+        Scope = scope;
+        Bounds = null;
+        _cached = null;
+        Loaded.Clear();
+        Loading.Clear();
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Dir, "manifest.json")));
+            var grid = doc.RootElement.GetProperty("grid");
+            var sizes = grid.GetProperty("tileSizes").EnumerateObject().Select(p => (p.Name, Size: p.Value.GetInt32())).OrderBy(p => p.Size).ToList();
+            var present = new HashSet<string>();
+            if (grid.TryGetProperty("levels", out var lv))
+                foreach (var l in lv.EnumerateArray()) present.Add(l.GetProperty("name").GetString() ?? "");
+            var usable = sizes.Where(p => present.Count == 0 || present.Contains(p.Name)).ToList();
+            if (usable.Count == 0) usable = sizes;
+            Levels = [.. usable.Select(p => p.Name)];
+            Tile = usable[^1].Size;
+            Density = [.. usable.Select(p => p.Size / (float)Tile)];
+            var cols = grid.GetProperty("cols").GetInt32();
+            var rows = grid.GetProperty("rows").GetInt32();
+            if (doc.RootElement.TryGetProperty("bounds", out var b) && b.ValueKind == JsonValueKind.Object)
+            {
+                cols = b.GetProperty("max_col").GetInt32() + 1;
+                rows = b.GetProperty("max_row").GetInt32() + 1;
+            }
+            Cols = cols;
+            Rows = rows;
+        }
+        catch { /* the defaults (Alola) stay */ }
+    }
+
     public static async Task<MapData> LoadAsync()
     {
-        if (_cached is not null) return _cached;
-        Directory.CreateDirectory(Dir);
-        var texts = new string[Files.Length];
-        for (var i = 0; i < Files.Length; i++)
+        if (_cached is not null && _cachedScope == Scope) return _cached;
+        async Task<string> Read(string name)
         {
-            var path = Path.Combine(Dir, Names[i]);
-            try
-            {
-                if (!File.Exists(path))
-                {
-                    var bytes = await Http.GetByteArrayAsync($"{Base}/{Files[i]}");
-                    await File.WriteAllBytesAsync(path + ".part", bytes);
-                    File.Move(path + ".part", path, true);
-                }
-                texts[i] = await File.ReadAllTextAsync(path);
-            }
-            catch when (i == 3) { texts[i] = ""; } // the objects are a bonus: the map works without them
+            var path = Path.Combine(Dir, name);
+            return File.Exists(path) ? await File.ReadAllTextAsync(path) : "";
         }
+        var areasText = await Read("areas.json");
+        var coarseText = await Read("coarseAreas.json");
+        var encountersText = await Read("areaEncounters.json");
+        var floorText = await Read("floorEncounters.json");
+        var objectsText = await Read("objects.json");
+        if (areasText.Length == 0 || encountersText.Length == 0) throw new InvalidDataException("la carte n'est pas importée");
 
         var french = await FrenchNamesAsync();
         var data = new MapData();
-        using (var doc = JsonDocument.Parse(texts[0]))
+        string[] manifestVersions = VersionsOf(Scope);
+        using (var doc = JsonDocument.Parse(areasText))
         {
-            foreach (var a in doc.RootElement.EnumerateArray())
-            {
-                var type = a.TryGetProperty("type", out var t) ? t.GetString() : "";
-                var encKey = a.TryGetProperty("encounterAreaSlug", out var ek) && ek.ValueKind == JsonValueKind.String ? ek.GetString() : null;
-                // Zones that carry a table (a patch) or whole named areas; the generic "place" and "spot" shapes are left out.
-                if (!(type == "AREA" || encKey is not null)) continue;
-                if (!a.TryGetProperty("shape", out var shape) || !shape.TryGetProperty("polygons", out var polys)) continue;
-                var list = new List<SKPoint[]>();
-                foreach (var poly in polys.EnumerateArray())
-                    list.Add([.. poly.EnumerateArray().Select(p => new SKPoint(p[0].GetSingle() * Pxu, p[1].GetSingle() * Pxu))]);
-                if (list.Count == 0 || list[0].Length == 0) continue;
-                var slug = a.GetProperty("slug").GetString() ?? "";
-                var label = a.TryGetProperty("label", out var l) ? l.GetString() ?? slug : slug;
-                var location = a.TryGetProperty("locationSlug", out var ls) && ls.ValueKind == JsonValueKind.String ? ls.GetString() ?? slug : slug.Split("--")[0];
-                var name = french.GetValueOrDefault(location) ?? label;
-                var pts = list[0];
-                var area = new Area(slug, label, name, list, new SKPoint(pts.Average(p => p.X), pts.Average(p => p.Y)), location, encKey);
-                data.Areas.Add(area);
-                data._bySlug[slug] = area;
-                if (encKey is not null) data._patchLocations.Add(location);
-            }
+            var oldStyle = !doc.RootElement.EnumerateArray().Any(a => a.TryGetProperty("type", out var t) && t.GetString() == "AREA");
+            foreach (var a in doc.RootElement.EnumerateArray()) data.AddZone(a, french, oldStyle, false);
         }
-        using (var doc = JsonDocument.Parse(texts[1]))
+        // The older games only have patches: their named places (routes, cities, caves) come from the coarse table.
+        if (coarseText.Length > 0 && !data.Areas.Any(a => !a.IsPatch))
+        {
+            using var doc = JsonDocument.Parse(coarseText);
+            foreach (var a in doc.RootElement.EnumerateArray()) data.AddZone(a, french, false, true);
+        }
+        using (var doc = JsonDocument.Parse(encountersText))
         {
             foreach (var entry in doc.RootElement.EnumerateObject())
             {
@@ -152,8 +253,9 @@ public sealed class MapData
                 }
             }
         }
-        using (var doc = JsonDocument.Parse(texts[2]))
+        if (floorText.Length > 0)
         {
+            using var doc = JsonDocument.Parse(floorText);
             foreach (var entry in doc.RootElement.EnumerateObject())
             {
                 if (!data.Areas.Any(a => a.EncKey == entry.Name)) continue;
@@ -162,16 +264,68 @@ public sealed class MapData
                 data._floor[entry.Name] = list;
             }
         }
-        if (texts[3].Length > 0)
+        if (objectsText.Length > 0)
         {
             try
             {
-                using var doc = JsonDocument.Parse(texts[3]);
-                foreach (var o in doc.RootElement.GetProperty("objects").EnumerateArray()) data.Objects.Add(ReadObj(o));
+                using var doc = JsonDocument.Parse(objectsText);
+                foreach (var o in doc.RootElement.GetProperty("objects").EnumerateArray())
+                {
+                    // Objects inside buildings and caves use the plan of the interior, not the map: they wait for the interiors.
+                    if (o.TryGetProperty("interiorId", out _) || o.TryGetProperty("levelId", out _)) continue;
+                    data.Objects.Add(ReadObj(o));
+                }
             }
             catch { /* no objects */ }
         }
+        var keys = manifestVersions.Length > 0 ? manifestVersions
+            : [.. data._byLocation.Values.SelectMany(l => l).SelectMany(e => e.Versions).Distinct()];
+        data.Groups = BuildGroups(keys);
+        _cachedScope = Scope;
         return _cached = data;
+    }
+
+    private static List<VGroup> BuildGroups(string[] keys)
+    {
+        var groups = new List<VGroup>();
+        var used = new HashSet<string>();
+        foreach (var pair in Pairs)
+        {
+            var have = pair.Where(keys.Contains).ToArray();
+            if (have.Length == 0) continue;
+            foreach (var k in have) used.Add(k);
+            groups.Add(new VGroup(string.Join(" / ", have.Select(GameLabel)), have));
+        }
+        foreach (var k in keys.Where(k => !used.Contains(k))) groups.Add(new VGroup(GameLabel(k), [k]));
+        if (groups.Count == 0) groups.Add(new VGroup("", []));
+        return groups;
+    }
+
+    private void AddZone(JsonElement a, Dictionary<string, string> french, bool oldStyle, bool coarse)
+    {
+        var type = a.TryGetProperty("type", out var t) ? t.GetString() : "";
+        var encKey = a.TryGetProperty("encounterAreaSlug", out var ek) && ek.ValueKind == JsonValueKind.String ? ek.GetString() : null;
+        string[]? methods = null;
+        if (oldStyle && type == "HABITAT" && a.TryGetProperty("methods", out var mm) && mm.ValueKind == JsonValueKind.Array)
+            methods = [.. mm.EnumerateArray().Select(x => x.GetString() ?? "")];
+        // Named places, grass patches with their own table, and (older games) habitats that list the ways of meeting Pokémon there.
+        var named = coarse || (type != "HABITAT" && encKey is null);
+        if (!(named || encKey is not null || methods is not null)) return;
+        if (!a.TryGetProperty("shape", out var shape) || !shape.TryGetProperty("polygons", out var polys)) return;
+        var list = new List<SKPoint[]>();
+        foreach (var poly in polys.EnumerateArray())
+            list.Add([.. poly.EnumerateArray().Select(p => new SKPoint(p[0].GetSingle() * Pxu, p[1].GetSingle() * Pxu))]);
+        if (list.Count == 0 || list[0].Length == 0) return;
+        var slug = a.GetProperty("slug").GetString() ?? "";
+        if (_bySlug.ContainsKey(slug)) return;
+        var label = a.TryGetProperty("label", out var l) ? l.GetString() ?? slug : slug;
+        var location = a.TryGetProperty("locationSlug", out var ls) && ls.ValueKind == JsonValueKind.String ? ls.GetString() ?? slug : slug.Split("--")[0];
+        var name = french.GetValueOrDefault(location) ?? label;
+        var pts = list[0];
+        var area = new Area(slug, label, name, list, new SKPoint(pts.Average(p => p.X), pts.Average(p => p.Y)), location, encKey, methods);
+        Areas.Add(area);
+        _bySlug[slug] = area;
+        if (encKey is not null) _patchLocations.Add(location);
     }
 
     private static Obj ReadObj(JsonElement e)
@@ -206,7 +360,7 @@ public sealed class MapData
     {
         string[] Strings(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(x => x.GetString() ?? "")] : [];
         int? Number(string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? (int)Math.Round(v.GetDouble()) : null;
-        var regional = e.TryGetProperty("regionalForm", out var rf) && rf.ValueKind == JsonValueKind.String && rf.GetString() == "alola";
+        var regional = e.TryGetProperty("regionalForm", out var rf) && rf.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(rf.GetString());
         var method = e.TryGetProperty("obtainMethod", out var m) ? m.GetString() ?? "" : "";
         if (method == "Unknown") method = "Walk";
         var raw = Strings("conditionsRaw");
@@ -220,18 +374,32 @@ public sealed class MapData
             method, Number("levelMin") ?? 0, Number("levelMax") ?? 0, Number("rarity"), rates, time, callers, other, Strings("versions"));
     }
 
-    // French names of the places, from the PokeAPI database already in the app.
+    // French names of the places: the extractor's own table first, then the PokeAPI database already in the app (Alola).
     private static async Task<Dictionary<string, string>> FrenchNamesAsync()
     {
         var names = new Dictionary<string, string>();
         try
         {
-            await using var stream = await FileSystem.OpenAppPackageFileAsync("encounters/alola.json");
-            using var doc = await JsonDocument.ParseAsync(stream);
-            foreach (var l in doc.RootElement.GetProperty("locations").EnumerateArray())
-                names[l.GetProperty("id").GetString() ?? ""] = l.GetProperty("name").GetString() ?? "";
+            var path = Path.Combine(Dir, "names_fr.json");
+            if (File.Exists(path))
+            {
+                using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+                if (doc.RootElement.TryGetProperty("locations", out var locations))
+                    foreach (var p in locations.EnumerateObject()) names[p.Name] = p.Value.GetString() ?? "";
+            }
         }
         catch { /* English names stay */ }
+        if (Scope == "gen7-alola")
+        {
+            try
+            {
+                await using var stream = await FileSystem.OpenAppPackageFileAsync("encounters/alola.json");
+                using var doc = await JsonDocument.ParseAsync(stream);
+                foreach (var l in doc.RootElement.GetProperty("locations").EnumerateArray())
+                    names[l.GetProperty("id").GetString() ?? ""] = l.GetProperty("name").GetString() ?? "";
+            }
+            catch { /* English names stay */ }
+        }
         return names;
     }
 
@@ -239,12 +407,9 @@ public sealed class MapData
 
     private static readonly Dictionary<(int, int, int), SKImage?> Loaded = [];
     private static readonly HashSet<(int, int, int)> Loading = [];
-    public static int DownloadedTiles, TotalTiles;
-    public static bool Downloading;
     public static RectF? Bounds;
 
-    private static string Quality(int level) => level == 0 ? "small" : "large";
-    private static string TilePath(int level, int r, int c, string ext) => Path.Combine(Dir, "tiles", Quality(level), $"{r:000}_{c:000}.{ext}");
+    private static string TilePath(int level, int r, int c, string ext) => Path.Combine(Dir, "tiles", Levels[level], $"{r:000}_{c:000}.{ext}");
 
     /// <summary>The tile picture if it is already in memory; otherwise null and it is read from disk in the background.</summary>
     public static SKImage? Tile_(int level, int r, int c, Action changed)
@@ -253,6 +418,7 @@ public sealed class MapData
         if (Loaded.TryGetValue(key, out var bitmap)) return bitmap;
         if (Loading.Add(key))
         {
+            var scope = Scope;
             _ = Task.Run(() =>
             {
                 SKImage? decoded = null;
@@ -265,9 +431,13 @@ public sealed class MapData
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
                     Loading.Remove(key);
+                    if (scope != Scope) return;
                     if (decoded is not null || exists)
                     {
-                        if (level == 1 && Loaded.Count(k => k.Key.Item1 == 1) > 90) { foreach (var k in Loaded.Keys.Where(k => k.Item1 == 1).Take(30).ToList()) Loaded.Remove(k); }
+                        // Keep about 100 MB of the biggest pictures in memory.
+                        var top = Levels.Length - 1;
+                        var most = Math.Max(12, 100_000_000 / Math.Max(1, Tile * Tile * 4));
+                        if (level == top && Loaded.Count(k => k.Key.Item1 == top) > most) { foreach (var k in Loaded.Keys.Where(k => k.Item1 == top).Take(most / 3).ToList()) Loaded.Remove(k); }
                         Loaded[key] = decoded;
                         changed();
                     }
@@ -277,17 +447,15 @@ public sealed class MapData
         return null;
     }
 
-    /// <summary>True once the map was imported from the person's own extraction zip: nothing is ever downloaded then.</summary>
-    public static bool Installed => File.Exists(Path.Combine(Dir, "imported.txt"));
-
     private static readonly Dictionary<string, string> ImportNames = new()
     {
-        ["data/areas.json"] = "areas3.json", ["data/areaEncounters.json"] = "encounters.json",
-        ["data/floorEncounters.json"] = "floor.json", ["data/objects.json"] = "objects.json", ["names_fr.json"] = "names_fr.json",
+        ["data/areas.json"] = "areas.json", ["data/coarseAreas.json"] = "coarseAreas.json", ["data/areaEncounters.json"] = "areaEncounters.json",
+        ["data/floorEncounters.json"] = "floorEncounters.json", ["data/objects.json"] = "objects.json", ["names_fr.json"] = "names_fr.json",
+        ["manifest.json"] = "manifest.json",
     };
 
-    /// <summary>Reads the zip made by the extractor (pick it from the phone) and keeps everything in the app's own folder.</summary>
-    public static async Task<int> ImportAsync()
+    /// <summary>Reads a zip made by the extractor (pick it from the phone) and keeps everything in the app's own folder. Returns the map's code.</summary>
+    public static async Task<string?> ImportAsync(Action<string>? progress = null)
     {
         var zipType = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
         {
@@ -296,17 +464,24 @@ public sealed class MapData
             [DevicePlatform.iOS] = ["public.zip-archive"],
             [DevicePlatform.MacCatalyst] = ["public.zip-archive"],
         });
-        var file = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Choisis le zip d'Alola", FileTypes = zipType });
-        if (file is null) return 0;
+        var file = await FilePicker.Default.PickAsync(new PickOptions { PickerTitle = "Choisis le zip d'une carte", FileTypes = zipType });
+        if (file is null) return null;
         await using var stream = await file.OpenReadAsync();
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
         var names = zip.Entries.Select(e => (Entry: e, Name: e.FullName.Replace('\\', '/'))).ToList();
         var rootName = names.Select(n => n.Name).FirstOrDefault(n => n.EndsWith("manifest.json", StringComparison.Ordinal));
         if (rootName is null || !names.Any(n => n.Name.EndsWith("data/areas.json", StringComparison.Ordinal))) throw new InvalidDataException("Ce zip ne contient pas une carte extraite.");
         var prefix = rootName[..^"manifest.json".Length];
+        string scope;
+        using (var reader = new StreamReader(names.First(n => n.Name == rootName).Entry.Open()))
+        using (var doc = JsonDocument.Parse(await reader.ReadToEndAsync())) scope = doc.RootElement.GetProperty("scope").GetString() ?? "";
+        if (!Regex.IsMatch(scope, @"^[a-z0-9\-]+$")) throw new InvalidDataException("Zip sans nom de carte.");
+        Scope = scope;
         Directory.CreateDirectory(Dir);
-        var tile = new Regex(@"^tiles/(small|large)/(\d{3}_\d{3}\.(?:webp|png))$");
-        var picture = new Regex(@"^(sprites|icons/items)/([\w\-]+\.(?:png|webp))$");
+        var tile = new Regex(@"^tiles/([a-z]+)/(\d{3}_\d{3}\.(?:webp|png))$");
+        var picture = new Regex(@"^(sprites|icons/items|icons/items_site)/([\w\-]+\.(?:png|webp))$");
+        var extra = new Regex(@"^data/extra/([\w\.\-]+\.json)$");
+        var interior = new Regex(@"^interiors/([\w\-/\.]+\.(?:png|webp))$");
         var count = 0;
         foreach (var (entry, full) in names)
         {
@@ -316,81 +491,35 @@ public sealed class MapData
             if (ImportNames.TryGetValue(rel, out var fixedName)) target = Path.Combine(Dir, fixedName);
             else if (tile.Match(rel) is { Success: true } t) target = Path.Combine(Dir, "tiles", t.Groups[1].Value, t.Groups[2].Value);
             else if (picture.Match(rel) is { Success: true } pm) target = Path.Combine(Dir, pm.Groups[1].Value.Replace('/', Path.DirectorySeparatorChar), pm.Groups[2].Value);
+            else if (extra.Match(rel) is { Success: true } xm) target = Path.Combine(Dir, "extra", xm.Groups[1].Value);
+            else if (interior.Match(rel) is { Success: true } im && !im.Groups[1].Value.Contains("..", StringComparison.Ordinal))
+                target = Path.Combine(Dir, "interiors", im.Groups[1].Value.Replace('/', Path.DirectorySeparatorChar));
             if (target is null) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             await using (var source = entry.Open())
             await using (var output = File.Create(target)) await source.CopyToAsync(output);
             count++;
+            if (count % 200 == 0) progress?.Invoke($"{count} fichiers…");
         }
+        Use(scope);
         // The cells that have no picture (open sea) are marked so that nothing ever looks for them.
-        foreach (var level in new[] { 0, 1 })
+        for (var level = 0; level < Levels.Length; level++)
+        {
+            Directory.CreateDirectory(Path.Combine(Dir, "tiles", Levels[level]));
             for (var r = 0; r < Rows; r++)
                 for (var c = 0; c < Cols; c++)
                     if (!new[] { "webp", "png", "none" }.Any(e => File.Exists(TilePath(level, r, c, e)))) await File.WriteAllBytesAsync(TilePath(level, r, c, "none"), []);
+        }
         await File.WriteAllTextAsync(Path.Combine(Dir, "imported.txt"), DateTime.UtcNow.ToString("O"));
         _cached = null;
-        return count;
-    }
-
-    public static async Task DownloadTilesAsync(Action changed)
-    {
-        if (Downloading) return;
-        Downloading = true;
-        try
-        {
-            TotalTiles = Cols * Rows * 2;
-            DownloadedTiles = 0;
-            var gate = new SemaphoreSlim(8);
-            foreach (var level in new[] { 0, 1 })
-            {
-                Directory.CreateDirectory(Path.Combine(Dir, "tiles", Quality(level)));
-                var tasks = new List<Task>();
-                for (var r = 0; r < Rows; r++)
-                    for (var c = 0; c < Cols; c++)
-                    {
-                        var (lv, rr, cc) = (level, r, c);
-                        tasks.Add(Task.Run(async () =>
-                        {
-                            await gate.WaitAsync();
-                            try { await FetchTileAsync(lv, rr, cc); }
-                            catch { /* offline: tried again next time */ }
-                            finally
-                            {
-                                gate.Release();
-                                if (Interlocked.Increment(ref DownloadedTiles) % 12 == 0) MainThread.BeginInvokeOnMainThread(() => { RefreshBounds(); changed(); });
-                            }
-                        }));
-                    }
-                await Task.WhenAll(tasks);
-            }
-        }
-        finally
-        {
-            Downloading = false;
-            MainThread.BeginInvokeOnMainThread(() => { RefreshBounds(); changed(); });
-        }
-    }
-
-    private static async Task FetchTileAsync(int level, int r, int c)
-    {
-        if (new[] { "webp", "png", "none" }.Any(e => File.Exists(TilePath(level, r, c, e)))) return;
-        var q = Quality(level);
-        foreach (var ext in new[] { "webp", "png" })
-        {
-            using var response = await Http.GetAsync($"{Base}/maps/gen7-alola/tiles/{q}/gen7_alola_{q}_{r:000}_{c:000}.{ext}");
-            if (!response.IsSuccessStatusCode) continue;
-            var bytes = await response.Content.ReadAsByteArrayAsync();
-            await File.WriteAllBytesAsync(TilePath(level, r, c, ext), bytes);
-            return;
-        }
-        await File.WriteAllBytesAsync(TilePath(level, r, c, "none"), []);
+        return scope;
     }
 
     /// <summary>The part of the world that has tiles: the camera never goes outside it.</summary>
     public static void RefreshBounds()
     {
         int minR = int.MaxValue, minC = int.MaxValue, maxR = -1, maxC = -1;
-        var folder = Path.Combine(Dir, "tiles", "small");
+        var folder = Path.Combine(Dir, "tiles", Levels[0]);
         if (!Directory.Exists(folder)) return;
         foreach (var file in Directory.EnumerateFiles(folder))
         {
@@ -412,7 +541,7 @@ public sealed class MapsView : SKCanvasView
 
     private sealed class Table { public string Slug = ""; public float X, Y = float.NaN, Scale = float.NaN; public int Offset; public SKRect Rect; }
     private sealed record Hotspot(SKRect Rect, Action Action, bool Map = false);
-    private sealed record Line(int Species, int Form, int Min, int Max, int? Any, int? Day, int? Night, string Cond, List<(int Species, int Form)> Intr);
+    private sealed record Line(int Species, int Form, int Min, int Max, int? Any, int? Day, int? Night, string Cond, List<(int Species, int Form)> Intr, string[] Ver);
     private sealed record Group(string Method, int Min, int Max, bool HasTime, List<Line> Lines);
 
     private readonly ISpriteService _sprites;
@@ -420,6 +549,8 @@ public sealed class MapsView : SKCanvasView
     private MapData? _data;
     private string? _error;
     private int _version;
+    private readonly string? _versionKey;
+    private bool _rotateFree;
     private int _species, _form;
     private bool _search;
     private float _scroll;
@@ -428,7 +559,6 @@ public sealed class MapsView : SKCanvasView
     private const float MaxZoom = 5f;
     private float _camX, _camY, _zoom, _rotation;
     private bool _zoomedIn, _menu, _calibrate, _started, _straightening;
-    private long _compassUntil;
     private float _dx, _dy;
     private readonly List<Table> _tables = [];
     private readonly List<Hotspot> _hot = [];
@@ -454,8 +584,8 @@ public sealed class MapsView : SKCanvasView
         _sprites = sprites;
         _species = species;
         _fromDex = fromDex;
-        _version = version switch { "moon" => 1, "ultra-sun" => 2, "ultra-moon" => 3, _ => 0 };
-        try { _dx = Preferences.Default.Get("maps_dx", 0f); _dy = Preferences.Default.Get("maps_dy", 0f); _layers = Preferences.Default.Get("maps_layers", _layers); } catch { /* defaults */ }
+        _versionKey = version;
+        try { _layers = Preferences.Default.Get("maps_layers", _layers); } catch { /* defaults */ }
         _ = RotomFont.WarmAsync().ContinueWith(_ => Redraw());
         EnableTouchEvents = true;
         PaintSurface += OnPaint;
@@ -469,36 +599,86 @@ public sealed class MapsView : SKCanvasView
     {
         try
         {
-            if (!MapData.Installed)
+            var scopes = MapData.InstalledScopes();
+            if (scopes.Count == 0)
             {
                 await Task.Yield();
                 await OfferImportAsync();
+                scopes = MapData.InstalledScopes();
             }
-            _data = await MapData.LoadAsync();
-            if (_species > 0 && _form == 0 && !Available().Contains((_species, 0)) && Available().Contains((_species, 1))) _form = 1;
-            MapData.RefreshBounds();
-            _started = false;
-            Redraw();
-            if (!MapData.Installed) _ = MapData.DownloadTilesAsync(Redraw);
+            if (scopes.Count == 0) { _error = "Aucune carte importée : ouvre le menu « ? » pour importer un zip."; Redraw(); return; }
+            var scope = await ChooseScopeAsync(scopes);
+            await OpenScopeAsync(scope);
         }
         catch (Exception ex)
         {
-            _error = "Carte indisponible : il faut internet la première fois pour la télécharger.";
-            if (Tell is { } tell) await tell("Carte", "Impossible de charger la carte (" + ex.Message + ").");
+            _error = "Carte indisponible : " + ex.Message;
             Redraw();
         }
     }
 
-    // First launch: the map can come from the person's own zip (kept forever, works offline) or from the site.
+    // The map that holds the game asked for; otherwise the last one opened; otherwise the person picks.
+    private async Task<string> ChooseScopeAsync(List<string> scopes)
+    {
+        if (_versionKey is not null)
+            foreach (var sc in scopes) if (MapData.VersionsOf(sc).Contains(_versionKey)) return sc;
+        string last = "";
+        try { last = Preferences.Default.Get("maps_scope", ""); } catch { /* none */ }
+        if (scopes.Count == 1) return scopes[0];
+        if (_versionKey is null && scopes.Contains(last)) return last;
+        if (Choose is not null)
+        {
+            var labels = scopes.Select(MapData.RegionLabel).ToArray();
+            var pick = await Choose("Quelle carte ?", labels);
+            var i = pick is null ? -1 : Array.IndexOf(labels, pick);
+            if (i >= 0) return scopes[i];
+        }
+        return scopes.Contains(last) ? last : scopes[0];
+    }
+
+    private async Task OpenScopeAsync(string scope)
+    {
+        MapData.Use(scope);
+        try { Preferences.Default.Set("maps_scope", scope); } catch { /* not kept */ }
+        _data = null;
+        _rows.Clear(); _spots.Clear(); _paths.Clear(); _tables.Clear();
+        _avail = null; _focusSlug = null;
+        _dx = _dy = 0f;
+        try
+        {
+            var suffix = scope == "gen7-alola" ? "" : "_" + scope;
+            _dx = Preferences.Default.Get("maps_dx" + suffix, 0f);
+            _dy = Preferences.Default.Get("maps_dy" + suffix, 0f);
+        }
+        catch { /* defaults */ }
+        _data = await MapData.LoadAsync();
+        _version = _data.GroupOf(_versionKey);
+        if (_species > 0 && _form == 0 && !Available().Contains((_species, 0)) && Available().Contains((_species, 1))) _form = 1;
+        MapData.RefreshBounds();
+        _started = false;
+        Redraw();
+    }
+
+    // The maps come from the person's own zips (kept forever, work offline).
     private async Task OfferImportAsync()
     {
         if (Choose is null || Tell is null) return;
-        var pick = await Choose("Carte hors ligne", ["Importer mon zip d'extraction", "Télécharger depuis le site"]);
-        if (pick is null || !pick.StartsWith("Importer", StringComparison.Ordinal)) return;
+        var pick = await Choose("Cartes hors ligne", ["Importer un zip d'extraction"]);
+        if (pick is null) return;
+        await ImportMapAsync();
+    }
+
+    private async Task ImportMapAsync()
+    {
+        if (Tell is null) return;
         try
         {
-            var count = await MapData.ImportAsync();
-            if (count > 0) await Tell("Carte", $"{count} fichiers importés. La carte marche maintenant sans internet.");
+            var scope = await MapData.ImportAsync();
+            if (scope is not null)
+            {
+                await Tell("Carte", MapData.RegionLabel(scope) + " importée. Elle marche maintenant sans internet.");
+                if (_data is not null) await OpenScopeAsync(scope);
+            }
         }
         catch (Exception ex)
         {
@@ -662,7 +842,12 @@ public sealed class MapsView : SKCanvasView
         canvas.RotateDegrees(_rotation);
         canvas.Scale(_zoom);
         canvas.Translate(-_camX, -_camY);
-        var level = _zoom >= 0.5f ? 1 : 0;
+        // The smallest picture that still has a pixel for every screen pixel; the pixels stay sharp when they are enlarged.
+        var top = MapData.Levels.Length - 1;
+        var level = top;
+        for (var i = 0; i < MapData.Levels.Length; i++)
+            if (MapData.Density[i] >= _zoom * 0.95f) { level = i; break; }
+        var enlarged = _zoom > MapData.Density[level] * 1.02f;
         float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
         foreach (var (cx, cy) in new[] { (0f, 0f), (w, 0f), (0f, h), (w, h) })
         {
@@ -671,11 +856,12 @@ public sealed class MapsView : SKCanvasView
         }
         int c0 = Math.Max(0, (int)(minX / MapData.Tile)), c1 = Math.Min(MapData.Cols - 1, (int)(maxX / MapData.Tile));
         int r0 = Math.Max(0, (int)(minY / MapData.Tile)), r1 = Math.Min(MapData.Rows - 1, (int)(maxY / MapData.Tile));
-        var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
+        var sampling = enlarged ? new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None) : new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
         for (var r = r0; r <= r1; r++)
             for (var c = c0; c <= c1; c++)
             {
-                var tile = MapData.Tile_(level, r, c, Redraw) ?? (level == 1 ? MapData.Tile_(0, r, c, Redraw) : null);
+                SKImage? tile = null;
+                for (var l = level; l >= 0 && tile is null; l--) tile = MapData.Tile_(l, r, c, Redraw);
                 if (tile is not null) canvas.DrawImage(tile, new SKRect(c * MapData.Tile - 0.4f, r * MapData.Tile - 0.4f, (c + 1) * MapData.Tile + 0.4f, (r + 1) * MapData.Tile + 0.4f), sampling);
             }
 
@@ -695,7 +881,7 @@ public sealed class MapsView : SKCanvasView
             PathEffect = SKPathEffect.CreateDash([34f, 20f], 0),
         };
         var view = new SKRect(minX - _dx, minY - _dy, maxX - _dx, maxY - _dy);
-        foreach (var area in _data.Areas.Where(a => a.EncKey is null))
+        foreach (var area in _data.Areas.Where(a => !a.IsPatch))
         {
             var path = PathOf(area);
             path.GetBounds(out var bounds);
@@ -706,7 +892,7 @@ public sealed class MapsView : SKCanvasView
         if (_species > 0)
         {
             using var mark = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.4f * px, Color = new SKColor(255, 255, 255, 230) };
-            foreach (var area in markers.Where(a => a.EncKey is not null && !open.Contains(a.Slug))) canvas.DrawPath(PathOf(area), mark);
+            foreach (var area in markers.Where(a => a.IsPatch && !open.Contains(a.Slug))) canvas.DrawPath(PathOf(area), mark);
         }
         foreach (var area in markers.Where(a => open.Contains(a.Slug)))
         {
@@ -721,19 +907,7 @@ public sealed class MapsView : SKCanvasView
         DrawObjects(canvas, w, h);
         foreach (var table in _tables) DrawTable(canvas, table, w, h);
         DrawInterface(canvas, w, h, markers);
-        DrawStatus(canvas, w, h);
         if (_calibrate) DrawCalibration(canvas, w, h);
-    }
-
-    private void DrawStatus(SKCanvas canvas, float w, float h)
-    {
-        if (!MapData.Downloading || MapData.TotalTiles == 0) return;
-        var u = _density * (float)Width / 1080f;
-        var percent = Math.Min(100, MapData.DownloadedTiles * 100 / MapData.TotalTiles);
-        using var back = new SKPaint { Color = new SKColor(0, 0, 0, 130), IsAntialias = true };
-        var box = new SKRect(w / 2f - 300 * u, 150 * u, w / 2f + 300 * u, 210 * u);
-        canvas.DrawRoundRect(box, 28 * u, 28 * u, back);
-        canvas.DrawText($"Téléchargement de la carte… {percent} %", box.MidX, box.MidY + 11 * u, SKTextAlign.Center, Font(32 * u), Paint(SKColors.White, 0));
     }
 
     private void DrawCalibration(SKCanvas canvas, float w, float h)
@@ -760,7 +934,7 @@ public sealed class MapsView : SKCanvasView
         Pad("OK", 680, 1860, () =>
         {
             _calibrate = false;
-            try { Preferences.Default.Set("maps_dx", _dx); Preferences.Default.Set("maps_dy", _dy); } catch { /* not kept */ }
+            try { var suffix = MapData.Scope == "gen7-alola" ? "" : "_" + MapData.Scope; Preferences.Default.Set("maps_dx" + suffix, _dx); Preferences.Default.Set("maps_dy" + suffix, _dy); } catch { /* not kept */ }
             Redraw();
         });
     }
@@ -836,8 +1010,8 @@ public sealed class MapsView : SKCanvasView
 
     private bool Visible(MapData.Obj o)
     {
-        var key = MapData.VersionKeys[_version];
-        if (!o.Versions.Contains(key)) return false;
+        var keys = _data!.Groups[_version].Keys;
+        if (o.Versions.Length > 0 && !o.Versions.Any(keys.Contains)) return false;
         return o.Kind switch
         {
             "trainer" => (_layers & LayerTrainers) != 0,
@@ -955,7 +1129,7 @@ public sealed class MapsView : SKCanvasView
     {
         if (Tell is null) return;
         var parts = new List<string> { Describe(o) };
-        parts.AddRange(o.Also.Where(a => a.Versions.Contains(MapData.VersionKeys[_version])).Select(Describe));
+        parts.AddRange(o.Also.Where(a => a.Versions.Length == 0 || a.Versions.Any(_data!.Groups[_version].Keys.Contains)).Select(Describe));
         await Tell(o.Kind == "trainer" ? "Dresseur" : "Carte", string.Join("\n\n", parts));
     }
 
@@ -1012,7 +1186,7 @@ public sealed class MapsView : SKCanvasView
                 var called = sos.Where(c => c.Callers.Contains(slugOfMon) && c.Min == byMethod.Key.Min && c.Max == byMethod.Key.Max).ToList();
                 foreach (var c in called) used.Add(c);
                 lines.Add(new Line(mon.Key.Species, mon.Key.Form, byMethod.Key.Min, byMethod.Key.Max, any, day, night, mon.Key.Item3,
-                    [.. called.Select(c => (c.Species, c.Form)).Distinct()]));
+                    [.. called.Select(c => (c.Species, c.Form)).Distinct()], [.. mon.SelectMany(e => e.Versions).Distinct()]));
             }
             var ordered = lines.OrderByDescending(l => (l.Any ?? 0) + (l.Day ?? 0) + (l.Night ?? 0)).ThenBy(l => l.Species).ToList();
             groups.Add(new Group(byMethod.Key.Method, byMethod.Key.Min, byMethod.Key.Max, ordered.Any(l => l.Day is not null || l.Night is not null), ordered));
@@ -1021,7 +1195,7 @@ public sealed class MapsView : SKCanvasView
         foreach (var byLevel in sos.Where(c => !used.Contains(c)).GroupBy(e => (e.Min, e.Max)).OrderBy(g => g.Key.Min))
         {
             var lines = byLevel.GroupBy(e => (e.Species, e.Form, Other(e)))
-                .Select(g => new Line(g.Key.Species, g.Key.Form, byLevel.Key.Min, byLevel.Key.Max, g.Sum(e => e.Rate ?? 0) is var total && total > 0 ? total : null, null, null, g.Key.Item3, []))
+                .Select(g => new Line(g.Key.Species, g.Key.Form, byLevel.Key.Min, byLevel.Key.Max, g.Sum(e => e.Rate ?? 0) is var total && total > 0 ? total : null, null, null, g.Key.Item3, [], [.. g.SelectMany(e => e.Versions).Distinct()]))
                 .OrderBy(l => l.Species).ToList();
             groups.Add(new Group("SOS Encounter", byLevel.Key.Min, byLevel.Key.Max, false, lines));
         }
@@ -1123,6 +1297,14 @@ public sealed class MapsView : SKCanvasView
                     else canvas.DrawBitmap(bitmap, new SKRect(rowRect.Left + 89 * s, y + 9 * s, rowRect.Left + 144 * s, y + 64 * s), null);
                     canvas.DrawText($"{species:0000}", rowRect.Left + 17 * s, y + 45 * s, SKTextAlign.Left, Font(25 * s, true), soft);
                     canvas.DrawText(SpeciesName(species), rowRect.Left + 151 * s, y + 45 * s, SKTextAlign.Left, Font(25 * s, true), ink);
+                    // A Pokémon that only some of the games of this map have wears their logo.
+                    var shared = _data!.Groups[_version].Keys;
+                    if (line.Ver.Length > 0 && line.Ver.Length < shared.Length)
+                        for (var k = 0; k < line.Ver.Length; k++)
+                        {
+                            var logo = new SKRect(rowRect.Right - (44 + k * 40) * s, y + 4 * s, rowRect.Right - (4 + k * 40) * s, y + 44 * s);
+                            Asset(canvas, MapData.StampOf(line.Ver[k]), logo);
+                        }
                     var levelRect = new SKRect(colLevel.Left, y, colLevel.Right, y + rowPx);
                     Cell(levelRect, cell);
                     canvas.DrawText(line.Min == line.Max ? $"{line.Min}" : $"{line.Min}-{line.Max}", levelRect.MidX, y + 45 * s, SKTextAlign.Center, Font(25 * s, true), ink);
@@ -1218,25 +1400,25 @@ public sealed class MapsView : SKCanvasView
             using var glass = new SKPaint { Color = new SKColor(30, 60, 90, 150), IsAntialias = true };
             canvas.DrawRoundRect(bar, 50 * u, 50 * u, glass);
         }
-        var stampName = _version switch { 0 => "soleil", 1 => "lune", 2 => "ultra_soleil", _ => "ultra_lune" };
-        Asset(canvas, "rotomphone/pokedex/stamp_" + stampName, R(61, 42, 64, 64, false));
-        canvas.DrawText(_data!.VersionNames[_version], bar.Left + 440 * u, bar.Top + 71 * u, SKTextAlign.Center, Font(39 * u, true), whiteText);
+        var current = _data!.Groups[_version];
+        for (var k = 0; k < Math.Min(current.Keys.Length, 2); k++)
+            Asset(canvas, MapData.StampOf(current.Keys[k]), R(61 + k * 58, 42, 64, 64, false));
+        canvas.DrawText(current.Name, bar.Left + (current.Keys.Length > 1 ? 450 : 400) * u, bar.Top + 71 * u, SKTextAlign.Center, Font(Math.Min(39f, 520f / Math.Max(10, current.Name.Length) * 1.9f) * u, true), whiteText);
         _hot.Add(new Hotspot(bar, () => { _menu = true; InvalidateSurface(); }));
-        _hot.Add(new Hotspot(R(640, 24, 116, 108, false), () => SetVersion(_version ^ 1)));
 
-        // Compass, top right: only there while the map is turned (and 4 seconds after it is put back straight).
-        var now = Environment.TickCount64;
-        var turned = MathF.Abs(_rotation) > 0.5f;
-        float alpha = turned ? 1f : Math.Clamp((_compassUntil - now) / 500f, 0f, 1f);
-        if (alpha > 0f)
+        // Compass, top right: the map is locked facing north; a tap frees it for turning, a second tap puts it straight and locks it again.
         {
             var compass = At("boussole", 983, 30, false);
-            using var fade = new SKPaint { Color = new SKColor(255, 255, 255, (byte)(alpha * 255)) };
-            canvas.SaveLayer(fade);
+            canvas.Save();
             canvas.RotateDegrees(_rotation, compass.MidX, compass.MidY);
             Asset(canvas, "boussole", compass);
             canvas.Restore();
-            _hot.Add(new Hotspot(new SKRect(compass.Left - 30 * u, compass.Top - 10 * u, compass.Right + 30 * u, compass.Bottom + 30 * u), StraightenMap));
+            if (_rotateFree)
+            {
+                using var ring = new SKPaint { Color = SKColor.Parse("#F8B91C"), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5 * u };
+                canvas.DrawCircle(compass.MidX, compass.MidY, compass.Width * 0.58f, ring);
+            }
+            _hot.Add(new Hotspot(new SKRect(compass.Left - 30 * u, compass.Top - 10 * u, compass.Right + 30 * u, compass.Bottom + 30 * u), CompassTap));
         }
 
         // Not in this game.
@@ -1291,7 +1473,7 @@ public sealed class MapsView : SKCanvasView
         if (_search) DrawSearch(canvas, w, h, u);
     }
 
-    // The list of games: one pill per pair (Soleil/Lune, Ultra-Soleil/Ultra-Lune), the Rotom button closes it.
+    // The list of games of this map: one pill per group of games that share a map (Soleil / Lune, Ultra-Soleil / Ultra-Lune...).
     private void DrawMenu(SKCanvas canvas, float w, float h, float u, Func<float, float> bot)
     {
         using var dim = new SKPaint { Color = new SKColor(0, 20, 40, 110) };
@@ -1300,9 +1482,8 @@ public sealed class MapsView : SKCanvasView
         var panel = new SKRect(92 * u, bot(113), 988 * u, bot(2441));
         Asset(canvas, "menu_jeu", panel);
         _hot.Add(new Hotspot(panel, () => { }));
-        string[][] pairs = [["soleil", "lune"], ["ultra_soleil", "ultra_lune"]];
-        var names = new[] { "Soleil / Lune", "Ultra-Soleil / Ultra-Lune" };
-        for (var i = 0; i < 2; i++)
+        var groups = _data!.Groups;
+        for (var i = 0; i < groups.Count && i < 8; i++)
         {
             var pill = new SKRect(165 * u, panel.Top + (100 + i * 150) * u, 914 * u, panel.Top + (228 + i * 150) * u);
             if (!Asset(canvas, "pillule", pill))
@@ -1310,15 +1491,16 @@ public sealed class MapsView : SKCanvasView
                 using var back = new SKPaint { Color = new SKColor(255, 255, 255, 90), IsAntialias = true };
                 canvas.DrawRoundRect(pill, 40 * u, 40 * u, back);
             }
-            if (_version / 2 == i)
+            if (_version == i)
             {
                 using var rim = new SKPaint { Color = SKColors.White, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 5 * u };
                 canvas.DrawRoundRect(pill, 40 * u, 40 * u, rim);
             }
-            Asset(canvas, "rotomphone/pokedex/stamp_" + pairs[i][0], new SKRect(pill.Left + 30 * u, pill.MidY - 32 * u, pill.Left + 94 * u, pill.MidY + 32 * u));
-            Asset(canvas, "rotomphone/pokedex/stamp_" + pairs[i][1], new SKRect(pill.Left + 102 * u, pill.MidY - 32 * u, pill.Left + 166 * u, pill.MidY + 32 * u));
-            canvas.DrawText(names[i], pill.Left + 190 * u, pill.MidY + 14 * u, SKTextAlign.Left, Font(42 * u, true), Paint(SKColors.White, 0));
-            var index = i * 2 + (_version & 1);
+            var keys = groups[i].Keys;
+            for (var k = 0; k < Math.Min(keys.Length, 2); k++)
+                Asset(canvas, MapData.StampOf(keys[k]), new SKRect(pill.Left + (30 + k * 72) * u, pill.MidY - 32 * u, pill.Left + (94 + k * 72) * u, pill.MidY + 32 * u));
+            canvas.DrawText(groups[i].Name, pill.Left + 190 * u, pill.MidY + 14 * u, SKTextAlign.Left, Font(Math.Min(42f, 640f / Math.Max(10, groups[i].Name.Length) * 1.9f) * u, true), Paint(SKColors.White, 0));
+            var index = i;
             _hot.Add(new Hotspot(pill, () => { _menu = false; SetVersion(index); }));
         }
         var exit = new SKRect(470 * u, bot(2256), 610 * u, bot(2413));
@@ -1363,10 +1545,19 @@ public sealed class MapsView : SKCanvasView
     private async Task HelpAsync()
     {
         if (Choose is null) return;
-        var picked = await Choose("Légende", ["Comment ça marche", "Décaler les zones"]);
+        var picked = await Choose("Légende", ["Comment ça marche", "Changer de carte", "Importer une carte (zip)", "Décaler les zones"]);
         if (picked == "Décaler les zones") { _calibrate = true; Redraw(); }
+        else if (picked == "Importer une carte (zip)") await ImportMapAsync();
+        else if (picked == "Changer de carte")
+        {
+            var scopes = MapData.InstalledScopes();
+            var labels = scopes.Select(MapData.RegionLabel).ToArray();
+            var pick = await Choose("Quelle carte ?", labels);
+            var i = pick is null ? -1 : Array.IndexOf(labels, pick);
+            if (i >= 0) { _species = 0; _form = 0; await OpenScopeAsync(scopes[i]); }
+        }
         else if (picked == "Comment ça marche" && Tell is not null)
-            await Tell("Légende", "Les pointillés orange entourent les lieux ; chaque touffe d'herbe montre ses Pokémon.\nVS = dresseur, boule = objet, boule dorée = objet caché ; touche une icône pour les détails (filtres dans la recherche).\nTouche une zone pour ouvrir son tableau, touche un Pokémon du tableau pour le suivre.\nGlisse un tableau pour le déplacer, pince-le pour l'agrandir ou le réduire, double appui pour le fermer.\n\nCarte et données : pokemaps.net.");
+            await Tell("Légende", "Les contours orange entourent les lieux ; chaque touffe d'herbe montre ses Pokémon.\nVS = dresseur, boule = objet, boule dorée = objet caché ; touche une icône pour les détails (filtres dans la recherche).\nTouche une zone pour ouvrir son tableau, touche un Pokémon du tableau pour le suivre.\nGlisse un tableau pour le déplacer, pince-le pour l'agrandir ou le réduire, double appui pour le fermer.\n\nCarte et données : pokemaps.net.");
     }
 
     private static readonly int[] AlolaForms = [19, 20, 26, 27, 28, 37, 38, 50, 51, 52, 53, 74, 75, 76, 88, 89, 103, 105];
@@ -1448,7 +1639,7 @@ public sealed class MapsView : SKCanvasView
 
         // The list of every Pokémon and regional form; the ones not in this game are marked.
         var list = new SKRect(panel.Left + 20 * u, chipTop + 96 * u, panel.Right - 20 * u, panel.Bottom - 24 * u);
-        var dex = Dex();
+        var dex = Dex().Where(d => d.Form == 0 || Available().Contains(d)).ToList();
         var rowH = 112f * u;
         _scroll = Math.Clamp(_scroll, Math.Min(0f, list.Height - dex.Count * rowH), 0f);
         var available = Available();
@@ -1505,7 +1696,7 @@ public sealed class MapsView : SKCanvasView
     // The patches where the Pokémon lives (or its places when the game has no patches for it).
     private static List<MapData.Area> Navigables(List<MapData.Area> markers)
     {
-        var patches = markers.Where(a => a.EncKey is not null).ToList();
+        var patches = markers.Where(a => a.IsPatch).ToList();
         return patches.Count > 0 ? patches : markers;
     }
 
@@ -1544,7 +1735,16 @@ public sealed class MapsView : SKCanvasView
         InvalidateSurface();
     }
 
-    // Turns the map back to north with a smooth movement; the compass follows, then fades 4 seconds later.
+    // First tap: the map can be turned with two fingers. Second tap: it goes back to north and is locked again.
+    private void CompassTap()
+    {
+        if (_straightening) return;
+        if (!_rotateFree) { _rotateFree = true; InvalidateSurface(); return; }
+        _rotateFree = false;
+        StraightenMap();
+    }
+
+    // Turns the map back to north with a smooth movement.
     private void StraightenMap()
     {
         if (_straightening) return;
@@ -1563,8 +1763,6 @@ public sealed class MapsView : SKCanvasView
             {
                 _rotation = 0f;
                 _straightening = false;
-                _compassUntil = Environment.TickCount64 + 4000;
-                Dispatcher.StartTimer(TimeSpan.FromMilliseconds(50), () => { InvalidateSurface(); return Environment.TickCount64 < _compassUntil; });
                 InvalidateSurface();
                 return false;
             }
@@ -1645,7 +1843,7 @@ public sealed class MapsView : SKCanvasView
                     else
                     {
                         if (oldDist > 10 && newDist > 10) _zoom *= newDist / oldDist;
-                        if (!_straightening)
+                        if (_rotateFree && !_straightening)
                         {
                             var a0 = MathF.Atan2(before.Y - other.Y, before.X - other.X);
                             var a1 = MathF.Atan2(p.Y - other.Y, p.X - other.X);
