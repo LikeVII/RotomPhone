@@ -1191,7 +1191,7 @@ public sealed class MapsView : SKCanvasView
                     using var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(SKColor.Parse("#C21BD6"), SKBlendMode.SrcIn) };
                     var o = Math.Max(2f, s * 0.035f);
                     foreach (var (ox, oy) in new[] { (-o, 0f), (o, 0f), (0f, -o), (0f, o), (-o, -o), (o, -o), (-o, o), (o, o) })
-                        canvas.DrawBitmap(bitmap, SKRect.Offset(rect, ox, oy), tint);
+                        canvas.DrawBitmap(bitmap, new SKRect(rect.Left + ox, rect.Top + oy, rect.Right + ox, rect.Bottom + oy), tint);
                 }
                 canvas.DrawBitmap(bitmap, rect, null);
                 var slug = area.Slug;
@@ -1586,7 +1586,7 @@ public sealed class MapsView : SKCanvasView
                         using var tint = new SKPaint { ColorFilter = SKColorFilter.CreateBlendMode(SKColor.Parse("#C21BD6"), SKBlendMode.SrcIn) };
                         var o = Math.Max(2f, s * 0.035f);
                         foreach (var (ox, oy) in new[] { (-o, 0f), (o, 0f), (0f, -o), (0f, o), (-o, -o), (o, -o), (-o, o), (o, o) })
-                            canvas.DrawBitmap(bitmap, SKRect.Offset(rect, ox, oy), tint);
+                            canvas.DrawBitmap(bitmap, new SKRect(rect.Left + ox, rect.Top + oy, rect.Right + ox, rect.Bottom + oy), tint);
                     }
                     canvas.DrawBitmap(bitmap, rect, null);
                 }
