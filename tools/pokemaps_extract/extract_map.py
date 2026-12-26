@@ -1295,6 +1295,70 @@ def fetch_interiors(fetcher, out, scope):
     return {"count": got, "wanted": len(rels), "base": base, "ext": ext}
 
 
+def fetch_object_sprites(fetcher, disc, out, scope):
+    """Overworld sprites of trainers and people (spriteId like 'ow/woman-2'): the site maps each id to a hashed file name."""
+    path = os.path.join(out, "data", "objects.json")
+    if not os.path.exists(path):
+        return {"count": 0}
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    ids = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            sid = o.get("spriteId")
+            if isinstance(sid, str) and sid:
+                ids.add(sid)
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(data)
+    if not ids:
+        return {"count": 0}
+    mapping = {}
+    pat = re.compile(r"""["'`]([^"'`]*?/ow/([\w\-]+)\.(?:png|webp|gif))["'`]\s*:\s*["'`]([^"'`]+?\.(?:png|webp|gif))["'`]""")
+    for src in disc.bundles.values():
+        for m in pat.finditer(src):
+            mapping["ow/" + m.group(2)] = m.group(3)
+    for sid in ids:
+        if sid in mapping:
+            continue
+        name = sid.split("/")[-1]
+        rx = re.compile(r"""(?:/assets/|["'`])(%s-[\w\-]{6,14}\.(?:png|webp|gif))""" % re.escape(name))
+        for src in disc.bundles.values():
+            m = rx.search(src)
+            if m:
+                mapping[sid] = "/assets/" + m.group(1)
+                break
+    if not mapping:
+        snippets = []
+        for src in disc.bundles.values():
+            for m in re.finditer(r"ow/[\w\-]+", src):
+                snippets.append(src[max(0, m.start() - 200): m.end() + 200])
+                if len(snippets) >= 40:
+                    break
+            if len(snippets) >= 40:
+                break
+        write_text(os.path.join(out, "hints_object_sprites.txt"), "\n\n".join(snippets))
+        todo("object sprites", "looked for ow/<name> in %d bundles" % len(disc.bundles), "see hints_object_sprites.txt")
+        return {"count": 0, "wanted": len(ids)}
+    wanted = sorted(mapping)
+    urls = []
+    for sid in wanted:
+        v = mapping[sid]
+        urls.append(urljoin(BASE + "/", v if v.startswith("/") else "/assets/" + v.rsplit("/", 1)[-1]))
+    got = 0
+    for (url, body), sid in zip(fetcher.get_many(urls), wanted):
+        if body:
+            ext = url.rsplit(".", 1)[-1]
+            write_bytes(os.path.join(out, "sprites_ow", sid.split("/")[-1] + "." + ext), body)
+            got += 1
+    print("      object sprites: %d/%d ids found, %d downloaded" % (len(mapping), len(ids), got))
+    return {"count": got, "wanted": len(ids)}
+
+
 def urlsplit_path(url):
     return urlparse(url).path
 
@@ -1718,6 +1782,7 @@ def extract(args, scope=None):
     write_json(os.path.join(out, "data", "areaEncounters.json"), data["areaEncounters"])
     write_json(os.path.join(out, "data", "floorEncounters.json"), data["floorEncounters"])
     write_json(os.path.join(out, "data", "objects.json"), data["objects"])
+    sprite_info = fetch_object_sprites(fetcher, disc, out, scope)
 
     print("[4/9] tiles")
     if args.tile_template:
@@ -1856,6 +1921,7 @@ def extract(args, scope=None):
             "tiles": sum(l["cells"] for l in levels_downloaded),
         },
         "interiors": interior_info,
+        "objectSprites": sprite_info,
         "spriteTemplate": sprite_tpl.raw if sprite_tpl else None,
         "iconTemplates": [t.raw for t in disc.icon_templates][:20],
         "itemIconRoute": icon_report["itemRoute"],
