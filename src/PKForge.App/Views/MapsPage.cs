@@ -48,10 +48,13 @@ public sealed class MapData
     public sealed record Area(string Slug, string Label, string Name, List<SKPoint[]> Polygons, SKPoint Center, string Location, string? EncKey, string[]? Methods = null)
     {
         public bool IsPatch => EncKey is not null || Methods is not null;
+        /// <summary>Grass patches are kept in the data but not shown in the games where Pokémon appear by zone (Hoenn).</summary>
+        public bool Locked => Methods is not null && LockPatches;
     }
+    public static bool LockPatches => Scope == "gen3-hoenn";
     /// <summary>Something placed on the map: a trainer, an item, a shop... Objects at the same spot are stacked in <c>Also</c>.</summary>
     public sealed record Obj(string Kind, float X, float Y, string Label, string[] Versions, string Item, string Class, List<(string Species, string Form, int Level)> Party,
-        List<(string Item, int Price, string Currency)> Sells, string[] Services, string[] Pokemon, string[] Awards, List<Obj> Also);
+        List<(string Item, int Price, string Currency)> Sells, string[] Services, string[] Pokemon, string[] Awards, List<Obj> Also, string Sprite = "", float TileX = -1, float TileY = -1);
     public sealed record Enc(int Species, int Form, string Slug, string Method, int Min, int Max, int? Rate, Dictionary<string, int> Rates, int Time, string[] Callers, string[] Conditions, string[] Versions);
     /// <summary>Games that share one map and one table (Soleil + Lune...).</summary>
     public sealed record VGroup(string Name, string[] Keys);
@@ -90,6 +93,32 @@ public sealed class MapData
     public static string RegionLabel(string scope) => Regions.GetValueOrDefault(scope, scope);
     public static string GameLabel(string key) => Games.TryGetValue(key, out var g) ? g.Label : key;
     public static string StampOf(string key) => "rotomphone/pokedex/stamp_" + (Games.TryGetValue(key, out var g) ? g.Stamp : key.Replace('-', '_'));
+
+    // Interiors (buildings, caves, floors): plans, the doors between them and the doors to the map.
+    public sealed record Placement(string InteriorId, int Row, int Col, string Asset);
+    public sealed record IntLevel(string Label, string Slug, int Rows, int Cols, List<Placement> Placements);
+    public sealed record Instance(string Id, string Label, string MapId, List<IntLevel> Levels);
+    public sealed record Side(string Kind, string InteriorId, List<SKPoint> Cells);
+    public sealed record Link(string Instance, Side A, Side B);
+    public sealed record AssetInfo(string Image, int W, int H);
+    public sealed record IntHab(string Map, string Level, string[] Methods, List<SKPoint[]> Polys);
+    public List<Instance> Instances { get; } = [];
+    public Dictionary<string, AssetInfo> InteriorAssets { get; } = [];
+    public List<Link> Links { get; } = [];
+    public List<(string Map, string Level, Obj O)> InteriorObjects { get; } = [];
+    public List<IntHab> InteriorHabs { get; } = [];
+
+    /// <summary>The links (doors) that start at this tile of the map.</summary>
+    public Link? DoorAt(float tileX, float tileY)
+    {
+        foreach (var l in Links)
+        {
+            if (l.A.Kind == "overworld" && l.A.Cells.Any(c => MathF.Abs(c.X - tileX) <= 1.01f && MathF.Abs(c.Y - tileY) <= 1.6f)) return l;
+        }
+        return null;
+    }
+
+    public IEnumerable<Area> Habitats(string location) => Areas.Where(a => a.Methods is not null && a.Location == location);
 
     public List<VGroup> Groups { get; private set; } = [];
     public List<Area> Areas { get; } = [];
@@ -272,17 +301,79 @@ public sealed class MapData
                 foreach (var o in doc.RootElement.GetProperty("objects").EnumerateArray())
                 {
                     // Objects inside buildings and caves use the plan of the interior, not the map: they wait for the interiors.
-                    if (o.TryGetProperty("interiorId", out _) || o.TryGetProperty("levelId", out _)) continue;
+                    if (o.TryGetProperty("interiorId", out var iid) && o.TryGetProperty("levelId", out var lid))
+                    {
+                        data.InteriorObjects.Add((iid.GetString() ?? "", lid.GetString() ?? "", ReadObj(o)));
+                        continue;
+                    }
                     data.Objects.Add(ReadObj(o));
                 }
             }
             catch { /* no objects */ }
         }
+        data.LoadInteriors();
         var keys = manifestVersions.Length > 0 ? manifestVersions
             : [.. data._byLocation.Values.SelectMany(l => l).SelectMany(e => e.Versions).Distinct()];
         data.Groups = BuildGroups(keys);
         _cachedScope = Scope;
         return _cached = data;
+    }
+
+    private static string? ExtraFile(string part)
+    {
+        var folder = Path.Combine(Dir, "extra");
+        return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*" + part + "*.json").FirstOrDefault() : null;
+    }
+
+    private void LoadInteriors()
+    {
+        try
+        {
+            if (ExtraFile("interiorConnections") is { } path)
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                var root = doc.RootElement;
+                foreach (var a in root.GetProperty("assets").EnumerateArray())
+                    InteriorAssets[a.GetProperty("slug").GetString() ?? ""] = new AssetInfo(a.GetProperty("image").GetString() ?? "", a.GetProperty("width").GetInt32(), a.GetProperty("height").GetInt32());
+                foreach (var i in root.GetProperty("instances").EnumerateArray())
+                {
+                    var levels = new List<IntLevel>();
+                    foreach (var l in i.GetProperty("levels").EnumerateArray())
+                    {
+                        var places = new List<Placement>();
+                        foreach (var pl in l.GetProperty("placements").EnumerateArray())
+                            places.Add(new Placement(pl.GetProperty("interiorId").GetString() ?? "", pl.GetProperty("row").GetInt32(), pl.GetProperty("col").GetInt32(), pl.TryGetProperty("assetSlug", out var asg) ? asg.GetString() ?? "" : ""));
+                        levels.Add(new IntLevel(l.TryGetProperty("label", out var lb) ? lb.GetString() ?? "" : "", l.TryGetProperty("slug", out var sl) ? sl.GetString() ?? "" : "",
+                            Math.Max(1, l.GetProperty("rows").GetInt32()), Math.Max(1, l.GetProperty("cols").GetInt32()), places));
+                    }
+                    Instances.Add(new Instance(i.GetProperty("id").GetString() ?? "", i.TryGetProperty("label", out var il) ? il.GetString() ?? "" : "",
+                        i.TryGetProperty("interiorMapId", out var im) && im.ValueKind == JsonValueKind.String ? im.GetString() ?? "" : "", levels));
+                }
+                Side ReadSide(JsonElement e)
+                {
+                    var surface = e.GetProperty("surface");
+                    var cells = new List<SKPoint>();
+                    if (e.TryGetProperty("region", out var region) && region.TryGetProperty("cells", out var cs))
+                        foreach (var c in cs.EnumerateArray()) cells.Add(new SKPoint(c[0].GetSingle(), c[1].GetSingle()));
+                    return new Side(surface.GetProperty("kind").GetString() ?? "", surface.TryGetProperty("interiorId", out var ii) ? ii.GetString() ?? "" : "", cells);
+                }
+                foreach (var c in root.GetProperty("connections").EnumerateArray())
+                    Links.Add(new Link(c.GetProperty("instanceId").GetString() ?? "", ReadSide(c.GetProperty("a")), ReadSide(c.GetProperty("b"))));
+            }
+            if (ExtraFile("interiorHabitats") is { } hp)
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(hp));
+                foreach (var h in doc.RootElement.GetProperty("habitats").EnumerateArray())
+                {
+                    var polys = new List<SKPoint[]>();
+                    foreach (var poly in h.GetProperty("polygons").EnumerateArray())
+                        polys.Add([.. poly.EnumerateArray().Select(q => new SKPoint(q[0].GetSingle(), q[1].GetSingle()))]);
+                    var methods = h.TryGetProperty("methods", out var mm) ? mm.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() : [];
+                    InteriorHabs.Add(new IntHab(h.GetProperty("interiorId").GetString() ?? "", h.GetProperty("levelId").GetString() ?? "", methods, polys));
+                }
+            }
+        }
+        catch { /* no interiors for this map */ }
     }
 
     private static List<VGroup> BuildGroups(string[] keys)
@@ -353,7 +444,9 @@ public sealed class MapData
         var also = new List<Obj>();
         if (e.TryGetProperty("alsoHere", out var ah) && ah.ValueKind == JsonValueKind.Array) foreach (var a in ah.EnumerateArray()) also.Add(ReadObj(a));
         return new Obj(Text(e, "kind"), e.GetProperty("x").GetSingle() * Pxu, e.GetProperty("y").GetSingle() * Pxu, Text(e, "label"), Strings(e, "versions"), Text(e, "itemSlug"), cls, party,
-            sells, [.. services], Strings(e, "pokemon"), [.. awards], also);
+            sells, [.. services], Strings(e, "pokemon"), [.. awards], also, Text(e, "spriteId"),
+            e.TryGetProperty("tileX", out var tx) && tx.ValueKind == JsonValueKind.Number ? tx.GetSingle() : -1f,
+            e.TryGetProperty("tileY", out var ty) && ty.ValueKind == JsonValueKind.Number ? ty.GetSingle() : -1f);
     }
 
     private static Enc ReadEnc(JsonElement e)
@@ -479,7 +572,7 @@ public sealed class MapData
         Scope = scope;
         Directory.CreateDirectory(Dir);
         var tile = new Regex(@"^tiles/([a-z]+)/(\d{3}_\d{3}\.(?:webp|png))$");
-        var picture = new Regex(@"^(sprites|icons/items|icons/items_site)/([\w\-]+\.(?:png|webp))$");
+        var picture = new Regex(@"^(sprites|sprites_ow|icons/items|icons/items_site)/([\w\-]+\.(?:png|webp|gif))$");
         var extra = new Regex(@"^data/extra/([\w\.\-]+\.json)$");
         var interior = new Regex(@"^interiors/([\w\-/\.]+\.(?:png|webp))$");
         var count = 0;
