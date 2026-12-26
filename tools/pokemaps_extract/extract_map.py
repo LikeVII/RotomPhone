@@ -71,6 +71,9 @@ UA = ("RotomPhoneMapExtractor/1.0 (offline map mirror for a non-commercial "
 PROJECT = "RotomPhone"
 
 POLITE_DELAY = 0.40
+MIRROR_DIR = None      # set by main(): every file fetched is also kept here at its original address
+OWN_HOSTS = ("pokemaps.net", "www.pokemaps.net")
+EXTRA_HOSTS = ("fonts.googleapis.com", "fonts.gstatic.com", "cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com")
 MAX_WORKERS = 8
 GRID_PROBE_CAP = 64
 PROBE_RING_STOP = 3
@@ -164,6 +167,8 @@ class Fetcher:
         host = (parts.hostname or "").lower()
         if host == "raw.githubusercontent.com" and parts.path.startswith("/PokeAPI/sprites/"):
             return      # the public PokeAPI sprite collection (item pictures)
+        if host in EXTRA_HOSTS:
+            return      # static font / library hosts the site's own pages load from
         if host not in ("pokemaps.net", "www.pokemaps.net", "pokeapi.co"):
             raise DiscoveryError("network error: refused to contact %s" % host)
 
@@ -193,9 +198,27 @@ class Fetcher:
             fh.write(data)
         os.replace(tmp, p)
 
+    def _to_mirror(self, url, data):
+        """Keep the file at its original address (hard link to the cache when possible, so no space is used twice)."""
+        if not MIRROR_DIR or not data:
+            return
+        try:
+            target = mirror_path(url)
+            if os.path.exists(target):
+                return
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            try:
+                os.link(self._path(url), target)
+            except OSError:
+                with open(target, "wb") as fh:
+                    fh.write(data)
+        except OSError:
+            pass
+
     def get(self, url, refresh=False, allow_404=True):
         hit = self.cached(url) if not refresh else None
         if hit is not None:
+            self._to_mirror(url, hit)
             return hit
         self._check_host(url)
         self._throttle()
@@ -214,6 +237,7 @@ class Fetcher:
         body = r.content
         self.stats["bytes"] += len(body)
         self._store(url, body)
+        self._to_mirror(url, body)
         return body
 
     def get_text(self, url, refresh=False, allow_404=False):
@@ -1654,6 +1678,126 @@ def write_todo(out):
 # extraction
 # --------------------------------------------------------------------------
 
+# --------------------------------------------------------------------------
+# full site mirror
+# --------------------------------------------------------------------------
+
+def mirror_path(url):
+    parts = urlparse(url)
+    host = (parts.hostname or "").lower()
+    path = parts.path or "/"
+    if path.endswith("/") or "." not in path.rsplit("/", 1)[-1]:
+        path = path.rstrip("/") + "/index.html"
+    segs = [re.sub(r'[<>:"|?*\\]', "_", x) for x in path.split("/") if x not in ("", ".", "..")]
+    if parts.query and host not in OWN_HOSTS:
+        segs[-1] += "__" + hashlib.sha1(parts.query.encode()).hexdigest()[:8]
+    if host not in OWN_HOSTS:
+        segs = ["_external", host] + segs
+    return os.path.join(MIRROR_DIR, *segs)
+
+
+_FILE_EXT = r"js|mjs|css|json|webp|png|jpe?g|gif|svg|ico|avif|woff2?|ttf|otf|eot|mp3|ogg|wav|mp4|webm|wasm|txt|xml|webmanifest|map|html|pdf"
+REF_RX = re.compile(r"""["'`(=]\s*((?:https?:)?//[^\s"'`)<>\\]+|[\w\-@%+.~/]*[\w\-@%+~/]\.(?:@EXT@)(?:\?[^\s"'`)<>\\]*)?)\s*["'`)>]""".replace("@EXT@", _FILE_EXT), re.I)
+CSS_URL_RX = re.compile(r"""url\(\s*["']?([^"')\s]+)["']?\s*\)""", re.I)
+
+
+def _allowed_host(url):
+    host = (urlparse(url).hostname or "").lower()
+    return host in OWN_HOSTS or host in EXTRA_HOSTS
+
+
+def _refs_in(url, text, kind):
+    """Addresses of other files mentioned in a file."""
+    found = set()
+    cands = [m.group(1) for m in REF_RX.finditer(text)]
+    cands += [m.group(1) for m in CSS_URL_RX.finditer(text)]
+    if kind == "html":
+        cands += re.findall(r"""(?:src|href|content|poster|data-src)\s*=\s*["']([^"']+)["']""", text, re.I)
+        for ss in re.findall(r"""srcset\s*=\s*["']([^"']+)["']""", text, re.I):
+            cands += [x.strip().split(" ")[0] for x in ss.split(",")]
+    if kind == "xml":
+        cands += re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", text)
+    for c in cands:
+        c = c.strip()
+        if not c or c.startswith(("data:", "blob:", "mailto:", "javascript:", "#")) or "${" in c or "{" in c:
+            continue
+        c = c.split("#")[0]
+        if c.startswith("//"):
+            c = "https:" + c
+        opts = [urljoin(url, c)]
+        if not c.startswith(("/", ".", "http")) and kind == "js":
+            opts.append(urljoin(BASE + "/", c))      # Vite lists chunks as "assets/x.js" relative to the site root
+        for u in opts:
+            if u.startswith("http") and _allowed_host(u):
+                found.add(u.split("?")[0] if urlparse(u).hostname in OWN_HOSTS else u)
+    return found
+
+
+def _kind_of(url):
+    last = urlparse(url).path.rsplit("/", 1)[-1].lower()
+    ext = last.rsplit(".", 1)[-1] if "." in last else ""
+    if ext in ("js", "mjs"):
+        return "js"
+    if ext == "css":
+        return "css"
+    if ext in ("json", "webmanifest", "map"):
+        return "json"
+    if ext in ("xml", "txt"):
+        return "xml"
+    if ext in ("html", "htm", ""):
+        return "html"
+    return None
+
+
+def mirror_site(fetcher, out, scopes=()):
+    """Copy the whole site: pages, every script, style, font, picture and data file reachable from it, to out/_site."""
+    global MIRROR_DIR
+    MIRROR_DIR = os.path.join(out, "_site")
+    os.makedirs(MIRROR_DIR, exist_ok=True)
+    print("[mirror] copying the whole site into %s" % MIRROR_DIR)
+    seeds = ["/", "/index.html", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/manifest.json", "/site.webmanifest",
+             "/sw.js", "/service-worker.js", "/registerSW.js", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png", "/maps", "/404.html"]
+    seeds += ["/maps/%s" % x for x in scopes]
+    queue = [BASE + x for x in seeds]
+    seen, missing = set(), []
+    files = 0
+    pending = list(dict.fromkeys(queue))
+    while pending and files < 200000:
+        batch, pending = pending[:96], pending[96:]
+        batch = [u for u in batch if u not in seen]
+        for u in batch:
+            seen.add(u)
+        if not batch:
+            continue
+        for url, body in fetcher.get_many(batch):
+            if not body:
+                missing.append(url)
+                continue
+            files += 1
+            kind = _kind_of(url)
+            if kind is None:
+                continue
+            text = body.decode("utf-8", "replace")
+            for ref in _refs_in(url, text, kind):
+                if ref not in seen:
+                    pending.append(ref)
+            if kind == "js" and urlparse(url).hostname in OWN_HOSTS:
+                pending.append(url + ".map")      # the original source code, when the site publishes it
+        if files and files % 500 < 96:
+            print("      %d files, %d still to look at" % (files, len(pending)))
+    # every Pokémon picture of the site (names are probed once, then the whole range is taken)
+    for folder in ("/sprites/pokemon/regular/", "/sprites/pokemon/shiny/", "/sprites/pokemon/icons/"):
+        if not fetcher.get(BASE + folder + "25_default.png"):
+            continue
+        urls = [BASE + folder + "%d_default.png" % i for i in range(1, 1130)]
+        got = sum(1 for _, b in fetcher.get_many(urls) if b)
+        print("      %s: %d pictures" % (folder, got))
+    report = {"files": files, "missing": len(missing), "seen": len(seen)}
+    write_json(os.path.join(MIRROR_DIR, "_mirror_report.json"), dict(report, missingSample=missing[:300]))
+    print("      mirror: %d files kept, %d addresses had nothing" % (files, len(missing)))
+    return report
+
+
 def discover(fetcher, page_url):
     disc = Discovery(fetcher, page_url)
     disc.fetch_page()
@@ -1683,6 +1827,13 @@ def extract_all(args):
     if not scopes:
         raise DiscoveryError("no map found in the site's code (no '<scope>.areas-<hash>.json' name)")
     print("%d maps found: %s\n" % (len(scopes), ", ".join(scopes)))
+    if getattr(args, "mirror", True):
+        try:
+            mirror_site(fetcher, args.out, scopes)
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:
+            print("  ! the site mirror stopped: %s" % exc)
     done, failed = [], []
     for i, scope in enumerate(scopes, 1):
         print("=" * 62)
@@ -1710,6 +1861,9 @@ def extract_all(args):
 def extract(args, scope=None):
     global OUT_DIR
     TODO.clear()
+    global MIRROR_DIR
+    if getattr(args, "mirror", True) and MIRROR_DIR is None:
+        MIRROR_DIR = os.path.join(args.out, "_site")
     page_url = args.url.rstrip("/")
     fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
     disc = Discovery(fetcher, page_url)
@@ -1966,6 +2120,7 @@ def build_parser():
     p.add_argument("--cache", default=os.path.join(app_dir(), ".cache"))
     p.add_argument("--levels", default="all", help="'all' or comma list")
     p.add_argument("--no-tiles", action="store_true")
+    p.add_argument("--no-mirror", dest="mirror", action="store_false", help="do not copy the whole site")
     p.add_argument("--no-sprites", action="store_true")
     p.add_argument("--refresh", action="store_true")
     p.add_argument("--workers", type=int, default=MAX_WORKERS)
