@@ -86,7 +86,7 @@ public sealed class MainShellPage : ContentPage
             new("menu_home_camera", "Caméra", 832f, 1919f, false, () => Navigation.PushAsync(new CameraPage(KnownMoves))),
             new("menu_home_pokewalker", "Pokéwalker", 469f, 1461f, false, () => Navigation.PushAsync(new PokewalkerPage())),
             new("menu_home_parametres", "Paramètres", 789f, 1531f, false, OpenSettingsAsync),
-            new("menu_home_carte", "Cartes", 149f, 1531f, false, () => SoonAsync("Cartes")),
+            new("menu_home_carte", "Cartes", 149f, 1531f, false, () => MapsEnabled ? Navigation.PushAsync(new MapsPage(_sprites)) : SoonAsync("Cartes")),
         ];
 
         BoxFinder.InBoxes = FindInBoxes;
@@ -803,6 +803,9 @@ public sealed class MainShellPage : ContentPage
         panel.Open();
         return Task.CompletedTask;
     }
+
+    // The maps screen is kept in the code but hidden until it is rebuilt from a full copy of the site.
+    private const bool MapsEnabled = false;
 
     private Task SoonAsync(string name) =>
         DisplayAlertAsync("Bientôt", $"« {name} » n'existe pas encore.", "OK");

@@ -13,7 +13,7 @@ public sealed class PokedexEntryPage : ContentPage
         NavigationPage.SetHasNavigationBar(this, false);
         SafeAreaEdges = SafeAreaEdges.None; // go all the way under the status bar
         BackgroundColor = Color.FromArgb("#E5435F");
-        var view = new PokedexEntryView(list, index, formSlug, startVersion) { OpenComparison = species => _ = Navigation.PushAsync(new ComparisonPage(species)), OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
+        var view = new PokedexEntryView(list, index, formSlug, startVersion) { OpenComparison = species => _ = Navigation.PushAsync(new ComparisonPage(species)), OpenLocation = (species, version) => _ = Navigation.PushAsync(new MapsPage(IPlatformApplication.Current!.Services.GetRequiredService<ISpriteService>(), species, version, true)), OpenMoves = (id, name, species) => _ = Navigation.PushAsync(new PokedexMovesPage(id, name, species, knownMoves)), Close = () => _ = Navigation.PopAsync() };
         var sheet = new Grid { IsVisible = false, SafeAreaEdges = SafeAreaEdges.None };
         view.OpenAbility = name =>
         {
@@ -130,6 +130,7 @@ public sealed class PokedexEntryView : SKCanvasView
     public Action? Close { get; set; }
 
     public Action<int, string, int>? OpenMoves { get; set; }
+    public Action<int, string?>? OpenLocation { get; set; }
 
     public Action<int>? OpenComparison { get; set; }
 
@@ -530,10 +531,9 @@ public sealed class PokedexEntryView : SKCanvasView
             canvas.DrawRoundRect(rect, 30f, 30f, glass);
             Draw(Pok + icon, new SKRect(x + 38f, 1637f, x + 38f + (icon == "icon_moves.png" ? 40f : 24f), 1673f));
             Text(title, x + 190f, 1666f, 26f, white);
-            var name = title;
             var species = entry.NameFr;
             if (icon == "icon_moves.png") Hit(rect, () => OpenMoves?.Invoke(pokemonId, species, entry.Number));
-            else Hit(rect, () => _ = Application.Current?.Windows.FirstOrDefault()?.Page?.DisplayAlertAsync("Bientôt", $"« {name} » n'existe pas encore.", "OK"));
+            else Hit(rect, () => OpenLocation?.Invoke(entry.Number, _activeVersion));
         }
 
         // Abilities: the normal ones, then the hidden one last.
