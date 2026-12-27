@@ -30,10 +30,17 @@ public sealed class OfflineSiteClient : WebViewClient
         var path = url.EncodedPath ?? "/";
         var own = OwnHosts.Contains(host);
         var file = Locate(host, own, path, own ? null : url.EncodedQuery);
+        // A picture asked as .png may only exist as .webp (and the other way round): same picture, other wrapper.
+        if (file is null && own)
+        {
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            foreach (var other in ext == ".png" ? new[] { ".webp" } : ext == ".webp" ? new[] { ".png" } : Array.Empty<string>())
+                file ??= Locate(host, true, path[..^ext.Length] + other, null);
+        }
         var spa = false;
         // Only a page the person navigates to falls back to the site's home page; a data request must get a real "not found".
         if (file is null && own && !HasExtension(path) && request!.IsForMainFrame) { file = Locate(host, true, "/", null); spa = file is not null; }
-        if (file is null) { OfflineLog.Add("404", host + path + (own || string.IsNullOrEmpty(url.EncodedQuery) ? "" : "?" + url.EncodedQuery)); return NotFound(); }
+        if (file is null) { OfflineLog.Add("404", path.Contains("/tiles/", StringComparison.Ordinal) ? "tiles " + path[..path.LastIndexOf('/')] + " " + Path.GetExtension(path) : host + path + (own || string.IsNullOrEmpty(url.EncodedQuery) ? "" : "?" + url.EncodedQuery)); return NotFound(); }
         try
         {
             var mime = spa ? "text/html" : MimeOf(host, file);
