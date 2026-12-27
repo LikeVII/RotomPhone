@@ -63,7 +63,7 @@ public static class OfflineSite
         return c;
     }
 
-    private static readonly Regex NameRx = new(@"[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)", RegexOptions.Compiled);
+    private static readonly Regex NameRx = new(@"[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{4,12}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)", RegexOptions.Compiled);
 
     private static string LocalPath(string rawPath)
     {
