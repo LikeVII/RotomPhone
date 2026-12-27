@@ -37,6 +37,8 @@ public sealed class OfflineSiteClient : WebViewClient
             foreach (var other in ext == ".png" ? new[] { ".webp" } : ext == ".webp" ? new[] { ".png" } : Array.Empty<string>())
                 file ??= Locate(host, true, path[..^ext.Length] + other, null);
         }
+        // A file the copy lacks is taken from the live site once (when there is a connection) and kept for good.
+        if (file is null && own && !request!.IsForMainFrame && HasExtension(path)) file = FillFromSite(path, url.EncodedQuery);
         var spa = false;
         // Only a page the person navigates to falls back to the site's home page; a data request must get a real "not found".
         if (file is null && own && !HasExtension(path) && request!.IsForMainFrame) { file = Locate(host, true, "/", null); spa = file is not null; }
@@ -51,6 +53,37 @@ public sealed class OfflineSiteClient : WebViewClient
         catch (Exception ex) { OfflineLog.Add("ERR", path + " " + ex.Message); return NotFound(); }
     }
 
+    private static readonly HttpClient Http = CreateHttp();
+
+    private static HttpClient CreateHttp()
+    {
+        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("RotomPhone-offline-fill/1.0 (personal use)");
+        return c;
+    }
+
+    private static string? FillFromSite(string rawPath, string? query)
+    {
+        try
+        {
+            var target = PathFor("pokemaps.net", true, rawPath, null);
+            if (target is null) return null;
+            using var response = Http.GetAsync("https://pokemaps.net" + rawPath + (string.IsNullOrEmpty(query) ? "" : "?" + query)).GetAwaiter().GetResult();
+            if (!response.IsSuccessStatusCode) return null;
+            var type = response.Content.Headers.ContentType?.MediaType ?? "";
+            if (type.StartsWith("text/html", StringComparison.OrdinalIgnoreCase)) return null; // the site's home page standing in for a missing file
+            var bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            if (bytes.Length == 0) return null;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            var temp = target + ".part";
+            System.IO.File.WriteAllBytes(temp, bytes);
+            System.IO.File.Move(temp, target, true);
+            OfflineLog.Add("NET", rawPath);
+            return target;
+        }
+        catch (Exception) { return null; }
+    }
+
     private static WebResourceResponse NotFound() =>
         new("text/plain", "utf-8", 404, "Not Found", new Dictionary<string, string>(), new MemoryStream());
 
@@ -59,6 +92,13 @@ public sealed class OfflineSiteClient : WebViewClient
     // The same naming as the extractor's mirror_path().
     private static string? Locate(string host, bool own, string rawPath, string? query)
     {
+        var full = PathFor(host, own, rawPath, query);
+        return full is not null && System.IO.File.Exists(full) ? full : null;
+    }
+
+    private static string? PathFor(string host, bool own, string rawPath, string? query)
+    {
+        string? first = null;
         foreach (var candidate in new[] { rawPath, Uri.UnescapeDataString(rawPath) }.Distinct())
         {
             var path = candidate.Length == 0 ? "/" : candidate;
@@ -72,8 +112,9 @@ public sealed class OfflineSiteClient : WebViewClient
             }
             var full = Path.Combine(new[] { OfflineSite.Root }.Concat(segs).ToArray());
             if (System.IO.File.Exists(full)) return full;
+            first ??= full;
         }
-        return null;
+        return first;
     }
 
     private static string Clean(string s)
