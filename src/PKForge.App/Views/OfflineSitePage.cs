@@ -80,7 +80,7 @@ public static class OfflineSite
             var target = LocalPath(rawPath);
             if (File.Exists(target)) return false;
             using var response = await Http.GetAsync("https://pokemaps.net" + rawPath);
-            if (!response.IsSuccessStatusCode) return false;
+            if (!response.IsSuccessStatusCode) { OfflineLog.Add("FAIL", (int)response.StatusCode + " " + rawPath); return false; }
             if (!allowHtml && (response.Content.Headers.ContentType?.MediaType ?? "").StartsWith("text/html", StringComparison.OrdinalIgnoreCase)) return false;
             var bytes = await response.Content.ReadAsByteArrayAsync();
             if (bytes.Length == 0) return false;
@@ -90,7 +90,7 @@ public static class OfflineSite
             OfflineLog.Add("PRE", rawPath);
             return true;
         }
-        catch (Exception) { return false; }
+        catch (Exception ex) { OfflineLog.Add("FAIL", ex.GetType().Name + " " + rawPath); return false; }
     }
 
     /// <summary>Walks the copy like a browser would, without the person visiting anything: opens the map pages (French and default),
@@ -122,7 +122,7 @@ public static class OfflineSite
             if (want.Count == 0) break;
             var found = 0;
             var queue = new Queue<string>(want);
-            var workers = Enumerable.Range(0, 8).Select(async _ =>
+            var workers = Enumerable.Range(0, 3).Select(async _ =>
             {
                 while (true)
                 {

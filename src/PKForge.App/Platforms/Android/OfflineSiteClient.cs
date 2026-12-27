@@ -76,7 +76,7 @@ public sealed class OfflineSiteClient : WebViewClient
             var target = PathFor("pokemaps.net", true, rawPath, null);
             if (target is null) return null;
             using var response = Http.GetAsync("https://pokemaps.net" + rawPath + (string.IsNullOrEmpty(query) ? "" : "?" + query)).GetAwaiter().GetResult();
-            if (!response.IsSuccessStatusCode) return null;
+            if (!response.IsSuccessStatusCode) { OfflineLog.Add("FAIL", (int)response.StatusCode + " " + rawPath); return null; }
             var type = response.Content.Headers.ContentType?.MediaType ?? "";
             if (!allowHtml && type.StartsWith("text/html", StringComparison.OrdinalIgnoreCase)) return null; // the site's home page standing in for a missing file
             var bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
@@ -88,7 +88,7 @@ public sealed class OfflineSiteClient : WebViewClient
             OfflineLog.Add("NET", rawPath);
             return target;
         }
-        catch (Exception) { return null; }
+        catch (Exception ex) { OfflineLog.Add("FAIL", ex.GetType().Name + " " + rawPath); return null; }
     }
 
     private static WebResourceResponse NotFound() =>
