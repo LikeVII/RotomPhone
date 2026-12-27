@@ -19,6 +19,7 @@ public sealed class OfflineSiteClient : WebViewClient
         s.AllowFileAccess = false;
         s.AllowContentAccess = false;
         view.SetWebViewClient(new OfflineSiteClient());
+        view.SetWebChromeClient(new OfflineChrome());
     }
 
     public override WebResourceResponse? ShouldInterceptRequest(global::Android.Webkit.WebView? view, IWebResourceRequest? request)
@@ -30,8 +31,9 @@ public sealed class OfflineSiteClient : WebViewClient
         var own = OwnHosts.Contains(host);
         var file = Locate(host, own, path, own ? null : url.EncodedQuery);
         var spa = false;
-        if (file is null && own && !HasExtension(path)) { file = Locate(host, true, "/", null); spa = file is not null; }
-        if (file is null) return NotFound();
+        // Only a page the person navigates to falls back to the site's home page; a data request must get a real "not found".
+        if (file is null && own && !HasExtension(path) && request!.IsForMainFrame) { file = Locate(host, true, "/", null); spa = file is not null; }
+        if (file is null) { OfflineLog.Add("404", host + path + (own || string.IsNullOrEmpty(url.EncodedQuery) ? "" : "?" + url.EncodedQuery)); return NotFound(); }
         try
         {
             var mime = spa ? "text/html" : MimeOf(host, file);
@@ -39,7 +41,7 @@ public sealed class OfflineSiteClient : WebViewClient
             var headers = new Dictionary<string, string> { ["Access-Control-Allow-Origin"] = "*", ["Cache-Control"] = "no-store" };
             return new WebResourceResponse(mime, text ? "utf-8" : null, 200, "OK", headers, System.IO.File.OpenRead(file));
         }
-        catch (Exception) { return NotFound(); }
+        catch (Exception ex) { OfflineLog.Add("ERR", path + " " + ex.Message); return NotFound(); }
     }
 
     private static WebResourceResponse NotFound() =>
@@ -107,5 +109,17 @@ public sealed class OfflineSiteClient : WebViewClient
             ".xml" => "text/xml",
             _ => "application/octet-stream",
         };
+    }
+}
+
+
+/// <summary>Keeps the errors the site's scripts report, for the journal.</summary>
+public sealed class OfflineChrome : WebChromeClient
+{
+    public override bool OnConsoleMessage(ConsoleMessage? message)
+    {
+        if (message is not null && message.InvokeMessageLevel()?.Name() == "ERROR")
+            OfflineLog.Add("JS", (message.Message() ?? "") + " @" + Path.GetFileName(message.SourceId() ?? "") + ":" + message.LineNumber());
+        return true;
     }
 }

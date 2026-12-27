@@ -5,6 +5,26 @@ namespace PKForge.App.Views;
 /// <summary>A web view that plays the person's own offline copy of the maps site (nothing is fetched from the internet).</summary>
 public sealed class OfflineWebView : WebView;
 
+/// <summary>What the site asked for and did not find, and the errors it reported: shown by the "Journal" button so a gap in the copy can be found.</summary>
+public static class OfflineLog
+{
+    private static readonly object Gate = new();
+    private static readonly List<string> Lines = [];
+    private static readonly HashSet<string> Seen = [];
+
+    public static void Add(string kind, string text)
+    {
+        lock (Gate)
+        {
+            var line = kind + " " + text;
+            if (Lines.Count < 400 && Seen.Add(line)) Lines.Add(line);
+        }
+    }
+
+    public static string Dump() { lock (Gate) return Lines.Count == 0 ? "(rien)" : string.Join("\n", Lines); }
+    public static void Clear() { lock (Gate) { Lines.Clear(); Seen.Clear(); } }
+}
+
 /// <summary>Where the offline copy lives and how the zips made by the extractor are put into it.</summary>
 public static class OfflineSite
 {
@@ -78,8 +98,15 @@ public sealed class OfflineSitePage : ContentPage
         back.Clicked += async (_, _) => await GoBackAsync();
         var packs = new Button { Text = "Zips", BackgroundColor = Colors.Transparent, TextColor = Colors.White, HeightRequest = 40, Padding = new Thickness(12, 0) };
         packs.Clicked += (_, _) => ShowImport();
-        var bar = new Grid { BackgroundColor = Color.FromArgb("#101820"), ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
-        bar.Add(back, 0); bar.Add(packs, 1);
+        var journal = new Button { Text = "Journal", BackgroundColor = Colors.Transparent, TextColor = Colors.White, HeightRequest = 40, Padding = new Thickness(12, 0) };
+        journal.Clicked += async (_, _) =>
+        {
+            var text = OfflineLog.Dump();
+            try { await Clipboard.Default.SetTextAsync(text); } catch (Exception) { /* shown anyway */ }
+            await DisplayAlertAsync("Journal copié", text.Length > 1500 ? text[..1500] + "\n…" : text, "OK");
+        };
+        var bar = new Grid { BackgroundColor = Color.FromArgb("#101820"), ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) } };
+        bar.Add(back, 0); bar.Add(journal, 1); bar.Add(packs, 2);
 
         _pick.Clicked += async (_, _) => await ImportAsync();
         _import.Add(new VerticalStackLayout
