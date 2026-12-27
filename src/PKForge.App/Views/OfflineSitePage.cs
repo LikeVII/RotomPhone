@@ -60,8 +60,11 @@ public static class OfflineSite
         Directory.CreateDirectory(Root);
         var rootFull = Path.GetFullPath(Root) + Path.DirectorySeparatorChar;
         var total = 0;
+        var failed = new List<string>();
         foreach (var file in picked)
         {
+            try
+            {
             await using (var stream = await file.OpenReadAsync())
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
             {
@@ -81,10 +84,18 @@ public static class OfflineSite
                 }
                 total += n;
             }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                failed.Add(file.FileName + " (" + (ex is InvalidDataException ? "zip incomplet, recopie-le" : ex.Message) + ")");
+                try { if (file.FullPath.StartsWith(FileSystem.CacheDirectory, StringComparison.Ordinal)) File.Delete(file.FullPath); } catch (Exception) { /* left for the system */ }
+                continue;
+            }
             try { File.AppendAllText(PacksFile, file.FileName + Environment.NewLine); } catch (IOException) { /* only a memo */ }
             // The picker made its own copy in the cache: free the room.
             try { if (file.FullPath.StartsWith(FileSystem.CacheDirectory, StringComparison.Ordinal)) File.Delete(file.FullPath); } catch (Exception) { /* left for the system */ }
         }
+        if (failed.Count > 0) throw new InvalidDataException("Pas importés : " + string.Join(" ; ", failed) + (total > 0 ? $". Les autres sont bons ({total} fichiers)." : ""));
         return total;
     }
 }
