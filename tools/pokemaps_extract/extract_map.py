@@ -1849,6 +1849,51 @@ def is_root(url):
     return urlparse(url).path.strip("/") in ("", "maps")
 
 
+
+def pack_site(out, scopes=()):
+    """Cut out/_site into zips small enough for a phone: a base pack, one pack of pictures per map, one for shiny sprites."""
+    import zipfile
+    root = os.path.join(out, "_site")
+    if not os.path.isdir(root):
+        print("  ! no _site folder to pack (run once without --pack-only)")
+        return
+    dest = os.path.join(out, "_packs")
+    os.makedirs(dest, exist_ok=True)
+    if not scopes:
+        scopes = sorted(d for d in os.listdir(out) if os.path.isfile(os.path.join(out, d, "manifest.json")))
+    scopes = list(scopes)
+    img = (".webp", ".png", ".jpg", ".jpeg", ".avif", ".gif")
+    groups = {}
+    for dirpath, _, names in os.walk(root):
+        for name in names:
+            if name == "_mirror_report.json":
+                continue
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            segs = rel.split("/")[:-1]
+            g = "base"
+            if "/sprites/pokemon/shiny/" in "/" + rel:
+                g = "shiny"
+            elif name.lower().endswith(img):
+                for sc in scopes:
+                    if sc in segs:
+                        g = "map-" + sc
+                        break
+            groups.setdefault(g, []).append((full, rel))
+    info = {}
+    for g in sorted(groups, key=lambda x: (x != "base", x)):
+        path = os.path.join(dest, "site-%s.zip" % g)
+        with zipfile.ZipFile(path, "w", allowZip64=True) as z:
+            for full, rel in groups[g]:
+                packed = zipfile.ZIP_STORED if rel.lower().endswith(img + (".woff2", ".mp3", ".ogg")) else zipfile.ZIP_DEFLATED
+                z.write(full, rel, compress_type=packed)
+        mb = os.path.getsize(path) / 1048576.0
+        info[g] = {"files": len(groups[g]), "mb": round(mb, 1)}
+        print("      %-22s %6d files %9.1f MB" % (g, len(groups[g]), mb))
+    write_json(os.path.join(dest, "packs.json"), info)
+    print("      packs written to %s" % dest)
+
+
 def extract_all(args):
     """Every map of the site, one after the other. A failing map does not stop the others."""
     fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
@@ -1863,6 +1908,10 @@ def extract_all(args):
             raise
         except Exception as exc:
             print("  ! the site mirror stopped: %s" % exc)
+        try:
+            pack_site(args.out, scopes)
+        except Exception as exc:
+            print("  ! packing the site failed: %s" % exc)
     done, failed = [], []
     for i, scope in enumerate(scopes, 1):
         print("=" * 62)
@@ -2151,6 +2200,7 @@ def build_parser():
     p.add_argument("--no-tiles", action="store_true")
     p.add_argument("--no-mirror", dest="mirror", action="store_false", help="do not copy the whole site")
     p.add_argument("--no-sprites", action="store_true")
+    p.add_argument("--pack-only", action="store_true", help="only cut out/_site into the small zips of out/_packs")
     p.add_argument("--refresh", action="store_true")
     p.add_argument("--workers", type=int, default=MAX_WORKERS)
     p.add_argument("--landmark", action="append", default=[], metavar="NAME=X,Y",
@@ -2220,7 +2270,7 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    guided = args.url is None and not args.list
+    guided = args.url is None and not args.list and not args.pack_only
     if guided:
         args = ask_interactively(parser)
         args.interactive = True
@@ -2228,7 +2278,9 @@ def main(argv=None):
 
     rc = 0
     try:
-        if args.list:
+        if args.pack_only:
+            pack_site(args.out)
+        elif args.list:
             list_maps(Fetcher(args.cache, refresh=args.refresh, workers=args.workers))
         elif is_root(args.url):
             rc = extract_all(args)
