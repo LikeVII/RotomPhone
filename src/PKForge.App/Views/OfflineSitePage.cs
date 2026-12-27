@@ -113,6 +113,14 @@ public sealed class OfflineSitePage : ContentPage
             try { await Clipboard.Default.SetTextAsync(text); } catch (Exception) { /* shown anyway */ }
             await DisplayAlertAsync("Journal copié", text.Length > 1500 ? text[..1500] + "\n…" : text, "OK");
         };
+        var reload = new Button { Text = "Recharger", BackgroundColor = Colors.Transparent, TextColor = Colors.White, HeightRequest = 40, Padding = new Thickness(12, 0) };
+        reload.Clicked += (_, _) =>
+        {
+#if ANDROID
+            if (_web.Handler?.PlatformView is global::Android.Webkit.WebView wv) { wv.LoadUrl("https://pokemaps.net/maps"); return; }
+#endif
+            _web.Source = "https://pokemaps.net/maps";
+        };
         var bar = new Grid { BackgroundColor = Color.FromArgb("#101820"), ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) } };
         bar.Add(back, 0); bar.Add(reload, 1); bar.Add(journal, 2); bar.Add(packs, 3);
 
@@ -124,14 +132,6 @@ public sealed class OfflineSitePage : ContentPage
             _loaded = false;
             _web.Source = "about:blank";
             ShowImport();
-        };
-        var reload = new Button { Text = "Recharger", BackgroundColor = Colors.Transparent, TextColor = Colors.White, HeightRequest = 40, Padding = new Thickness(12, 0) };
-        reload.Clicked += (_, _) =>
-        {
-#if ANDROID
-            if (_web.Handler?.PlatformView is global::Android.Webkit.WebView wv) { wv.LoadUrl("https://pokemaps.net/maps"); return; }
-#endif
-            _web.Source = "https://pokemaps.net/maps";
         };
         _import.Add(new VerticalStackLayout
         {
