@@ -37,7 +37,7 @@ public static class OfflineSite
         OfflineLog.Clear();
     }
 
-    public static bool Installed => File.Exists(Path.Combine(Root, "index.html"));
+    public static bool Installed => File.Exists(Path.Combine(Root, "index.html")) || InstalledPacks().Count > 0;
 
     public static IReadOnlyList<string> InstalledPacks()
     {
@@ -106,6 +106,7 @@ public sealed class OfflineSitePage : ContentPage
     private readonly Grid _import = new() { BackgroundColor = Color.FromArgb("#101820"), IsVisible = false };
     private readonly Label _status = new() { TextColor = Colors.White, FontSize = 15, HorizontalTextAlignment = TextAlignment.Center };
     private readonly Button _pick = new() { Text = "Importer les zips du site", BackgroundColor = Color.FromArgb("#3B82F6"), TextColor = Colors.White };
+    private readonly Button _open = new() { Text = "Ouvrir les cartes", BackgroundColor = Color.FromArgb("#16A34A"), TextColor = Colors.White, IsVisible = false };
     private readonly Button _erase = new() { Text = "Tout effacer", BackgroundColor = Color.FromArgb("#B91C1C"), TextColor = Colors.White };
     private bool _loaded;
 
@@ -135,6 +136,7 @@ public sealed class OfflineSitePage : ContentPage
         var bar = new Grid { BackgroundColor = Color.FromArgb("#101820"), ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) } };
         bar.Add(back, 0); bar.Add(reload, 1); bar.Add(journal, 2); bar.Add(packs, 3);
 
+        _open.Clicked += (_, _) => Open();
         _pick.Clicked += async (_, _) => await ImportAsync();
         _erase.Clicked += async (_, _) =>
         {
@@ -147,7 +149,7 @@ public sealed class OfflineSitePage : ContentPage
         _import.Add(new VerticalStackLayout
         {
             Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
-            Children = { new Label { Text = "Site des cartes hors ligne", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _pick, _erase },
+            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _erase },
         });
 
         var body = new Grid();
@@ -183,7 +185,8 @@ public sealed class OfflineSitePage : ContentPage
         var packs = OfflineSite.InstalledPacks();
         _status.Text = packs.Count == 0
             ? "Aucun site importé. Choisis d'abord « site-base.zip », puis les cartes que tu veux (site-map-….zip)."
-            : "Déjà importés :\n" + string.Join("\n", packs) + "\n\nTu peux en ajouter d'autres.";
+            : $"{packs.Count} zips importés.\n\nTu peux en ajouter d'autres, ou ouvrir les cartes.";
+        _open.IsVisible = packs.Count > 0;
         _import.IsVisible = true;
     }
 

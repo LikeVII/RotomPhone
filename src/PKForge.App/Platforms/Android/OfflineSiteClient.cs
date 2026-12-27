@@ -38,10 +38,15 @@ public sealed class OfflineSiteClient : WebViewClient
                 file ??= Locate(host, true, path[..^ext.Length] + other, null);
         }
         // A file the copy lacks is taken from the live site once (when there is a connection) and kept for good.
-        if (file is null && own && !request!.IsForMainFrame && HasExtension(path)) file = FillFromSite(path, url.EncodedQuery);
+        if (file is null && own && !request!.IsForMainFrame && HasExtension(path)) file = FillFromSite(path, url.EncodedQuery, false);
         var spa = false;
         // Only a page the person navigates to falls back to the site's home page; a data request must get a real "not found".
-        if (file is null && own && !HasExtension(path) && WantsPage(request!)) { file = Locate(host, true, "/", null); spa = file is not null; }
+        if (file is null && own && !HasExtension(path) && WantsPage(request!))
+        {
+            // The page itself may be missing from the copy: take it from the live site once, else use the home page (also taken live if it is missing).
+            file = FillFromSite(path, null, true);
+            if (file is null) { file = Locate(host, true, "/", null) ?? FillFromSite("/", null, true); spa = file is not null; }
+        }
         if (file is null) { OfflineLog.Add("404", path.Contains("/tiles/", StringComparison.Ordinal) ? "tiles " + path[..path.LastIndexOf('/')] + " " + Path.GetExtension(path) : host + path + (own || string.IsNullOrEmpty(url.EncodedQuery) ? "" : "?" + url.EncodedQuery)); return NotFound(); }
         try
         {
@@ -63,7 +68,7 @@ public sealed class OfflineSiteClient : WebViewClient
         return c;
     }
 
-    private static string? FillFromSite(string rawPath, string? query)
+    private static string? FillFromSite(string rawPath, string? query, bool allowHtml)
     {
         try
         {
@@ -72,7 +77,7 @@ public sealed class OfflineSiteClient : WebViewClient
             using var response = Http.GetAsync("https://pokemaps.net" + rawPath + (string.IsNullOrEmpty(query) ? "" : "?" + query)).GetAwaiter().GetResult();
             if (!response.IsSuccessStatusCode) return null;
             var type = response.Content.Headers.ContentType?.MediaType ?? "";
-            if (type.StartsWith("text/html", StringComparison.OrdinalIgnoreCase)) return null; // the site's home page standing in for a missing file
+            if (!allowHtml && type.StartsWith("text/html", StringComparison.OrdinalIgnoreCase)) return null; // the site's home page standing in for a missing file
             var bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
             if (bytes.Length == 0) return null;
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
