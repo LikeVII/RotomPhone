@@ -1866,6 +1866,8 @@ def is_root(url):
 
 
 
+PACK_MB = 300
+
 
 # Files the offline copy was seen asking for and not finding (reported by the app's journal).
 KNOWN_MISSING = (
@@ -2056,7 +2058,8 @@ def repair_site(fetcher, out, scopes=()):
     print("      repair: %d files found" % got)
 
 def pack_site(out, scopes=()):
-    """Cut out/_site into zips small enough for a phone: a base pack, one pack of pictures per map, one for shiny sprites."""
+    """Cut out/_site into zips of at most PACK_MB each: the code and data (core), one set of pictures per map, and one set per
+    picture folder (Pokémon sprites, guides...). The app unpacks any of them into the same place, in any order."""
     import zipfile
     root = os.path.join(out, "_site")
     if not os.path.isdir(root):
@@ -2064,11 +2067,15 @@ def pack_site(out, scopes=()):
         return
     dest = os.path.join(out, "_packs")
     os.makedirs(dest, exist_ok=True)
+    for old in os.listdir(dest):
+        if old.startswith("site-") and old.endswith(".zip"):
+            os.remove(os.path.join(dest, old))
     if not scopes:
         scopes = sorted(d for d in os.listdir(out) if os.path.isfile(os.path.join(out, d, "manifest.json")))
     scopes = list(scopes)
     img = (".webp", ".png", ".jpg", ".jpeg", ".avif", ".gif")
-    groups = {}
+    limit = PACK_MB * 1048576
+    groups, folders = {}, {}
     for dirpath, _, names in os.walk(root):
         for name in names:
             if name == "_mirror_report.json":
@@ -2076,25 +2083,44 @@ def pack_site(out, scopes=()):
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             segs = rel.split("/")[:-1]
-            g = "base"
-            if "/sprites/pokemon/shiny/" in "/" + rel:
-                g = "shiny"
-            elif name.lower().endswith(img):
+            size = os.path.getsize(full)
+            top = "/".join(segs[:2]) or "(root)"
+            folders[top] = folders.get(top, 0) + size
+            g = "core"
+            if name.lower().endswith(img):
+                g = "img-" + (re.sub(r"[^A-Za-z0-9\-]+", "_", "_".join(segs[:3])) or "root")
                 for sc in scopes:
                     if sc in segs:
                         g = "map-" + sc
                         break
-            groups.setdefault(g, []).append((full, rel))
+            groups.setdefault(g, []).append((full, rel, size))
+    print("      heaviest folders of the copy:")
+    for k, v in sorted(folders.items(), key=lambda kv: -kv[1])[:12]:
+        print("        %8.1f MB  %s" % (v / 1048576.0, k))
     info = {}
-    for g in sorted(groups, key=lambda x: (x != "base", x)):
-        path = os.path.join(dest, "site-%s.zip" % g)
-        with zipfile.ZipFile(path, "w", allowZip64=True) as z:
-            for full, rel in groups[g]:
-                packed = zipfile.ZIP_STORED if rel.lower().endswith(img + (".woff2", ".mp3", ".ogg")) else zipfile.ZIP_DEFLATED
-                z.write(full, rel, compress_type=packed)
-        mb = os.path.getsize(path) / 1048576.0
-        info[g] = {"files": len(groups[g]), "mb": round(mb, 1)}
-        print("      %-22s %6d files %9.1f MB" % (g, len(groups[g]), mb))
+    for g in sorted(groups, key=lambda x: (x != "core", x)):
+        parts, cur, acc = [], [], 0
+        for item in sorted(groups[g], key=lambda t: t[1]):
+            if cur and acc + item[2] > limit:
+                parts.append(cur)
+                cur, acc = [], 0
+            cur.append(item)
+            acc += item[2]
+        if cur:
+            parts.append(cur)
+        for n, part in enumerate(parts, 1):
+            label = g if len(parts) == 1 else "%s-%d" % (g, n)
+            path = os.path.join(dest, "site-%s.zip" % label)
+            with zipfile.ZipFile(path, "w", allowZip64=True) as z:
+                for full, rel, _ in part:
+                    packed = zipfile.ZIP_STORED if rel.lower().endswith(img + (".woff2", ".mp3", ".ogg")) else zipfile.ZIP_DEFLATED
+                    z.write(full, rel, compress_type=packed)
+            with zipfile.ZipFile(path) as z:        # read it back: a broken zip is found here, not on the phone
+                if len(z.namelist()) != len(part):
+                    raise RuntimeError("zip check failed for " + path)
+            mb = os.path.getsize(path) / 1048576.0
+            info[label] = {"files": len(part), "mb": round(mb, 1)}
+            print("      %-34s %6d files %9.1f MB" % (label, len(part), mb))
     write_json(os.path.join(dest, "packs.json"), info)
     print("      packs written to %s" % dest)
 
