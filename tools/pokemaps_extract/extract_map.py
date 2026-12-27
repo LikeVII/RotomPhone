@@ -1980,6 +1980,11 @@ def resync_site(fetcher, out, scopes):
     chunk, picture and data file they name is the one the site has now. Pictures, tiles and sprites already kept stay."""
     root = os.path.join(out, "_site")
     gone = 0
+    fetcher.fresh_after = time.time()
+    if not fetcher.get(BASE + "/"):        # never throw the old pages away unless the current ones can be taken
+        print("  ! the site's home page cannot be read right now; nothing was removed, try again later")
+        fetcher.fresh_after = None
+        return
     if os.path.isdir(root):
         for dp, _, names in os.walk(root):
             for n in names:
