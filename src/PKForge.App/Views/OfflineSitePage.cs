@@ -129,9 +129,9 @@ public sealed class OfflineSitePage : ContentPage
         reload.Clicked += (_, _) =>
         {
 #if ANDROID
-            if (_web.Handler?.PlatformView is global::Android.Webkit.WebView wv) { wv.LoadUrl("https://pokemaps.net/maps"); return; }
+            if (_web.Handler?.PlatformView is global::Android.Webkit.WebView wv) { wv.LoadUrl(StartUrl()); return; }
 #endif
-            _web.Source = "https://pokemaps.net/maps";
+            _web.Source = StartUrl();
         };
         var bar = new Grid { BackgroundColor = Color.FromArgb("#101820"), ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) } };
         bar.Add(back, 0); bar.Add(reload, 1); bar.Add(journal, 2); bar.Add(packs, 3);
@@ -173,11 +173,15 @@ public sealed class OfflineSitePage : ContentPage
         return true;
     }
 
+    // The French pages when the copy has them, else the site's own default language.
+    private static string StartUrl() =>
+        File.Exists(Path.Combine(OfflineSite.Root, "fr", "maps", "index.html")) ? "https://pokemaps.net/fr/maps" : "https://pokemaps.net/maps";
+
     private void Open()
     {
         _loaded = true;
         _import.IsVisible = false;
-        _web.Source = "https://pokemaps.net/maps";
+        _web.Source = StartUrl();
     }
 
     private void ShowImport()
