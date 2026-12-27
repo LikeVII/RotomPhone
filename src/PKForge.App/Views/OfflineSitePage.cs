@@ -1,0 +1,149 @@
+using System.IO.Compression;
+
+namespace PKForge.App.Views;
+
+/// <summary>A web view that plays the person's own offline copy of the maps site (nothing is fetched from the internet).</summary>
+public sealed class OfflineWebView : WebView;
+
+/// <summary>Where the offline copy lives and how the zips made by the extractor are put into it.</summary>
+public static class OfflineSite
+{
+    public static string Root => Path.Combine(FileSystem.AppDataDirectory, "site");
+    public static string PacksFile => Path.Combine(Root, "_packs_installed.txt");
+    public static bool Installed => File.Exists(Path.Combine(Root, "index.html"));
+
+    public static IReadOnlyList<string> InstalledPacks()
+    {
+        try { return File.Exists(PacksFile) ? File.ReadAllLines(PacksFile).Where(l => l.Length > 0).Distinct().ToList() : []; }
+        catch (IOException) { return []; }
+    }
+
+    /// <summary>Lets the person pick one or several zips (base pack, map packs, shiny pack) and unpacks them all into the same folder.</summary>
+    public static async Task<int> ImportAsync(Action<string> progress)
+    {
+        var zipType = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+        {
+            [DevicePlatform.Android] = ["application/zip", "application/x-zip-compressed", "application/octet-stream"],
+            [DevicePlatform.WinUI] = [".zip"],
+            [DevicePlatform.iOS] = ["public.zip-archive"],
+            [DevicePlatform.MacCatalyst] = ["public.zip-archive"],
+        });
+        var picked = (await FilePicker.Default.PickMultipleAsync(new PickOptions { PickerTitle = "Choisis les zips du site", FileTypes = zipType }))?.ToList();
+        if (picked is null || picked.Count == 0) return 0;
+        Directory.CreateDirectory(Root);
+        var rootFull = Path.GetFullPath(Root) + Path.DirectorySeparatorChar;
+        var total = 0;
+        foreach (var file in picked)
+        {
+            await using (var stream = await file.OpenReadAsync())
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
+            {
+                var n = 0;
+                foreach (var entry in zip.Entries)
+                {
+                    var name = entry.FullName.Replace('\\', '/');
+                    if (name.StartsWith("_site/", StringComparison.Ordinal)) name = name["_site/".Length..];
+                    if (name.Length == 0 || name.EndsWith('/')) continue;
+                    var target = Path.GetFullPath(Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!target.StartsWith(rootFull, StringComparison.Ordinal)) continue; // never write outside the site folder
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    await using (var source = entry.Open())
+                    await using (var output = File.Create(target)) await source.CopyToAsync(output);
+                    n++;
+                    if (n % 250 == 0) progress($"{file.FileName} : {n} fichiers…");
+                }
+                total += n;
+            }
+            try { File.AppendAllText(PacksFile, file.FileName + Environment.NewLine); } catch (IOException) { /* only a memo */ }
+            // The picker made its own copy in the cache: free the room.
+            try { if (file.FullPath.StartsWith(FileSystem.CacheDirectory, StringComparison.Ordinal)) File.Delete(file.FullPath); } catch (Exception) { /* left for the system */ }
+        }
+        return total;
+    }
+}
+
+public sealed class OfflineSitePage : ContentPage
+{
+    private readonly OfflineWebView _web = new() { BackgroundColor = Color.FromArgb("#101820") };
+    private readonly Grid _import = new() { BackgroundColor = Color.FromArgb("#101820"), IsVisible = false };
+    private readonly Label _status = new() { TextColor = Colors.White, FontSize = 15, HorizontalTextAlignment = TextAlignment.Center };
+    private readonly Button _pick = new() { Text = "Importer les zips du site", BackgroundColor = Color.FromArgb("#3B82F6"), TextColor = Colors.White };
+    private bool _loaded;
+
+    public OfflineSitePage()
+    {
+        NavigationPage.SetHasNavigationBar(this, false);
+        BackgroundColor = Color.FromArgb("#101820");
+        var back = new Button { Text = "‹ Retour", BackgroundColor = Colors.Transparent, TextColor = Colors.White, HeightRequest = 40, Padding = new Thickness(12, 0) };
+        back.Clicked += async (_, _) => await GoBackAsync();
+        var packs = new Button { Text = "Zips", BackgroundColor = Colors.Transparent, TextColor = Colors.White, HeightRequest = 40, Padding = new Thickness(12, 0) };
+        packs.Clicked += (_, _) => ShowImport();
+        var bar = new Grid { BackgroundColor = Color.FromArgb("#101820"), ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
+        bar.Add(back, 0); bar.Add(packs, 1);
+
+        _pick.Clicked += async (_, _) => await ImportAsync();
+        _import.Add(new VerticalStackLayout
+        {
+            Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
+            Children = { new Label { Text = "Site des cartes hors ligne", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _pick },
+        });
+
+        var body = new Grid();
+        body.Add(_web);
+        body.Add(_import);
+        var root = new Grid { RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) } };
+        root.Add(bar, 0, 0);
+        root.Add(body, 0, 1);
+        Content = root;
+    }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        if (OfflineSite.Installed) { if (!_loaded) Open(); } else ShowImport();
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        _ = GoBackAsync();
+        return true;
+    }
+
+    private void Open()
+    {
+        _loaded = true;
+        _import.IsVisible = false;
+        _web.Source = "https://pokemaps.net/maps";
+    }
+
+    private void ShowImport()
+    {
+        var packs = OfflineSite.InstalledPacks();
+        _status.Text = packs.Count == 0
+            ? "Aucun site importé. Choisis d'abord « site-base.zip », puis les cartes que tu veux (site-map-….zip)."
+            : "Déjà importés :\n" + string.Join("\n", packs) + "\n\nTu peux en ajouter d'autres.";
+        _import.IsVisible = true;
+    }
+
+    private async Task ImportAsync()
+    {
+        _pick.IsEnabled = false;
+        try
+        {
+            var n = await OfflineSite.ImportAsync(s => MainThread.BeginInvokeOnMainThread(() => _status.Text = s));
+            if (n > 0 && OfflineSite.Installed) { Open(); try { await _web.EvaluateJavaScriptAsync("location.reload()"); } catch (Exception) { /* page not ready */ } }
+            else ShowImport();
+        }
+        catch (Exception ex) { _status.Text = "Import impossible : " + ex.Message; }
+        finally { _pick.IsEnabled = true; }
+    }
+
+    private async Task GoBackAsync()
+    {
+        if (_import.IsVisible && OfflineSite.Installed) { _import.IsVisible = false; return; }
+#if ANDROID
+        if (_web.Handler?.PlatformView is global::Android.Webkit.WebView wv && wv.CanGoBack()) { wv.GoBack(); return; }
+#endif
+        await Navigation.PopAsync();
+    }
+}
