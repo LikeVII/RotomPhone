@@ -1770,6 +1770,9 @@ def _kind_of(url):
     return None
 
 
+_HREFLANG_RX = re.compile(r"""<link[^>]+hreflang=["']fr[^"']*["'][^>]*href=["']([^"']+)["']|<link[^>]+href=["']([^"']+)["'][^>]*hreflang=["']fr[^"']*["']""", re.I)
+
+
 def mirror_site(fetcher, out, scopes=()):
     """Copy the whole site: pages, every script, style, font, picture and data file reachable from it, to out/_site."""
     global MIRROR_DIR
@@ -1779,7 +1782,19 @@ def mirror_site(fetcher, out, scopes=()):
     seeds = ["/", "/index.html", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest", "/manifest.json", "/site.webmanifest",
              "/sw.js", "/service-worker.js", "/registerSW.js", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png", "/maps", "/404.html"]
     seeds += ["/maps/%s" % x for x in scopes]
+    # the French version of the site: its pages, plus any French address the pages announce (hreflang links)
+    seeds += ["/fr", "/fr/", "/fr/maps"] + ["/fr/maps/%s" % x for x in scopes]
     queue = [BASE + x for x in seeds]
+    for page in ("/", "/maps"):
+        try:
+            body = fetcher.get(BASE + page)
+        except Exception:
+            body = None
+        if body:
+            for m in _HREFLANG_RX.finditer(body.decode("utf-8", "replace")):
+                href = m.group(1) or m.group(2)
+                if href and "/fr" in href.lower():
+                    queue.append(urljoin(BASE + page, href).split("#")[0])
     seen, missing, errors = set(), [], []
     files = 0
     pending = list(dict.fromkeys(queue))
@@ -1998,6 +2013,23 @@ def resync_site(fetcher, out, scopes):
     fetcher.fresh_after = time.time()
     mirror_site(fetcher, out, scopes)
     repair_site(fetcher, out, scopes)
+    pack_site(out, scopes)
+
+
+def finish_site(fetcher, out, scopes):
+    """One command for everything: the current pages and scripts when the site answers (else the ones already kept), the French
+    version, the files still missing, and the zips."""
+    try:
+        reachable = bool(fetcher.get(BASE + "/"))
+    except Exception:
+        reachable = False
+    if reachable:
+        resync_site(fetcher, out, scopes)
+        return
+    print("  ! the site does not answer right now: the copy is rebuilt from what was already kept")
+    global MIRROR_DIR
+    MIRROR_DIR = os.path.join(out, "_site")
+    mirror_site(fetcher, out, scopes)
     pack_site(out, scopes)
 
 
@@ -2442,6 +2474,7 @@ def build_parser():
     p.add_argument("--no-tiles", action="store_true")
     p.add_argument("--no-mirror", dest="mirror", action="store_false", help="do not copy the whole site")
     p.add_argument("--no-sprites", action="store_true")
+    p.add_argument("--finish", action="store_true", help="one command: current site + French version + missing files + zips")
     p.add_argument("--resync", action="store_true", help="the site was rebuilt: take its current pages and scripts again, then repair and cut the zips")
     p.add_argument("--repair-only", action="store_true", help="ask again for the files the copy lacks, then cut the zips")
     p.add_argument("--pack-only", action="store_true", help="only cut out/_site into the small zips of out/_packs")
@@ -2514,7 +2547,7 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    guided = args.url is None and not args.list and not args.pack_only and not args.repair_only and not args.resync
+    guided = args.url is None and not args.list and not args.pack_only and not args.repair_only and not args.resync and not args.finish
     if guided:
         args = ask_interactively(parser)
         args.interactive = True
@@ -2522,7 +2555,11 @@ def main(argv=None):
 
     rc = 0
     try:
-        if args.resync:
+        if args.finish:
+            fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
+            scopes = sorted(d for d in os.listdir(args.out) if os.path.isfile(os.path.join(args.out, d, "manifest.json")))
+            finish_site(fetcher, args.out, scopes)
+        elif args.resync:
             fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
             scopes = sorted(d for d in os.listdir(args.out) if os.path.isfile(os.path.join(args.out, d, "manifest.json")))
             resync_site(fetcher, args.out, scopes)
