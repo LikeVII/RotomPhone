@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace PKForge.App.Views;
 
@@ -51,6 +53,90 @@ public static class OfflineSite
         if (File.Exists(path)) File.Delete(path);
         await Task.Run(() => ZipFile.CreateFromDirectory(Root, path, CompressionLevel.Fastest, false));
         return path;
+    }
+
+    private static readonly HttpClient Http = MakeHttp();
+    private static HttpClient MakeHttp()
+    {
+        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("RotomPhone-offline-fill/1.0 (personal use)");
+        return c;
+    }
+
+    private static readonly Regex NameRx = new(@"[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)", RegexOptions.Compiled);
+
+    private static string LocalPath(string rawPath)
+    {
+        var path = rawPath.Length == 0 ? "/" : rawPath;
+        if (path.EndsWith('/') || !Path.GetFileName(path).Contains('.')) path = path.TrimEnd('/') + "/index.html";
+        var segs = path.Split('/').Where(x => x.Length > 0 && x != "." && x != "..").Select(x => new string(x.Select(c => "<>:\"|?*\\".Contains(c) ? '_' : c).ToArray()));
+        return Path.Combine(new[] { Root }.Concat(segs).ToArray());
+    }
+
+    private static async Task<bool> TakeAsync(string rawPath, bool allowHtml)
+    {
+        try
+        {
+            var target = LocalPath(rawPath);
+            if (File.Exists(target)) return false;
+            using var response = await Http.GetAsync("https://pokemaps.net" + rawPath);
+            if (!response.IsSuccessStatusCode) return false;
+            if (!allowHtml && (response.Content.Headers.ContentType?.MediaType ?? "").StartsWith("text/html", StringComparison.OrdinalIgnoreCase)) return false;
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            if (bytes.Length == 0) return false;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await File.WriteAllBytesAsync(target + ".part", bytes);
+            File.Move(target + ".part", target, true);
+            OfflineLog.Add("PRE", rawPath);
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>Walks the copy like a browser would, without the person visiting anything: opens the map pages (French and default),
+    /// reads every script, style and page for the files they name, takes what is missing from the site, and repeats until nothing new shows up.</summary>
+    public static async Task<int> PreloadAsync(Action<string> progress)
+    {
+        var scopes = new[] { "gen1-kanto", "gen2-johto", "gen3-hoenn", "gen3-kanto", "gen3-orre", "gen3-sevii", "gen4-johto", "gen4-sinnoh", "gen5-unova", "gen6-kalos", "gen7-alola", "gen8-galar", "gen8-hisui", "gen8-sinnoh", "gen9-blueberry", "gen9-kitakami", "gen9-lumiose", "gen9-paldea" };
+        var added = 0;
+        var seeds = new List<string> { "/", "/maps", "/fr", "/fr/maps" };
+        foreach (var sc in scopes) { seeds.Add("/maps/" + sc); seeds.Add("/fr/maps/" + sc); }
+        foreach (var page in seeds)
+            if (await TakeAsync(page, true)) added++;
+        var read = new HashSet<string>();
+        for (var round = 1; round <= 8; round++)
+        {
+            var want = new HashSet<string>();
+            foreach (var file in Directory.EnumerateFiles(Root, "*", SearchOption.AllDirectories))
+            {
+                var ext = Path.GetExtension(file).ToLowerInvariant();
+                if (ext is not (".js" or ".css" or ".html") || !read.Add(file)) continue;
+                string text;
+                try { text = await File.ReadAllTextAsync(file, Encoding.UTF8); } catch (IOException) { continue; }
+                foreach (Match m in NameRx.Matches(text))
+                {
+                    var path = "/assets/" + m.Value;
+                    if (!File.Exists(LocalPath(path))) want.Add(path);
+                }
+            }
+            if (want.Count == 0) break;
+            var found = 0;
+            var queue = new Queue<string>(want);
+            var workers = Enumerable.Range(0, 8).Select(async _ =>
+            {
+                while (true)
+                {
+                    string next;
+                    lock (queue) { if (queue.Count == 0) return; next = queue.Dequeue(); }
+                    if (await TakeAsync(next, false)) Interlocked.Increment(ref found);
+                    progress($"Tour {round} : {found} fichiers pris, {queue.Count} à voir…");
+                }
+            }).ToArray();
+            await Task.WhenAll(workers);
+            added += found;
+            if (found == 0) break;
+        }
+        return added;
     }
 
     public static bool Installed => File.Exists(Path.Combine(Root, "index.html")) || InstalledPacks().Count > 0;
@@ -124,6 +210,7 @@ public sealed class OfflineSitePage : ContentPage
     private readonly Button _pick = new() { Text = "Importer les zips du site", BackgroundColor = Color.FromArgb("#3B82F6"), TextColor = Colors.White };
     private readonly Button _open = new() { Text = "Ouvrir les cartes", BackgroundColor = Color.FromArgb("#16A34A"), TextColor = Colors.White, IsVisible = false };
     private readonly Button _live = new() { BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
+    private readonly Button _pre = new() { Text = "Tout précharger (connexion requise)", BackgroundColor = Color.FromArgb("#7C3AED"), TextColor = Colors.White };
     private readonly Button _save = new() { Text = "Sauvegarder la copie", BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _erase = new() { Text = "Tout effacer", BackgroundColor = Color.FromArgb("#B91C1C"), TextColor = Colors.White };
     private bool _loaded;
@@ -158,6 +245,17 @@ public sealed class OfflineSitePage : ContentPage
         void ShowLive() => _live.Text = OfflineSite.LiveFill ? "Connexion au site : activée (appuie pour couper)" : "Connexion au site : coupée (appuie pour activer)";
         ShowLive();
         _live.Clicked += (_, _) => { OfflineSite.LiveFill = !OfflineSite.LiveFill; ShowLive(); };
+        _pre.Clicked += async (_, _) =>
+        {
+            _pre.IsEnabled = false;
+            try
+            {
+                var n = await OfflineSite.PreloadAsync(t => MainThread.BeginInvokeOnMainThread(() => _status.Text = t));
+                _status.Text = $"Préchargement fini : {n} fichiers ajoutés. Coupe la connexion au site et fais un tour pour vérifier.";
+            }
+            catch (Exception ex) { _status.Text = "Préchargement interrompu : " + ex.Message; }
+            finally { _pre.IsEnabled = true; }
+        };
         _save.Clicked += async (_, _) =>
         {
             _save.IsEnabled = false;
@@ -183,7 +281,7 @@ public sealed class OfflineSitePage : ContentPage
         _import.Add(new VerticalStackLayout
         {
             Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
-            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _live, _save, _erase },
+            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _pre, _live, _save, _erase },
         });
 
         var body = new Grid();
