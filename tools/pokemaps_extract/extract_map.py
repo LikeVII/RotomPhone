@@ -119,6 +119,15 @@ def todo(what, where, detail=""):
 # HTTP layer: cache + politeness
 # --------------------------------------------------------------------------
 
+def _is_code_url(url):
+    """A page, script or style of the site itself (these change with every new version of the site)."""
+    parts = urlparse(url)
+    if (parts.hostname or "").lower() not in ("pokemaps.net", "www.pokemaps.net"):
+        return False
+    last = parts.path.rsplit("/", 1)[-1]
+    return "." not in last or last.lower().endswith((".js", ".mjs", ".css", ".html", ".map", ".webmanifest"))
+
+
 class Fetcher:
     """GET/HEAD with an on-disk cache, a named User-Agent and a token bucket."""
 
@@ -159,6 +168,7 @@ class Fetcher:
         except (OSError, ValueError):
             pass
         self.stats = {"hits": 0, "bytes": 0, "requests": 0}
+        self.fresh_after = None      # when set: pages, scripts and styles cached before this moment are asked again
 
     @staticmethod
     def _check_host(url):
@@ -186,6 +196,12 @@ class Fetcher:
         p = self._path(url)
         if self.refresh or not os.path.exists(p):
             return None
+        if self.fresh_after and _is_code_url(url):
+            try:
+                if os.path.getmtime(p) < self.fresh_after:
+                    return None
+            except OSError:
+                return None
         with open(p, "rb") as fh:
             data = fh.read()
         self.stats["hits"] += 1
@@ -1957,6 +1973,27 @@ def _drop_empty(fetcher, url):
         pass
 
 
+def resync_site(fetcher, out, scopes):
+    """The site was rebuilt since the first copy: take the pages, scripts and styles of the CURRENT version, so that every
+    chunk, picture and data file they name is the one the site has now. Pictures, tiles and sprites already kept stay."""
+    root = os.path.join(out, "_site")
+    gone = 0
+    if os.path.isdir(root):
+        for dp, _, names in os.walk(root):
+            for n in names:
+                if n.lower().endswith((".js", ".mjs", ".css", ".html", ".map")) or "." not in n:
+                    try:
+                        os.remove(os.path.join(dp, n))
+                        gone += 1
+                    except OSError:
+                        pass
+    print("[resync] %d old pages/scripts/styles removed from the copy; taking the current ones" % gone)
+    fetcher.fresh_after = time.time()
+    mirror_site(fetcher, out, scopes)
+    repair_site(fetcher, out, scopes)
+    pack_site(out, scopes)
+
+
 def repair_site(fetcher, out, scopes=()):
     """Second pass: ask again for what the pages still reference but the copy lacks (hashed pictures and chunks, the other tile
     formats, the 'overview' tile level, and the files the app reported)."""
@@ -2374,6 +2411,7 @@ def build_parser():
     p.add_argument("--no-tiles", action="store_true")
     p.add_argument("--no-mirror", dest="mirror", action="store_false", help="do not copy the whole site")
     p.add_argument("--no-sprites", action="store_true")
+    p.add_argument("--resync", action="store_true", help="the site was rebuilt: take its current pages and scripts again, then repair and cut the zips")
     p.add_argument("--repair-only", action="store_true", help="ask again for the files the copy lacks, then cut the zips")
     p.add_argument("--pack-only", action="store_true", help="only cut out/_site into the small zips of out/_packs")
     p.add_argument("--refresh", action="store_true")
@@ -2445,7 +2483,7 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    guided = args.url is None and not args.list and not args.pack_only and not args.repair_only
+    guided = args.url is None and not args.list and not args.pack_only and not args.repair_only and not args.resync
     if guided:
         args = ask_interactively(parser)
         args.interactive = True
@@ -2453,7 +2491,11 @@ def main(argv=None):
 
     rc = 0
     try:
-        if args.repair_only:
+        if args.resync:
+            fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
+            scopes = sorted(d for d in os.listdir(args.out) if os.path.isfile(os.path.join(args.out, d, "manifest.json")))
+            resync_site(fetcher, args.out, scopes)
+        elif args.repair_only:
             fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
             global MIRROR_DIR
             MIRROR_DIR = os.path.join(args.out, "_site")
