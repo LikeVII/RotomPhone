@@ -30,6 +30,13 @@ public static class OfflineSite
 {
     public static string Root => Path.Combine(FileSystem.AppDataDirectory, "site");
     public static string PacksFile => Path.Combine(Root, "_packs_installed.txt");
+    /// <summary>Removes the whole offline copy so fresh zips can be imported.</summary>
+    public static void Erase()
+    {
+        try { if (Directory.Exists(Root)) Directory.Delete(Root, true); } catch (IOException) { /* what stays is overwritten by the next import */ }
+        OfflineLog.Clear();
+    }
+
     public static bool Installed => File.Exists(Path.Combine(Root, "index.html"));
 
     public static IReadOnlyList<string> InstalledPacks()
@@ -88,6 +95,7 @@ public sealed class OfflineSitePage : ContentPage
     private readonly Grid _import = new() { BackgroundColor = Color.FromArgb("#101820"), IsVisible = false };
     private readonly Label _status = new() { TextColor = Colors.White, FontSize = 15, HorizontalTextAlignment = TextAlignment.Center };
     private readonly Button _pick = new() { Text = "Importer les zips du site", BackgroundColor = Color.FromArgb("#3B82F6"), TextColor = Colors.White };
+    private readonly Button _erase = new() { Text = "Tout effacer", BackgroundColor = Color.FromArgb("#B91C1C"), TextColor = Colors.White };
     private bool _loaded;
 
     public OfflineSitePage()
@@ -105,14 +113,30 @@ public sealed class OfflineSitePage : ContentPage
             try { await Clipboard.Default.SetTextAsync(text); } catch (Exception) { /* shown anyway */ }
             await DisplayAlertAsync("Journal copié", text.Length > 1500 ? text[..1500] + "\n…" : text, "OK");
         };
-        var bar = new Grid { BackgroundColor = Color.FromArgb("#101820"), ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) } };
-        bar.Add(back, 0); bar.Add(journal, 1); bar.Add(packs, 2);
+        var bar = new Grid { BackgroundColor = Color.FromArgb("#101820"), ColumnDefinitions = { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Auto) } };
+        bar.Add(back, 0); bar.Add(reload, 1); bar.Add(journal, 2); bar.Add(packs, 3);
 
         _pick.Clicked += async (_, _) => await ImportAsync();
+        _erase.Clicked += async (_, _) =>
+        {
+            if (!await DisplayAlertAsync("Tout effacer ?", "Le site hors ligne sera supprimé de l'app. Tu devras réimporter les zips.", "Effacer", "Annuler")) return;
+            OfflineSite.Erase();
+            _loaded = false;
+            _web.Source = "about:blank";
+            ShowImport();
+        };
+        var reload = new Button { Text = "Recharger", BackgroundColor = Colors.Transparent, TextColor = Colors.White, HeightRequest = 40, Padding = new Thickness(12, 0) };
+        reload.Clicked += (_, _) =>
+        {
+#if ANDROID
+            if (_web.Handler?.PlatformView is global::Android.Webkit.WebView wv) { wv.LoadUrl("https://pokemaps.net/maps"); return; }
+#endif
+            _web.Source = "https://pokemaps.net/maps";
+        };
         _import.Add(new VerticalStackLayout
         {
             Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
-            Children = { new Label { Text = "Site des cartes hors ligne", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _pick },
+            Children = { new Label { Text = "Site des cartes hors ligne", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _pick, _erase },
         });
 
         var body = new Grid();
