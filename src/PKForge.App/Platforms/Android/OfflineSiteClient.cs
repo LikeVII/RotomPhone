@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using Android.Webkit;
-using Java.IO;
 using PKForge.App.Views;
 
 namespace PKForge.App.Platforms.Android;
@@ -38,13 +37,13 @@ public sealed class OfflineSiteClient : WebViewClient
             var mime = spa ? "text/html" : MimeOf(host, file);
             var text = mime.StartsWith("text/", StringComparison.Ordinal) || mime is "application/json" or "image/svg+xml" or "application/manifest+json";
             var headers = new Dictionary<string, string> { ["Access-Control-Allow-Origin"] = "*", ["Cache-Control"] = "no-store" };
-            return new WebResourceResponse(mime, text ? "utf-8" : null, 200, "OK", headers, new FileInputStream(file));
+            return new WebResourceResponse(mime, text ? "utf-8" : null, 200, "OK", headers, System.IO.File.OpenRead(file));
         }
         catch (Exception) { return NotFound(); }
     }
 
     private static WebResourceResponse NotFound() =>
-        new("text/plain", "utf-8", 404, "Not Found", new Dictionary<string, string>(), new ByteArrayInputStream([]));
+        new("text/plain", "utf-8", 404, "Not Found", new Dictionary<string, string>(), new MemoryStream());
 
     private static bool HasExtension(string path) => Path.GetFileName(path.TrimEnd('/')).Contains('.');
 
