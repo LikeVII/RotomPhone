@@ -41,7 +41,7 @@ public sealed class OfflineSiteClient : WebViewClient
         if (file is null && own && !request!.IsForMainFrame && HasExtension(path)) file = FillFromSite(path, url.EncodedQuery);
         var spa = false;
         // Only a page the person navigates to falls back to the site's home page; a data request must get a real "not found".
-        if (file is null && own && !HasExtension(path) && request!.IsForMainFrame) { file = Locate(host, true, "/", null); spa = file is not null; }
+        if (file is null && own && !HasExtension(path) && WantsPage(request!)) { file = Locate(host, true, "/", null); spa = file is not null; }
         if (file is null) { OfflineLog.Add("404", path.Contains("/tiles/", StringComparison.Ordinal) ? "tiles " + path[..path.LastIndexOf('/')] + " " + Path.GetExtension(path) : host + path + (own || string.IsNullOrEmpty(url.EncodedQuery) ? "" : "?" + url.EncodedQuery)); return NotFound(); }
         try
         {
@@ -86,6 +86,14 @@ public sealed class OfflineSiteClient : WebViewClient
 
     private static WebResourceResponse NotFound() =>
         new("text/plain", "utf-8", 404, "Not Found", new Dictionary<string, string>(), new MemoryStream());
+
+    // A page (as opposed to a data request): the person navigated to it, or the request asks for HTML.
+    private static bool WantsPage(IWebResourceRequest request)
+    {
+        if (request.IsForMainFrame) return true;
+        var headers = request.RequestHeaders;
+        return headers is not null && headers.TryGetValue("Accept", out var accept) && accept is not null && accept.Contains("text/html", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool HasExtension(string path) => Path.GetFileName(path.TrimEnd('/')).Contains('.');
 
