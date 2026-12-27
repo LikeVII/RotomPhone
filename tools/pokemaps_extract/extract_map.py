@@ -1850,6 +1850,174 @@ def is_root(url):
 
 
 
+
+# Files the offline copy was seen asking for and not finding (reported by the app's journal).
+KNOWN_MISSING = (
+    '/assets/ci/maps-square/lumiose/dark/rest.webp',
+    '/assets/y-Bf0hwaV1.svg',
+    '/assets/x-K68P4j4r.svg',
+    '/assets/pearl-I1OnfjeM.svg',
+    '/assets/diamond-BVDBvZJd.svg',
+    '/assets/platinum-CIemoc9e.svg',
+    '/assets/ci/maps-square/paldea/dark/rest.webp',
+    '/assets/ci/cartridges/legends-za.webp',
+    '/assets/ci/cartridges/violet.webp',
+    '/assets/ci/cartridges/scarlet.webp',
+    '/assets/ci/maps-square/blueberry/dark/rest.webp',
+    '/assets/ci/maps-square/galar/dark/rest.webp',
+    '/assets/ci/cartridges/legends-arceus.webp',
+    '/assets/ci/maps-square/sinnoh-bdsp/dark/rest.webp',
+    '/assets/ci/maps-square/kitakami/dark/rest.webp',
+    '/assets/ci/maps-square/hisui/dark/rest.webp',
+    '/assets/ci/maps-square/unova-b2w2/dark/rest.webp',
+    '/assets/ci/cartridges/pearl.webp',
+    '/assets/ci/maps-square/alola/dark/rest.webp',
+    '/assets/ci/cartridges/diamond.webp',
+    '/assets/ci/maps-square/kalos/dark/rest.webp',
+    '/assets/ci/maps-square/sinnoh/dark/rest.webp',
+    '/assets/ci/cartridges/heartgold.webp',
+    '/assets/ci/maps-square/johto-hgss/dark/rest.webp',
+    '/assets/ci/cartridges/platinum.webp',
+    '/assets/ci/cartridges/sapphire.webp',
+    '/assets/ci/cartridges/ruby.webp',
+    '/assets/ci/cartridges/soulsilver.webp',
+    '/assets/ci/maps-square/hoenn/dark/rest.webp',
+    '/assets/ci/maps-square/kanto-frlg/dark/rest.webp',
+    '/assets/ci/cartridges/firered.webp',
+    '/assets/ci/cartridges/leafgreen.webp',
+    '/assets/ci/cartridges/emerald.webp',
+    '/assets/ci/cartridges/silver.webp',
+    '/assets/ci/cartridges/gold.webp',
+    '/assets/ci/maps-square/sevii/dark/rest.webp',
+    '/assets/ci/maps-square/kanto-rby/dark/rest.webp',
+    '/assets/ci/cartridges/red.webp',
+    '/assets/ci/cartridges/blue.webp',
+    '/assets/ci/cartridges/crystal.webp',
+    '/assets/ci/maps-square/winds-waves/dark/rest.webp',
+    '/assets/ci/maps-square/johto-gsc/dark/rest.webp',
+    '/assets/ci/cartridges/yellow.webp',
+    '/assets/maps/gen9-lumiose/preview.webp',
+    '/assets/maps/gen9-paldea/preview.webp',
+    '/assets/maps/gen8-hisui/preview-card.webp',
+    '/assets/maps/gen8-sinnoh/preview-card.webp',
+    '/assets/maps/gen9-lumiose/preview.png',
+    '/assets/maps/gen9-kitakami/preview.webp',
+    '/assets/maps/gen8-galar/preview-card.webp',
+    '/assets/maps/gen9-paldea/preview.png',
+    '/assets/maps/gen9-blueberry/preview.webp',
+    '/assets/maps/gen6-kalos/preview-card.webp',
+    '/assets/maps/gen5-unova/preview-card.webp',
+    '/assets/maps/gen4-johto/preview-card.webp',
+    '/assets/maps/gen4-sinnoh/preview-card.webp',
+    '/assets/maps/gen3-kanto/preview-card.webp',
+    '/assets/maps/gen2-johto/preview-card.webp',
+    '/assets/maps/gen7-alola/preview.webp',
+    '/assets/maps/gen1-kanto/preview-card.webp',
+    '/assets/maps/gen3-hoenn/preview-card.webp',
+    '/assets/ci/maps-square/winds-waves/light/rest.webp',
+    '/assets/ci/maps-square/unova-b2w2/light/rest.webp',
+    '/assets/ci/maps-square/kanto-frlg/light/rest.webp',
+    '/assets/maps/gen3-sevii/preview-card.webp',
+    '/assets/maps/gen9-kitakami/preview.png',
+    '/assets/maps/gen8-sinnoh/preview-card.png',
+    '/assets/maps/gen8-hisui/preview-card.png',
+    '/assets/maps/gen9-blueberry/preview.png',
+    '/assets/maps/gen4-johto/preview-card.png',
+    '/assets/maps/gen4-sinnoh/preview-card.png',
+    '/assets/maps/gen8-galar/preview-card.png',
+    '/assets/maps/gen6-kalos/preview-card.png',
+    '/assets/maps/gen2-johto/preview-card.png',
+    '/assets/maps/gen7-alola/preview.png',
+    '/assets/ci/maps-square/unova-b2w2/light/rest.png',
+    '/assets/maps/gen1-kanto/preview-card.png',
+    '/assets/maps/gen3-sevii/preview-card.png',
+    '/assets/ci/maps-square/winds-waves/light/rest.png',
+    '/assets/ci/maps-square/kanto-frlg/light/rest.png',
+    '/assets/maps/gen3-hoenn/preview-card.png',
+    '/assets/maps/gen5-unova/preview-card.png',
+    '/assets/maps/gen3-kanto/preview-card.png',
+    '/assets/encounter-catch-link-DLrGNiga.js',
+    '/assets/celadon-prizes-DDGbN-lG.js',
+    '/assets/feature-detail-content-CHZp-bL0.css',
+    '/assets/mart-employee-2QmL0YN9.png',
+    '/assets/pokefan-m-BTQIPteJ.png',
+)
+
+
+_NAME_RX = re.compile(r"[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)")
+
+
+def _drop_empty(fetcher, url):
+    """A 404 is remembered as an empty cache file; forget it so the address is asked again."""
+    p = fetcher._path(url)
+    try:
+        if os.path.exists(p) and os.path.getsize(p) == 0:
+            os.remove(p)
+    except OSError:
+        pass
+
+
+def repair_site(fetcher, out, scopes=()):
+    """Second pass: ask again for what the pages still reference but the copy lacks (hashed pictures and chunks, the other tile
+    formats, the 'overview' tile level, and the files the app reported)."""
+    root = os.path.join(out, "_site")
+    if not os.path.isdir(root):
+        return
+    print("[repair] looking for files the site needs and the copy lacks")
+    wanted = set(BASE + u for u in KNOWN_MISSING)
+    extra = os.path.join(out, "missing_urls.txt")
+    if os.path.isfile(extra):
+        for line in open(extra, encoding="utf-8", errors="replace"):
+            m = re.search(r"pokemaps\.net(/\S+)", line)
+            if m:
+                wanted.add(BASE + m.group(1))
+    # hashed names written inside the site's own scripts and styles
+    have = set()
+    assets = os.path.join(root, "assets")
+    if os.path.isdir(assets):
+        for dp, _, names in os.walk(assets):
+            have.update(names)
+    mentioned = set()
+    for dp, _, names in os.walk(root):
+        if "_external" in dp:
+            continue
+        for n in names:
+            if n.lower().endswith((".js", ".css", ".html")):
+                try:
+                    with open(os.path.join(dp, n), encoding="utf-8", errors="replace") as fh:
+                        mentioned.update(_NAME_RX.findall(fh.read()))
+                except OSError:
+                    pass
+    lacking = sorted(x for x in mentioned if x not in have)
+    for x in lacking:
+        wanted.add(BASE + "/assets/" + x)
+    # the other picture format of every tile, and the overview level
+    tile_dirs = {}
+    for dp, _, names in os.walk(root):
+        if os.sep + "tiles" + os.sep in dp + os.sep or dp.endswith(os.sep + "tiles"):
+            tile_dirs[dp] = names
+    for dp, names in tile_dirs.items():
+        rel = os.path.relpath(dp, root).replace(os.sep, "/")
+        for n in names:
+            stem, ext = os.path.splitext(n)
+            if ext.lower() == ".webp":
+                wanted.add("%s/%s/%s.png" % (BASE, rel, stem))
+    for sc in scopes:
+        base = "%s/assets/maps/%s/tiles/overview/%s_overview_" % (BASE, sc, sc.replace("-", "_"))
+        for r in range(10):
+            for c in range(14):
+                for ext in (".png", ".webp"):
+                    wanted.add("%s%03d_%03d%s" % (base, r, c, ext))
+    todo = [u for u in sorted(wanted) if not os.path.exists(mirror_path(u))]
+    print("      %d addresses to ask again (%d hashed names found in the code)" % (len(todo), len(lacking)))
+    for u in todo:
+        _drop_empty(fetcher, u)
+    got = 0
+    for _, body in fetcher.get_many(todo):
+        if body:
+            got += 1
+    print("      repair: %d files found" % got)
+
 def pack_site(out, scopes=()):
     """Cut out/_site into zips small enough for a phone: a base pack, one pack of pictures per map, one for shiny sprites."""
     import zipfile
@@ -1908,6 +2076,12 @@ def extract_all(args):
             raise
         except Exception as exc:
             print("  ! the site mirror stopped: %s" % exc)
+        try:
+            repair_site(fetcher, args.out, scopes)
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:
+            print("  ! the repair pass stopped: %s" % exc)
         try:
             pack_site(args.out, scopes)
         except Exception as exc:
@@ -2200,6 +2374,7 @@ def build_parser():
     p.add_argument("--no-tiles", action="store_true")
     p.add_argument("--no-mirror", dest="mirror", action="store_false", help="do not copy the whole site")
     p.add_argument("--no-sprites", action="store_true")
+    p.add_argument("--repair-only", action="store_true", help="ask again for the files the copy lacks, then cut the zips")
     p.add_argument("--pack-only", action="store_true", help="only cut out/_site into the small zips of out/_packs")
     p.add_argument("--refresh", action="store_true")
     p.add_argument("--workers", type=int, default=MAX_WORKERS)
@@ -2270,7 +2445,7 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    guided = args.url is None and not args.list and not args.pack_only
+    guided = args.url is None and not args.list and not args.pack_only and not args.repair_only
     if guided:
         args = ask_interactively(parser)
         args.interactive = True
@@ -2278,7 +2453,14 @@ def main(argv=None):
 
     rc = 0
     try:
-        if args.pack_only:
+        if args.repair_only:
+            fetcher = Fetcher(args.cache, refresh=args.refresh, workers=args.workers)
+            global MIRROR_DIR
+            MIRROR_DIR = os.path.join(args.out, "_site")
+            scopes = sorted(d for d in os.listdir(args.out) if os.path.isfile(os.path.join(args.out, d, "manifest.json")))
+            repair_site(fetcher, args.out, scopes)
+            pack_site(args.out, scopes)
+        elif args.pack_only:
             pack_site(args.out)
         elif args.list:
             list_maps(Fetcher(args.cache, refresh=args.refresh, workers=args.workers))
