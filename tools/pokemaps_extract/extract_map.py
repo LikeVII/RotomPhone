@@ -1726,12 +1726,15 @@ def _refs_in(url, text, kind):
             continue    # a setting such as "width=device-width, initial-scale=1", not an address
         if c.startswith("//"):
             c = "https:" + c
-        opts = [urljoin(url, c)]
-        if not c.startswith(("/", ".", "http")) and kind == "js":
-            opts.append(urljoin(BASE + "/", c))      # Vite lists chunks as "assets/x.js" relative to the site root
-        for u in opts:
-            if u.startswith("http") and _allowed_host(u):
-                found.add(u.split("?")[0] if urlparse(u).hostname in OWN_HOSTS else u)
+        try:
+            opts = [urljoin(url, c)]
+            if not c.startswith(("/", ".", "http")) and kind == "js":
+                opts.append(urljoin(BASE + "/", c))      # Vite lists chunks as "assets/x.js" relative to the site root
+            for u in opts:
+                if u.startswith("http") and _allowed_host(u):
+                    found.add(u.split("?")[0] if urlparse(u).hostname in OWN_HOSTS else u)
+        except ValueError:
+            continue
     return found
 
 
@@ -1761,9 +1764,22 @@ def mirror_site(fetcher, out, scopes=()):
              "/sw.js", "/service-worker.js", "/registerSW.js", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png", "/maps", "/404.html"]
     seeds += ["/maps/%s" % x for x in scopes]
     queue = [BASE + x for x in seeds]
-    seen, missing = set(), []
+    seen, missing, errors = set(), [], []
     files = 0
     pending = list(dict.fromkeys(queue))
+    try:
+        _crawl(fetcher, pending, seen, missing, errors)
+    except KeyboardInterrupt:
+        raise
+    except Exception as exc:
+        errors.append("crawl stopped: %s: %s" % (type(exc).__name__, exc))
+        print("  ! the crawl stopped (%s); the report is still written" % exc)
+    files = len(seen) - len(missing)
+    return _finish_mirror(fetcher, seen, missing, errors, files)
+
+
+def _crawl(fetcher, pending, seen, missing, errors):
+    files = 0
     while pending and files < 200000:
         batch, pending = pending[:96], pending[96:]
         batch = [u for u in batch if u not in seen]
@@ -1780,22 +1796,33 @@ def mirror_site(fetcher, out, scopes=()):
             if kind is None:
                 continue
             text = body.decode("utf-8", "replace")
-            for ref in _refs_in(url, text, kind):
+            try:
+                refs = _refs_in(url, text, kind)
+            except Exception as exc:        # a strange string in a script must never stop the copy
+                errors.append("%s: %s" % (url, exc))
+                refs = set()
+            for ref in refs:
                 if ref not in seen:
                     pending.append(ref)
             if kind == "js" and urlparse(url).hostname in OWN_HOSTS:
                 pending.append(url + ".map")      # the original source code, when the site publishes it
         if files and files % 500 < 96:
             print("      %d files, %d still to look at" % (files, len(pending)))
+
+
+def _finish_mirror(fetcher, seen, missing, errors, files):
     # every Pokémon picture of the site (names are probed once, then the whole range is taken)
     for folder in ("/sprites/pokemon/regular/", "/sprites/pokemon/shiny/", "/sprites/pokemon/icons/"):
-        if not fetcher.get(BASE + folder + "25_default.png"):
+        try:
+            if not fetcher.get(BASE + folder + "25_default.png"):
+                continue
+        except Exception:
             continue
         urls = [BASE + folder + "%d_default.png" % i for i in range(1, 1130)]
         got = sum(1 for _, b in fetcher.get_many(urls) if b)
         print("      %s: %d pictures" % (folder, got))
-    report = {"files": files, "missing": len(missing), "seen": len(seen)}
-    write_json(os.path.join(MIRROR_DIR, "_mirror_report.json"), dict(report, missingSample=missing[:300]))
+    report = {"files": files, "missing": len(missing), "seen": len(seen), "errors": len(errors)}
+    write_json(os.path.join(MIRROR_DIR, "_mirror_report.json"), dict(report, missingSample=missing[:300], errorSample=errors[:50]))
     print("      mirror: %d files kept, %d addresses had nothing" % (files, len(missing)))
     return report
 
