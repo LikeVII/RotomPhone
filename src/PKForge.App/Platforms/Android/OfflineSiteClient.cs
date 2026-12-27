@@ -48,6 +48,7 @@ public sealed class OfflineSiteClient : WebViewClient
             var mime = spa ? "text/html" : MimeOf(host, file);
             var text = mime.StartsWith("text/", StringComparison.Ordinal) || mime is "application/json" or "image/svg+xml" or "application/manifest+json";
             var headers = new Dictionary<string, string> { ["Access-Control-Allow-Origin"] = "*", ["Cache-Control"] = "no-store" };
+            OfflineLog.Add("OK", spa ? "page " + path : path.Contains("/tiles/", StringComparison.Ordinal) ? "tiles " + path[..path.LastIndexOf('/')] : host + path);
             return new WebResourceResponse(mime, text ? "utf-8" : null, 200, "OK", headers, System.IO.File.OpenRead(file));
         }
         catch (Exception ex) { OfflineLog.Add("ERR", path + " " + ex.Message); return NotFound(); }
@@ -174,8 +175,8 @@ public sealed class OfflineChrome : WebChromeClient
 {
     public override bool OnConsoleMessage(ConsoleMessage? message)
     {
-        if (message is not null && message.InvokeMessageLevel()?.Name() == "ERROR")
-            OfflineLog.Add("JS", (message.Message() ?? "") + " @" + Path.GetFileName(message.SourceId() ?? "") + ":" + message.LineNumber());
+        if (message is not null)
+            OfflineLog.Add("JS-" + (message.InvokeMessageLevel()?.Name() ?? "?"), (message.Message() ?? "") + " @" + Path.GetFileName(message.SourceId() ?? "") + ":" + message.LineNumber());
         return true;
     }
 }

@@ -17,7 +17,7 @@ public static class OfflineLog
         lock (Gate)
         {
             var line = kind + " " + text;
-            if (Lines.Count < 400 && Seen.Add(line)) Lines.Add(line);
+            if (Lines.Count < 700 && Seen.Add(line)) Lines.Add(line);
         }
     }
 
