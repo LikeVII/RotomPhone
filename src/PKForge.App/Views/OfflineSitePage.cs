@@ -37,6 +37,22 @@ public static class OfflineSite
         OfflineLog.Clear();
     }
 
+    /// <summary>When on, a file the copy lacks is taken once from the live site. Turn it off to prove the copy stands alone.</summary>
+    public static bool LiveFill
+    {
+        get { try { return Preferences.Default.Get("site_live_fill", true); } catch (Exception) { return true; } }
+        set { try { Preferences.Default.Set("site_live_fill", value); } catch (Exception) { /* not kept */ } }
+    }
+
+    /// <summary>Packs the whole copy (including what was taken live) into one zip in the cache, ready to be shared or saved.</summary>
+    public static async Task<string> ExportAsync()
+    {
+        var path = Path.Combine(FileSystem.CacheDirectory, "site-copie-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".zip");
+        if (File.Exists(path)) File.Delete(path);
+        await Task.Run(() => ZipFile.CreateFromDirectory(Root, path, CompressionLevel.Fastest, false));
+        return path;
+    }
+
     public static bool Installed => File.Exists(Path.Combine(Root, "index.html")) || InstalledPacks().Count > 0;
 
     public static IReadOnlyList<string> InstalledPacks()
@@ -107,6 +123,8 @@ public sealed class OfflineSitePage : ContentPage
     private readonly Label _status = new() { TextColor = Colors.White, FontSize = 15, HorizontalTextAlignment = TextAlignment.Center };
     private readonly Button _pick = new() { Text = "Importer les zips du site", BackgroundColor = Color.FromArgb("#3B82F6"), TextColor = Colors.White };
     private readonly Button _open = new() { Text = "Ouvrir les cartes", BackgroundColor = Color.FromArgb("#16A34A"), TextColor = Colors.White, IsVisible = false };
+    private readonly Button _live = new() { BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
+    private readonly Button _save = new() { Text = "Sauvegarder la copie", BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _erase = new() { Text = "Tout effacer", BackgroundColor = Color.FromArgb("#B91C1C"), TextColor = Colors.White };
     private bool _loaded;
 
@@ -137,6 +155,22 @@ public sealed class OfflineSitePage : ContentPage
         bar.Add(back, 0); bar.Add(reload, 1); bar.Add(journal, 2); bar.Add(packs, 3);
 
         _open.Clicked += (_, _) => Open();
+        void ShowLive() => _live.Text = OfflineSite.LiveFill ? "Connexion au site : activée (appuie pour couper)" : "Connexion au site : coupée (appuie pour activer)";
+        ShowLive();
+        _live.Clicked += (_, _) => { OfflineSite.LiveFill = !OfflineSite.LiveFill; ShowLive(); };
+        _save.Clicked += async (_, _) =>
+        {
+            _save.IsEnabled = false;
+            try
+            {
+                _status.Text = "Préparation du zip de la copie…";
+                var zip = await OfflineSite.ExportAsync();
+                await Share.Default.RequestAsync(new ShareFileRequest { Title = "Copie du site des cartes", File = new ShareFile(zip) });
+                ShowImport();
+            }
+            catch (Exception ex) { _status.Text = "Sauvegarde impossible : " + ex.Message; }
+            finally { _save.IsEnabled = true; }
+        };
         _pick.Clicked += async (_, _) => await ImportAsync();
         _erase.Clicked += async (_, _) =>
         {
@@ -149,7 +183,7 @@ public sealed class OfflineSitePage : ContentPage
         _import.Add(new VerticalStackLayout
         {
             Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
-            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _erase },
+            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _live, _save, _erase },
         });
 
         var body = new Grid();

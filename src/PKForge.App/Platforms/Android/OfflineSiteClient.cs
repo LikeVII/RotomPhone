@@ -70,6 +70,7 @@ public sealed class OfflineSiteClient : WebViewClient
 
     private static string? FillFromSite(string rawPath, string? query, bool allowHtml)
     {
+        if (!OfflineSite.LiveFill) return null;     // strict offline mode: nothing is ever taken from the site
         try
         {
             var target = PathFor("pokemaps.net", true, rawPath, null);
