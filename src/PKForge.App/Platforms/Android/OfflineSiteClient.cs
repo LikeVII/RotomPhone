@@ -39,7 +39,7 @@ public sealed class OfflineSiteClient : WebViewClient
         }
         var spa = false;
         // Only a page the person navigates to falls back to the site's home page; a data request must get a real "not found".
-        if (file is null && own && !HasExtension(path) && WantsPage(request!)) { file = Locate(host, true, "/", null); spa = file is not null; }
+        if (file is null && own && !HasExtension(path)) { file = Locate(host, true, "/", null); spa = file is not null; }
         // What the copy lacks is left to the web view itself, as when the person visits the site normally (needs a connection).
         if (file is null && own && OfflineSite.LiveFill) { OfflineLog.Add("NET", path); return null; }
         if (file is null) { OfflineLog.Add("404", path.Contains("/tiles/", StringComparison.Ordinal) ? "tiles " + path[..path.LastIndexOf('/')] + " " + Path.GetExtension(path) : host + path + (own || string.IsNullOrEmpty(url.EncodedQuery) ? "" : "?" + url.EncodedQuery)); return NotFound(); }

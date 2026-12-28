@@ -156,27 +156,45 @@ var NAME=/[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{4,12}\.(?:js|css|png|svg|webp|jpe?g|wo
 var REF=/["'`(]((?:\/)?(?:assets|sprites|icons|images|ci|maps)\/[A-Za-z0-9_\-\/.]+\.(?:js|css|png|svg|webp|jpe?g|woff2?|json|mp3|ogg))/g;
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 function b64(buf){var u=new Uint8Array(buf),s='',i=0,H=0x8000;for(;i<u.length;i+=H)s+=String.fromCharCode.apply(null,u.subarray(i,i+H));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
-function add(p){if(!p||C.seen[p]||C.skipSet[p]||SKIP.test(p)||C.n>8000)return;C.seen[p]=1;C.n++;C.q.push(p);}
+function add(p){if(!p||C.seen[p]||C.skipSet[p]||SKIP.test(p)||C.n>20000)return;C.seen[p]=1;C.n++;C.q.push(p);}
 function scan(t){var m;NAME.lastIndex=0;while((m=NAME.exec(t)))add('/assets/'+m[0]);REF.lastIndex=0;while((m=REF.exec(t))){var x=m[1];add(x.charAt(0)=='/'?x:'/'+x);}}
-async function one(p){
+async function one(p,noscan){
  var r;
- try{r=await fetch(p,{credentials:'same-origin'});}catch(e){C.failed++;return;}
- if(r.status==403||r.status==429){C.blocked++;if(C.blocked>=5)C.abort=true;return;}
- if(!r.ok){C.failed++;if(/^\/assets\/maps\/.*\.png$/.test(p))add(p.replace(/\.png$/,'.webp'));return;}
+ try{r=await fetch(p,{credentials:'same-origin'});}catch(e){C.failed++;return 'nf';}
+ if(r.status==403||r.status==429){C.blocked++;if(C.blocked>=5)C.abort=true;return 'blk';}
+ if(!r.ok){C.failed++;if(/^\/assets\/maps\/.*\.png$/.test(p))add(p.replace(/\.png$/,'.webp'));return 'nf';}
  C.blocked=0;
  var ct=(r.headers.get('content-type')||'').toLowerCase();
  var page=!EXT.test(p);
- if(!page&&ct.indexOf('text/html')>=0){C.failed++;return;}
+ if(!page&&ct.indexOf('text/html')>=0){C.failed++;return 'nf';}
  var buf=await r.arrayBuffer();
- if(page||/\.(js|css|json|html)$/i.test(p))scan(new TextDecoder().decode(buf));
+ if(!noscan&&(page||/\.(js|css|json|html)$/i.test(p)))scan(new TextDecoder().decode(buf));
  while(C.out.length>12&&!C.abort)await sleep(100);
  var enc=encodeURIComponent(p),CH=400000,n=Math.max(1,Math.ceil(buf.byteLength/CH));
  for(var i=0;i<n;i++)C.out.push(enc+'|'+i+'|'+n+'|'+b64(buf.slice(i*CH,(i+1)*CH)));
  C.saved++;
+ return 'ok';
+}
+function pad(n){return ('000'+n).slice(-3);}
+async function tiles(job){
+ var f=job.split('|'),base=f[0],name=f[1],size=f[2];
+ var dir=base+'/tiles/'+size+'/'+name+'_'+size+'_';
+ var ext='.webp';
+ var st=await one(dir+'000_000'+ext,true);
+ if(st=='nf'){ext='.png';await sleep(100);st=await one(dir+'000_000'+ext,true);}
+ if(st!='ok')return;
+ for(var r=0;r<60&&!C.abort;r++){
+  for(var c=0;c<60&&!C.abort;c++){
+   if(r==0&&c==0)continue;
+   await sleep(100);
+   var s2=await one(dir+pad(r)+'_'+pad(c)+ext,true);
+   if(s2!='ok'){if(c==0)return;break;}
+  }
+ }
 }
 async function worker(){
  C.active++;
- try{while(!C.abort){var p=C.q.shift();if(!p){if(C.busy==0)break;await sleep(200);continue;}C.busy++;try{await one(p);}finally{C.busy--;}await sleep(150);}}
+ try{while(!C.abort){var p=C.q.shift();if(!p){if(C.busy==0)break;await sleep(200);continue;}C.busy++;try{if(p.indexOf('T:')==0)await tiles(p.slice(2));else await one(p);}finally{C.busy--;}await sleep(150);}}
  finally{C.active--;}
 }
 C.go=function(){C.started=true;if(C.active==0){worker();worker();}};
@@ -279,13 +297,14 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
 
             if (!_stopRequested && _blocked < 5)
             {
-                var plans = MissingInteriorImages();
-                if (plans.Count > 0 && await LoadAsync("https://pokemaps.net/fr/maps"))
+                var todo = ExtraImages();
+                todo.AddRange(InteriorTileJobs());
+                if (todo.Count > 0 && await LoadAsync("https://pokemaps.net/fr/maps"))
                 {
                     await Task.Delay(3000);
                     await EvalAsync(Lib);
-                    await EvalAsync("window.__cap.start(" + JsonSerializer.Serialize(plans) + ");");
-                    await PumpUntilDoneAsync($"Plans des intérieurs ({plans.Count} à chercher)", 2700);
+                    await EvalAsync("window.__cap.start(" + JsonSerializer.Serialize(todo) + ");");
+                    await PumpUntilDoneAsync($"Intérieurs et images ({todo.Count} lots)", 5400);
                 }
             }
 
@@ -297,34 +316,57 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
         finally { _running = false; _stop.IsVisible = false; _go.Text = "Relancer la collecte"; _go.IsVisible = true; }
     }
 
-    // Interior plan images the copy's own tables list (/assets/maps/<scope>/<image>) and that are not stored yet.
-    private static List<string> MissingInteriorImages()
+    // Every interior listed in the copy's own tables: probe jobs for its map tiles (medium and large), unless the first tile is already stored.
+    private static List<string> InteriorTileJobs()
     {
-        var list = new List<string>();
+        var jobs = new List<string>();
         var dir = Path.Combine(OfflineSite.Root, "assets");
-        if (!Directory.Exists(dir)) return list;
+        if (!Directory.Exists(dir)) return jobs;
+        var seen = new HashSet<string>();
         foreach (var file in Directory.EnumerateFiles(dir, "*.interiorConnections-*.json"))
         {
             try
             {
                 using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
                 var root = doc.RootElement;
-                if (!root.TryGetProperty("mapScopeSlug", out var slug) || slug.GetString() is not { Length: > 0 } scope) continue;
-                foreach (var key in new[] { "interiors", "assets" })
+                if (!root.TryGetProperty("mapScopeSlug", out var sc) || sc.GetString() is not { Length: > 0 } scope) continue;
+                if (!root.TryGetProperty("assets", out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
+                foreach (var it in arr.EnumerateArray())
                 {
-                    if (!root.TryGetProperty(key, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
-                    foreach (var it in arr.EnumerateArray())
+                    if (!it.TryGetProperty("slug", out var sl) || sl.GetString() is not { Length: > 0 } slug) continue;
+                    var name = slug.Replace('/', '_').Replace('-', '_');
+                    var baseUrl = $"/assets/maps/{scope}/interiors/{slug}";
+                    foreach (var size in new[] { "medium", "large" })
                     {
-                        if (!it.TryGetProperty("image", out var img) || img.GetString() is not { Length: > 0 } rel) continue;
-                        var path = $"/assets/maps/{scope}/{rel}";
-                        var local = OfflineSite.PathUnder(OfflineSite.Root, path);
-                        if (File.Exists(local) || File.Exists(Path.ChangeExtension(local, ".webp"))) continue;
-                        if (!list.Contains(path)) list.Add(path);
+                        var first = $"{baseUrl}/tiles/{size}/{name}_{size}_000_000";
+                        var local = OfflineSite.PathUnder(OfflineSite.Root, first + ".webp");
+                        if (File.Exists(local) || File.Exists(Path.ChangeExtension(local, ".png"))) continue;
+                        var job = $"T:{baseUrl}|{name}|{size}";
+                        if (seen.Add(job)) jobs.Add(job);
                     }
                 }
             }
             catch (Exception) { /* an unreadable table is skipped */ }
         }
+        return jobs;
+    }
+
+    // Small fixed lists the journal showed missing: game boxes, ball icons, shiny sprites of every Pokémon whose normal sprite is stored.
+    private static List<string> ExtraImages()
+    {
+        var list = new List<string>();
+        string[] games = ["red", "blue", "yellow", "gold", "silver", "crystal", "ruby", "sapphire", "emerald", "firered", "leafgreen", "diamond", "pearl", "platinum", "heartgold", "soulsilver", "black", "white", "black-2", "white-2", "x", "y", "sun", "moon", "ultra-sun", "ultra-moon", "sword", "shield", "brilliant-diamond", "shining-pearl", "legends-arceus", "scarlet", "violet", "legends-za", "lets-go-pikachu", "lets-go-eevee"];
+        foreach (var g in games) list.Add($"/assets/cartridges/{g}.webp");
+        string[] balls = ["poke", "great", "ultra", "master", "safari", "luxury", "nest", "net", "dive", "timer", "repeat", "quick", "dusk", "heal", "premier", "level", "lure", "moon", "friend", "love", "heavy", "fast", "sport", "park", "dream", "beast", "cherish"];
+        foreach (var b in balls) { list.Add($"/sprites/items/ball/{b}.png"); list.Add($"/assets/article-design/ball-page-icons/{b}-64.webp"); }
+        list.Add("/sprites/items/medicine/super-potion.png");
+        var reg = Path.Combine(OfflineSite.Root, "sprites", "pokemon", "regular");
+        if (Directory.Exists(reg))
+            foreach (var f in Directory.EnumerateFiles(reg, "*.png"))
+            {
+                var n = Path.GetFileName(f);
+                if (!File.Exists(Path.Combine(OfflineSite.Root, "sprites", "pokemon", "shiny", n))) list.Add("/sprites/pokemon/shiny/" + n);
+            }
         return list;
     }
 
