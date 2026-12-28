@@ -296,10 +296,10 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
             if (hash < 0) return;
             var st = r[..hash].Split('|');
             var empty = hash == r.Length - 1;
-            if (empty) { } else Absorb(r[(hash + 1)..]);
+            if (!empty) Absorb(r[(hash + 1)..]);
             if (st.Length >= 5)
             {
-                _failed = Math.Max(_failed, 0);
+                if (int.TryParse(st[1], out var fl)) _failed = fl;
                 int.TryParse(st[2], out var bl);
                 if (bl > _blocked) _blocked = bl;
                 Say($"{label} : {_written} fichiers reçus, {st[3]} en attente…");
