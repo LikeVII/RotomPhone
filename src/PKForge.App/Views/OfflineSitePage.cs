@@ -242,7 +242,7 @@ public sealed class OfflineSitePage : ContentPage
         bar.Add(back, 0); bar.Add(reload, 1); bar.Add(journal, 2); bar.Add(packs, 3);
 
         _open.Clicked += (_, _) => Open();
-        void ShowLive() => _live.Text = OfflineSite.LiveFill ? "Connexion au site : activée (appuie pour couper)" : "Connexion au site : coupée (appuie pour activer)";
+        void ShowLive() => _live.Text = OfflineSite.LiveFill ? "Quand il manque un fichier : le charger en ligne (activé)" : "Quand il manque un fichier : ne rien charger (hors ligne strict)";
         ShowLive();
         _live.Clicked += (_, _) => { OfflineSite.LiveFill = !OfflineSite.LiveFill; ShowLive(); };
         _pre.Clicked += async (_, _) =>
@@ -281,7 +281,7 @@ public sealed class OfflineSitePage : ContentPage
         _import.Add(new VerticalStackLayout
         {
             Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
-            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _pre, _live, _save, _erase },
+            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _live, _save, _erase },
         });
 
         var body = new Grid();

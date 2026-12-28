@@ -37,16 +37,11 @@ public sealed class OfflineSiteClient : WebViewClient
             foreach (var other in ext == ".png" ? new[] { ".webp" } : ext == ".webp" ? new[] { ".png" } : Array.Empty<string>())
                 file ??= Locate(host, true, path[..^ext.Length] + other, null);
         }
-        // A file the copy lacks is taken from the live site once (when there is a connection) and kept for good.
-        if (file is null && own && !request!.IsForMainFrame && HasExtension(path)) file = FillFromSite(path, url.EncodedQuery, false);
         var spa = false;
         // Only a page the person navigates to falls back to the site's home page; a data request must get a real "not found".
-        if (file is null && own && !HasExtension(path) && WantsPage(request!))
-        {
-            // The page itself may be missing from the copy: take it from the live site once, else use the home page (also taken live if it is missing).
-            file = FillFromSite(path, null, true);
-            if (file is null) { file = Locate(host, true, "/", null) ?? FillFromSite("/", null, true); spa = file is not null; }
-        }
+        if (file is null && own && !HasExtension(path) && WantsPage(request!)) { file = Locate(host, true, "/", null); spa = file is not null; }
+        // What the copy lacks is left to the web view itself, as when the person visits the site normally (needs a connection).
+        if (file is null && own && OfflineSite.LiveFill) { OfflineLog.Add("NET", path); return null; }
         if (file is null) { OfflineLog.Add("404", path.Contains("/tiles/", StringComparison.Ordinal) ? "tiles " + path[..path.LastIndexOf('/')] + " " + Path.GetExtension(path) : host + path + (own || string.IsNullOrEmpty(url.EncodedQuery) ? "" : "?" + url.EncodedQuery)); return NotFound(); }
         try
         {
