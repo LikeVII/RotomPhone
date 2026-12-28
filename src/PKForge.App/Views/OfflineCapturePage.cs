@@ -162,7 +162,7 @@ async function one(p){
  var r;
  try{r=await fetch(p,{credentials:'same-origin'});}catch(e){C.failed++;return;}
  if(r.status==403||r.status==429){C.blocked++;if(C.blocked>=5)C.abort=true;return;}
- if(!r.ok){C.failed++;return;}
+ if(!r.ok){C.failed++;if(/^\/assets\/maps\/.*\.png$/.test(p))add(p.replace(/\.png$/,'.webp'));return;}
  C.blocked=0;
  var ct=(r.headers.get('content-type')||'').toLowerCase();
  var page=!EXT.test(p);
@@ -277,12 +277,55 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
                 await Task.Delay(1500);
             }
 
+            if (!_stopRequested && _blocked < 5)
+            {
+                var plans = MissingInteriorImages();
+                if (plans.Count > 0 && await LoadAsync("https://pokemaps.net/fr/maps"))
+                {
+                    await Task.Delay(3000);
+                    await EvalAsync(Lib);
+                    await EvalAsync("window.__cap.start(" + JsonSerializer.Serialize(plans) + ");");
+                    await PumpUntilDoneAsync($"Plans des intérieurs ({plans.Count} à chercher)", 2700);
+                }
+            }
+
             var moved = Merge();
             var why = _blocked >= 5 ? " Le site a refusé plusieurs demandes : j'ai arrêté pour ne pas l'embêter." : _stopRequested ? " Arrêté par toi." : "";
             Say($"Terminé : {moved} fichiers ajoutés à la copie ({_bytes / 1048576} Mo reçus, {_failed} introuvables).{why}\n\nRetourne, mets l'interrupteur « hors ligne strict », coupe la connexion et teste les cartes. Puis envoie-moi le Journal.");
         }
         catch (Exception ex) { Say("Interrompu : " + ex.Message + "\nCe qui était déjà reçu est gardé."); try { Merge(); } catch (Exception) { /* nothing more to do */ } }
         finally { _running = false; _stop.IsVisible = false; _go.Text = "Relancer la collecte"; _go.IsVisible = true; }
+    }
+
+    // Interior plan images the copy's own tables list (/assets/maps/<scope>/<image>) and that are not stored yet.
+    private static List<string> MissingInteriorImages()
+    {
+        var list = new List<string>();
+        var dir = Path.Combine(OfflineSite.Root, "assets");
+        if (!Directory.Exists(dir)) return list;
+        foreach (var file in Directory.EnumerateFiles(dir, "*.interiorConnections-*.json"))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("mapScopeSlug", out var slug) || slug.GetString() is not { Length: > 0 } scope) continue;
+                foreach (var key in new[] { "interiors", "assets" })
+                {
+                    if (!root.TryGetProperty(key, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var it in arr.EnumerateArray())
+                    {
+                        if (!it.TryGetProperty("image", out var img) || img.GetString() is not { Length: > 0 } rel) continue;
+                        var path = $"/assets/maps/{scope}/{rel}";
+                        var local = OfflineSite.PathUnder(OfflineSite.Root, path);
+                        if (File.Exists(local) || File.Exists(Path.ChangeExtension(local, ".webp"))) continue;
+                        if (!list.Contains(path)) list.Add(path);
+                    }
+                }
+            }
+            catch (Exception) { /* an unreadable table is skipped */ }
+        }
+        return list;
     }
 
     private async Task PumpUntilDoneAsync(string label, int timeoutSeconds)
