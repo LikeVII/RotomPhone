@@ -168,6 +168,7 @@ class Fetcher:
         except (OSError, ValueError):
             pass
         self.stats = {"hits": 0, "bytes": 0, "requests": 0}
+        self.offline = False         # when set: never contact the site, answer from the cache only
         self.fresh_after = None      # when set: pages, scripts and styles cached before this moment are asked again
 
     @staticmethod
@@ -236,6 +237,8 @@ class Fetcher:
         if hit is not None:
             self._to_mirror(url, hit)
             return hit
+        if self.offline:
+            return None
         self._check_host(url)
         self._throttle()
         self.stats["requests"] += 1
@@ -2020,15 +2023,16 @@ def finish_site(fetcher, out, scopes):
     """One command for everything: the current pages and scripts when the site answers (else the ones already kept), the French
     version, the files still missing, and the zips."""
     try:
-        reachable = bool(fetcher.get(BASE + "/"))
+        reachable = bool(fetcher.get(BASE + "/", refresh=True))     # a real request, not the cache
     except Exception:
         reachable = False
     if reachable:
         resync_site(fetcher, out, scopes)
         return
-    print("  ! the site does not answer right now: the copy is rebuilt from what was already kept")
+    print("  ! the site refuses or does not answer: nothing is asked of it, the copy is rebuilt from what was already kept")
     global MIRROR_DIR
     MIRROR_DIR = os.path.join(out, "_site")
+    fetcher.offline = True
     mirror_site(fetcher, out, scopes)
     pack_site(out, scopes)
 
