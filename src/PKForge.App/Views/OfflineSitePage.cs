@@ -65,12 +65,15 @@ public static class OfflineSite
 
     private static readonly Regex NameRx = new(@"[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{4,12}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)", RegexOptions.Compiled);
 
-    private static string LocalPath(string rawPath)
+    private static string LocalPath(string rawPath) => PathUnder(Root, rawPath);
+
+    /// <summary>The file a site path is stored in under <paramref name="root"/> (same rules as the extractor and the request interceptor).</summary>
+    public static string PathUnder(string root, string rawPath)
     {
         var path = rawPath.Length == 0 ? "/" : rawPath;
         if (path.EndsWith('/') || !Path.GetFileName(path).Contains('.')) path = path.TrimEnd('/') + "/index.html";
         var segs = path.Split('/').Where(x => x.Length > 0 && x != "." && x != "..").Select(x => new string(x.Select(c => "<>:\"|?*\\".Contains(c) ? '_' : c).ToArray()));
-        return Path.Combine(new[] { Root }.Concat(segs).ToArray());
+        return Path.Combine(new[] { root }.Concat(segs).ToArray());
     }
 
     private static async Task<bool> TakeAsync(string rawPath, bool allowHtml)
@@ -211,6 +214,7 @@ public sealed class OfflineSitePage : ContentPage
     private readonly Button _open = new() { Text = "Ouvrir les cartes", BackgroundColor = Color.FromArgb("#16A34A"), TextColor = Colors.White, IsVisible = false };
     private readonly Button _live = new() { BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _pre = new() { Text = "Tout précharger (connexion requise)", BackgroundColor = Color.FromArgb("#7C3AED"), TextColor = Colors.White };
+    private readonly Button _collect = new() { Text = "Collecte finale (connexion requise)", BackgroundColor = Color.FromArgb("#7C3AED"), TextColor = Colors.White };
     private readonly Button _save = new() { Text = "Sauvegarder la copie", BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _erase = new() { Text = "Tout effacer", BackgroundColor = Color.FromArgb("#B91C1C"), TextColor = Colors.White };
     private bool _loaded;
@@ -256,6 +260,7 @@ public sealed class OfflineSitePage : ContentPage
             catch (Exception ex) { _status.Text = "Préchargement interrompu : " + ex.Message; }
             finally { _pre.IsEnabled = true; }
         };
+        _collect.Clicked += async (_, _) => await Navigation.PushAsync(new OfflineCapturePage());
         _save.Clicked += async (_, _) =>
         {
             _save.IsEnabled = false;
@@ -281,7 +286,7 @@ public sealed class OfflineSitePage : ContentPage
         _import.Add(new VerticalStackLayout
         {
             Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
-            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _live, _save, _erase },
+            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _collect, _live, _save, _erase, new Label { Text = "Cartes : pokemaps.net, utilisé avec l'accord de son propriétaire.", TextColor = Color.FromArgb("#94A3B8"), FontSize = 12, HorizontalTextAlignment = TextAlignment.Center } },
         });
 
         var body = new Grid();
