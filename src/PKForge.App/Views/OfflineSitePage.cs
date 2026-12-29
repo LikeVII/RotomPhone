@@ -47,6 +47,30 @@ public static class OfflineSite
     }
 
     /// <summary>Packs the whole copy (including what was taken live) into one zip in the cache, ready to be shared or saved.</summary>
+    private static readonly object MissGate = new();
+    private static HashSet<string>? _miss;
+    public static string MissingFile => Path.Combine(FileSystem.AppDataDirectory, "site-missing.txt");
+
+    /// <summary>Remembers a file the site asked for and the copy lacked, so the next "Compléter" fetches exactly those.</summary>
+    public static void NoteMissing(string path)
+    {
+        try
+        {
+            lock (MissGate)
+            {
+                _miss ??= File.Exists(MissingFile) ? new HashSet<string>(File.ReadAllLines(MissingFile)) : [];
+                if (_miss.Count < 30000 && path.StartsWith('/') && _miss.Add(path)) File.AppendAllText(MissingFile, path + "\n");
+            }
+        }
+        catch (Exception) { /* the note is only a convenience */ }
+    }
+
+    public static List<string> ReadMissing()
+    {
+        try { lock (MissGate) return File.Exists(MissingFile) ? File.ReadAllLines(MissingFile).Where(x => x.StartsWith('/')).Distinct().ToList() : []; }
+        catch (Exception) { return []; }
+    }
+
     public static async Task<string> ExportAsync()
     {
         var path = Path.Combine(FileSystem.CacheDirectory, "site-copie-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".zip");

@@ -15,12 +15,56 @@ public sealed class OfflineCapturePage : ContentPage
         "rse/hoenn", "b2w2/unova", "xy/kalos", "swsh/galar", "la/hisui", "bdsp/sinnoh", "lza/lumiose", "gsc/johto",
     ];
 
+    private static readonly string[] ItemSprites =
+    [
+        "/sprites/items/medicine/awakening.png",
+        "/sprites/items/medicine/antidote.png",
+        "/sprites/items/medicine/carbos.png",
+        "/sprites/items/medicine/burn-heal.png",
+        "/sprites/items/medicine/elixir.png",
+        "/sprites/items/battle-item/dire-hit.png",
+        "/sprites/items/medicine/calcium.png",
+        "/sprites/items/medicine/ether.png",
+        "/sprites/items/exp-candy/xs.png",
+        "/sprites/items/medicine/full-heal.png",
+        "/sprites/items/medicine/hp-up.png",
+        "/sprites/items/medicine/max-revive.png",
+        "/sprites/items/medicine/paralyze-heal.png",
+        "/sprites/items/medicine/potion.png",
+        "/sprites/items/medicine/rare-candy.png",
+        "/sprites/items/medicine/revive.png",
+        "/sprites/items/medicine/zinc.png",
+        "/sprites/items/other-item/bottle-cap.png",
+        "/sprites/items/valuable-item/nugget.png",
+        "/sprites/items/other-item/poke-doll.png",
+        "/sprites/items/other-item/soothe-bell.png",
+        "/sprites/items/mint/attack.png",
+        "/sprites/items/mint/defense.png",
+        "/sprites/items/mint/special-defense.png",
+        "/sprites/items/evo-item/cracked-pot.png",
+        "/sprites/items/valuable-item/comet-shard.png",
+        "/sprites/items/exp-candy/m.png",
+        "/sprites/items/exp-candy/l.png",
+        "/sprites/items/medicine/fresh-water.png",
+        "/sprites/items/evo-item/fire-stone.png",
+        "/sprites/items/battle-item/guard-spec.png",
+        "/sprites/items/mint/speed.png",
+        "/sprites/items/medicine/hyper-potion.png",
+        "/sprites/items/medicine/ice-heal.png",
+        "/sprites/items/medicine/full-restore.png",
+        "/sprites/items/valuable-item/big-nugget.png",
+        "/sprites/items/valuable-item/big-pearl.png",
+        "/sprites/items/medicine/protein.png",
+        "/sprites/items/valuable-item/pearl.png",
+        "/assets/scarlet-violet-BCjxipcn.json",
+    ];
+
     private const string Lib = """
 (function(){
 if(window.__cap)return;
 var C=window.__cap={q:[],seen:{},skipSet:{},out:[],active:0,busy:0,saved:0,failed:0,blocked:0,n:0,abort:false,started:false};
 var SKIP=/\/(tiles|og|search-preview)\//;
-var EXT=/\.(js|css|png|svg|webp|jpe?g|gif|woff2?|json|mp3|ogg|ico|txt|xml|webmanifest|mp4|webm)$/i;
+var EXT=/\.(js|mjs|glb|gltf|bin|wasm|ktx2|hdr|css|png|svg|webp|jpe?g|gif|woff2?|json|mp3|ogg|ico|txt|xml|webmanifest|mp4|webm)$/i;
 var NAME=/[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)/g;
 var REF=/["'`(]((?:\/)?(?:assets|sprites|icons|images|ci|maps)\/[A-Za-z0-9_\-\/.]+\.(?:js|css|png|svg|webp|jpe?g|woff2?|json|mp3|ogg))/g;
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
@@ -37,7 +81,7 @@ async function one(p,noscan){
  var page=!EXT.test(p);
  if(!page&&ct.indexOf('text/html')>=0){C.failed++;return 'nf';}
  var buf=await r.arrayBuffer();
- if(!noscan&&!C.noscan&&(page||/\.(js|css|json|html)$/i.test(p)))scan(new TextDecoder().decode(buf));
+ if(!noscan&&!C.noscan&&(page||/\.(js|mjs|css|json|html)$/i.test(p)))scan(new TextDecoder().decode(buf));
  while(C.out.length>12&&!C.abort)await sleep(100);
  var enc=encodeURIComponent(p),CH=400000,n=Math.max(1,Math.ceil(buf.byteLength/CH));
  for(var i=0;i<n;i++)C.out.push(enc+'|'+i+'|'+n+'|'+b64(buf.slice(i*CH,(i+1)*CH)));
@@ -136,7 +180,8 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
     }
 
     private static readonly System.Text.RegularExpressions.Regex NameRx = new(@"[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)", System.Text.RegularExpressions.RegexOptions.Compiled);
-    private static readonly System.Text.RegularExpressions.Regex RefRx = new(@"[""'`(]((?:/)?(?:assets|sprites|icons|images|ci|maps)/[A-Za-z0-9_\-/.]+\.(?:js|css|png|svg|webp|jpe?g|woff2?|json|mp3|ogg))", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex RefRx = new(@"[""'`(]((?:/)?(?:assets|sprites|icons|images|ci|maps|area-zero-renderer)/[A-Za-z0-9_\-/.]+\.(?:js|mjs|css|png|svg|webp|jpe?g|gif|glb|gltf|bin|wasm|ktx2|hdr|woff2?|json|mp3|ogg))", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex RelRx = new(@"[""'`]((?:\.{1,2}/|/)?[A-Za-z0-9_\-/.]+\.(?:js|mjs|json|glb|gltf|bin|wasm|ktx2|hdr|png|jpe?g|webp|gif|svg))[""'`]", System.Text.RegularExpressions.RegexOptions.Compiled);
     private readonly HashSet<string> _dead = [];
 
     // Walks the copy from the site's entry pages through every script/style they name, and lists what is named but not stored (so nothing is guessed).
@@ -163,10 +208,19 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
             }
             reached++;
             var ext = Path.GetExtension(path).ToLowerInvariant();
-            if (ext is not ("" or ".html" or ".js" or ".css")) continue;
+            if (ext is not ("" or ".html" or ".js" or ".mjs" or ".css")) continue;
             string text;
             try { text = File.ReadAllText(file); } catch (Exception) { continue; }
             foreach (System.Text.RegularExpressions.Match m in NameRx.Matches(text)) Add("/assets/" + m.Value);
+            if (path.StartsWith("/area-zero-renderer/"))
+            {
+                var dir = path[..(path.LastIndexOf('/') + 1)];
+                foreach (System.Text.RegularExpressions.Match m in RelRx.Matches(text))
+                {
+                    var rel = m.Groups[1].Value;
+                    try { Add(new Uri(new Uri("https://x" + dir), rel).AbsolutePath); } catch (UriFormatException) { /* not a path */ }
+                }
+            }
             foreach (System.Text.RegularExpressions.Match m in RefRx.Matches(text)) Add(m.Groups[1].Value.StartsWith('/') ? m.Groups[1].Value : "/" + m.Groups[1].Value);
         }
         return missing;
@@ -217,6 +271,9 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
                 var seeds = new List<string> { "/", "/fr", "/fr/maps", "/maps" };
                 foreach (var r in Routes) { seeds.Add("/fr/maps/" + r); seeds.Add("/maps/" + r); }
                 seeds.AddRange(ExtraImages());
+                seeds.AddRange(OfflineSite.ReadMissing().Where(x => !x.Contains("/tiles/") && !File.Exists(OfflineSite.PathUnder(OfflineSite.Root, x))));
+                seeds.AddRange(ItemSprites.Where(x => !File.Exists(OfflineSite.PathUnder(OfflineSite.Root, x))));
+                seeds.Add("/fr/maps/sv/paldea/area-zero");
                 await EvalAsync("window.__cap.start(" + JsonSerializer.Serialize(seeds.Distinct().ToList()) + ");");
                 await PumpUntilDoneAsync("Pages de base", 400);
                 await CompleteCodeAsync("Code du site");
@@ -230,6 +287,17 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
                     await EvalAsync("window.__cap.noscan=true;window.__cap.skip(" + JsonSerializer.Serialize(_known) + ");window.__cap.grab();");
                     await PumpUntilDoneAsync($"Carte {i + 1}/{Routes.Length}", 90);
                     await Task.Delay(1500);
+                }
+                if (!_stopRequested && _blocked < 5)
+                {
+                    Say("Zone Zéro (vue 3D)…");
+                    if (await LoadAsync("https://pokemaps.net/fr/maps/sv/paldea/area-zero"))
+                    {
+                        await Task.Delay(15000);
+                        await EvalAsync(Lib);
+                        await EvalAsync("window.__cap.noscan=true;window.__cap.grab();");
+                        await PumpUntilDoneAsync("Zone Zéro", 240);
+                    }
                 }
                 if (!_stopRequested && _blocked < 5 && await FreshPageAsync()) await CompleteCodeAsync("Vérification finale");
             }
