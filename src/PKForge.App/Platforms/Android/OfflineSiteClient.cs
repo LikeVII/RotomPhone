@@ -158,6 +158,8 @@ public sealed class OfflineSiteClient : WebViewClient
             ".ttf" => "font/ttf",
             ".otf" => "font/otf",
             ".wasm" => "application/wasm",
+            ".glb" => "model/gltf-binary",
+            ".gltf" => "model/gltf+json",
             ".mp3" => "audio/mpeg",
             ".ogg" => "audio/ogg",
             ".wav" => "audio/wav",
