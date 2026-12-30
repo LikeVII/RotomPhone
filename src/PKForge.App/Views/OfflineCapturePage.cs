@@ -182,6 +182,7 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
     private static readonly System.Text.RegularExpressions.Regex NameRx = new(@"[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static readonly System.Text.RegularExpressions.Regex RefRx = new(@"[""'`(]((?:/)?(?:assets|sprites|icons|images|ci|maps|area-zero-renderer)/[A-Za-z0-9_\-/.]+\.(?:js|mjs|css|png|svg|webp|jpe?g|gif|glb|gltf|bin|wasm|ktx2|hdr|woff2?|json|mp3|ogg))", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static readonly System.Text.RegularExpressions.Regex RelRx = new(@"[""'`]((?:\.{1,2}/|/)?[A-Za-z0-9_\-/.]+\.(?:js|mjs|json|glb|gltf|bin|wasm|ktx2|hdr|png|jpe?g|webp|gif|svg))[""'`]", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex TileRx = new(@"^(/assets/maps/.+)/tiles/(small|medium|large)/(.+)_(?:small|medium|large)_\d{3}_\d{3}\.(?:webp|png)$", System.Text.RegularExpressions.RegexOptions.Compiled);
     private readonly HashSet<string> _dead = [];
 
     // Walks the copy from the site's entry pages through every script/style they name, and lists what is named but not stored (so nothing is guessed).
@@ -271,7 +272,13 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
                 var seeds = new List<string> { "/", "/fr", "/fr/maps", "/maps" };
                 foreach (var r in Routes) { seeds.Add("/fr/maps/" + r); seeds.Add("/maps/" + r); }
                 seeds.AddRange(ExtraImages());
-                seeds.AddRange(OfflineSite.ReadMissing().Where(x => !x.Contains("/tiles/") && !File.Exists(OfflineSite.PathUnder(OfflineSite.Root, x))));
+                foreach (var miss in OfflineSite.ReadMissing())
+                {
+                    if (File.Exists(OfflineSite.PathUnder(OfflineSite.Root, miss))) continue;
+                    var tm = TileRx.Match(miss);
+                    if (tm.Success) seeds.Add($"T:{tm.Groups[1].Value}|{tm.Groups[3].Value}|{tm.Groups[2].Value}");
+                    else seeds.Add(miss);
+                }
                 seeds.AddRange(ItemSprites.Where(x => !File.Exists(OfflineSite.PathUnder(OfflineSite.Root, x))));
                 seeds.Add("/fr/maps/sv/paldea/area-zero");
                 await EvalAsync("window.__cap.start(" + JsonSerializer.Serialize(seeds.Distinct().ToList()) + ");");
@@ -342,6 +349,8 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
                     if (!it.TryGetProperty("slug", out var sl) || sl.GetString() is not { Length: > 0 } slug) continue;
                     var name = slug.Replace('/', '_').Replace('-', '_');
                     var baseUrl = $"/assets/maps/{scope}/interiors/{slug}";
+                    var prev = baseUrl + "/preview.webp";
+                    if (!File.Exists(OfflineSite.PathUnder(OfflineSite.Root, prev)) && seen.Add(prev)) jobs.Add(prev);
                     foreach (var size in new[] { "medium", "large" })
                     {
                         var first = $"{baseUrl}/tiles/{size}/{name}_{size}_000_000";
