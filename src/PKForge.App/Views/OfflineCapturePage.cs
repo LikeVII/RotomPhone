@@ -181,7 +181,7 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
 
     private static readonly System.Text.RegularExpressions.Regex NameRx = new(@"[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2?|json)", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static readonly System.Text.RegularExpressions.Regex RefRx = new(@"[""'`(]((?:/)?(?:assets|sprites|icons|images|ci|maps|area-zero-renderer)/[A-Za-z0-9_\-/.]+\.(?:js|mjs|css|png|svg|webp|jpe?g|gif|glb|gltf|bin|wasm|ktx2|hdr|gz|woff2?|json|mp3|ogg))", System.Text.RegularExpressions.RegexOptions.Compiled);
-    private static readonly System.Text.RegularExpressions.Regex RelRx = new(@"[""'`]((?:\.{1,2}/|/)?[A-Za-z0-9_\-/.]+\.(?:js|mjs|json|glb|gltf|bin|wasm|ktx2|hdr|png|jpe?g|webp|gif|svg))[""'`]", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex RelRx = new(@"[""'`]((?:\.{1,2}/|/)?[A-Za-z0-9_\-/.]+\.(?:js|mjs|json|glb|gltf|bin|wasm|ktx2|hdr|gz|jsonl|png|jpe?g|webp|gif|svg))[""'`]", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static readonly System.Text.RegularExpressions.Regex TileRx = new(@"^(/assets/maps/.+)/tiles/(small|medium|large)/(.+)_(?:small|medium|large)_\d{3}_\d{3}\.(?:webp|png)$", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static readonly System.Text.RegularExpressions.Regex AnyFileRx = new(@"""((?:\.{1,2}/)?[A-Za-z0-9_\-/.]+\.[A-Za-z0-9]{2,5})""", System.Text.RegularExpressions.RegexOptions.Compiled);
     private readonly HashSet<string> _dead = [];
