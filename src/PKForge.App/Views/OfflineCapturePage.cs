@@ -283,7 +283,7 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
                 seeds.AddRange(ItemSprites.Where(x => !File.Exists(OfflineSite.PathUnder(OfflineSite.Root, x))));
                 seeds.Add("/fr/maps/sv/paldea/area-zero");
                 await EvalAsync("window.__cap.start(" + JsonSerializer.Serialize(seeds.Distinct().ToList()) + ");");
-                await PumpUntilDoneAsync("Pages de base", 400);
+                await PumpUntilDoneAsync("Pages de base", 1800);
                 await CompleteCodeAsync("Code du site");
 
                 for (var i = 0; i < Routes.Length && !_stopRequested && _blocked < 5; i++)
