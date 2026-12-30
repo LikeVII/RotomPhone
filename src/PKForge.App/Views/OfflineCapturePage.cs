@@ -277,7 +277,7 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
                 {
                     if (File.Exists(OfflineSite.PathUnder(OfflineSite.Root, miss))) continue;
                     var tm = TileRx.Match(miss);
-                    if (tm.Success) seeds.Add($"T:{tm.Groups[1].Value}|{tm.Groups[3].Value}|{tm.Groups[2].Value}");
+                    if (tm.Success) foreach (var sz in new[] { "small", "medium", "large" }) seeds.Add($"T:{tm.Groups[1].Value}|{tm.Groups[3].Value}|{sz}");
                     else seeds.Add(miss);
                 }
                 seeds.AddRange(ItemSprites.Where(x => !File.Exists(OfflineSite.PathUnder(OfflineSite.Root, x))));
