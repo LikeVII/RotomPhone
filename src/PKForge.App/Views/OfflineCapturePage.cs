@@ -69,7 +69,7 @@ var NAME=/[A-Za-z0-9_.\-]+-[A-Za-z0-9_\-]{8}\.(?:js|css|png|svg|webp|jpe?g|woff2
 var REF=/["'`(]((?:\/)?(?:assets|sprites|icons|images|ci|maps)\/[A-Za-z0-9_\-\/.]+\.(?:js|css|png|svg|webp|jpe?g|woff2?|json|mp3|ogg))/g;
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 function b64(buf){var u=new Uint8Array(buf),s='',i=0,H=0x8000;for(;i<u.length;i+=H)s+=String.fromCharCode.apply(null,u.subarray(i,i+H));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
-function add(p){if(!p||C.seen[p]||C.skipSet[p]||SKIP.test(p)||C.n>20000)return;C.seen[p]=1;C.n++;C.q.push(p);}
+function add(p){if(!p||C.seen[p]||C.skipSet[p]||(p.charAt(1)!=':'&&SKIP.test(p))||C.n>20000)return;C.seen[p]=1;C.n++;C.q.push(p);}
 function scan(t){var m;NAME.lastIndex=0;while((m=NAME.exec(t)))add('/assets/'+m[0]);REF.lastIndex=0;while((m=REF.exec(t))){var x=m[1];add(x.charAt(0)=='/'?x:'/'+x);}}
 async function one(p,noscan){
  var r;
@@ -90,8 +90,9 @@ async function one(p,noscan){
 }
 function pad(n){return ('000'+n).slice(-3);}
 async function tiles(job){
- var f=job.split('|'),base=f[0],name=f[1],size=f[2];
- var dir=base+'/tiles/'+size+'/'+name+'_'+size+'_';
+ var f=job.split('|'),dir;
+ if(f[0].indexOf('G:')==0)dir=f[0].slice(2)+'/'+f[1];
+ else dir=f[0]+'/tiles/'+f[2]+'/'+f[1]+'_'+f[2]+'_';
  var ext='.webp';
  var st=await one(dir+'000_000'+ext,true);
  if(st=='nf'){ext='.png';await sleep(100);st=await one(dir+'000_000'+ext,true);}
@@ -107,7 +108,7 @@ async function tiles(job){
 }
 async function worker(){
  C.active++;
- try{while(!C.abort){var p=C.q.shift();if(!p){if(C.busy==0)break;await sleep(200);continue;}C.busy++;try{if(p.indexOf('T:')==0)await tiles(p.slice(2));else await one(p);}finally{C.busy--;}await sleep(150);}}
+ try{while(!C.abort){var p=C.q.shift();if(!p){if(C.busy==0)break;await sleep(200);continue;}C.busy++;try{if(p.indexOf('T:')==0||p.indexOf('G:')==0)await tiles(p.indexOf('G:')==0?p:p.slice(2));else await one(p);}finally{C.busy--;}await sleep(150);}}
  finally{C.active--;}
 }
 C.go=function(){C.started=true;if(C.active==0){worker();worker();}};
@@ -184,6 +185,7 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
     private static readonly System.Text.RegularExpressions.Regex RelRx = new(@"[""'`]((?:\.{1,2}/|/)?[A-Za-z0-9_\-/.]+\.(?:js|mjs|json|glb|gltf|bin|wasm|ktx2|hdr|gz|jsonl|png|jpe?g|webp|gif|svg))[""'`]", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static readonly System.Text.RegularExpressions.Regex TileRx = new(@"^(/assets/maps/.+)/tiles/(small|medium|large)/(.+)_(?:small|medium|large)_\d{3}_\d{3}\.(?:webp|png)$", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static readonly System.Text.RegularExpressions.Regex AnyFileRx = new(@"""((?:\.{1,2}/)?[A-Za-z0-9_\-/.]+\.[A-Za-z0-9]{2,5})""", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex GridRx = new(@"^(/assets/maps/.+/tiles/[A-Za-z\-]+)/((?:[A-Za-z0-9_\-]*_)?)\d{3}_\d{3}\.(?:webp|png)$", System.Text.RegularExpressions.RegexOptions.Compiled);
     private readonly HashSet<string> _dead = [];
 
     // Walks the copy from the site's entry pages through every script/style they name, and lists what is named but not stored (so nothing is guessed).
@@ -210,6 +212,20 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
             }
             reached++;
             var ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext == ".gz" && path.StartsWith("/area-zero-renderer/") && !path.EndsWith(".bin.gz"))
+            {
+                try
+                {
+                    using var gz = new System.IO.Compression.GZipStream(File.OpenRead(file), System.IO.Compression.CompressionMode.Decompress);
+                    using var rd = new StreamReader(gz);
+                    var body = rd.ReadToEnd();
+                    var gdir = path[..(path.LastIndexOf('/') + 1)];
+                    foreach (System.Text.RegularExpressions.Match m in AnyFileRx.Matches(body.Length > 30_000_000 ? body[..30_000_000] : body))
+                        try { Add(new Uri(new Uri("https://x" + gdir), m.Groups[1].Value).AbsolutePath); } catch (UriFormatException) { /* not a path */ }
+                }
+                catch (Exception) { /* not a gzip text file */ }
+                continue;
+            }
             if (ext is not ("" or ".html" or ".js" or ".mjs" or ".css") && !(ext == ".json" && path.StartsWith("/area-zero-renderer/"))) continue;
             string text;
             try { text = File.ReadAllText(file); } catch (Exception) { continue; }
@@ -277,11 +293,22 @@ C.pop=function(){var s=C.saved+'|'+C.failed+'|'+C.blocked+'|'+C.q.length+'|'+((C
                 {
                     if (File.Exists(OfflineSite.PathUnder(OfflineSite.Root, miss))) continue;
                     var tm = TileRx.Match(miss);
+                    var gm = GridRx.Match(miss);
                     if (tm.Success) foreach (var sz in new[] { "small", "medium", "large" }) seeds.Add($"T:{tm.Groups[1].Value}|{tm.Groups[3].Value}|{sz}");
+                    else if (gm.Success) seeds.Add($"G:{gm.Groups[1].Value}|{gm.Groups[2].Value}");
                     else seeds.Add(miss);
                 }
                 seeds.AddRange(ItemSprites.Where(x => !File.Exists(OfflineSite.PathUnder(OfflineSite.Root, x))));
                 seeds.Add("/fr/maps/sv/paldea/area-zero");
+                var mapsDir = Path.Combine(OfflineSite.Root, "assets", "maps");
+                if (Directory.Exists(mapsDir))
+                    foreach (var sd in Directory.EnumerateDirectories(mapsDir))
+                        foreach (var ov in new[] { "overview", "overview-dense" })
+                        {
+                            var first = $"/assets/maps/{Path.GetFileName(sd)}/tiles/{ov}/000_000.webp";
+                            if (!File.Exists(OfflineSite.PathUnder(OfflineSite.Root, first)) && !File.Exists(OfflineSite.PathUnder(OfflineSite.Root, first[..^5] + ".png")))
+                                seeds.Add($"G:/assets/maps/{Path.GetFileName(sd)}/tiles/{ov}|");
+                        }
                 await EvalAsync("window.__cap.start(" + JsonSerializer.Serialize(seeds.Distinct().ToList()) + ");");
                 await PumpUntilDoneAsync("Pages de base", 1800);
                 await CompleteCodeAsync("Code du site");
