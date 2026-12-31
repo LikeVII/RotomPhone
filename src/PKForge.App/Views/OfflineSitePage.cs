@@ -82,7 +82,7 @@ public static class OfflineSite
     /// <summary>A small zip with only the texts (data tables of Kanto gen 1 and gen 3, language files) so they can be translated.</summary>
     public static async Task<string> ExportTextsAsync()
     {
-        var path = Path.Combine(FileSystem.CacheDirectory, "textes-kanto.zip");
+        var path = Path.Combine(FileSystem.CacheDirectory, "textes-kanto-2.zip");
         if (File.Exists(path)) File.Delete(path);
         await Task.Run(() =>
         {
@@ -94,9 +94,9 @@ public static class OfflineSite
                 {
                     var n = Path.GetFileName(f);
                     names.Add(n);
-                    var take = (n.EndsWith(".json", StringComparison.Ordinal) && (n.StartsWith("gen1-", StringComparison.Ordinal) || n.StartsWith("gen3-", StringComparison.Ordinal)))
-                        || (n.EndsWith(".js", StringComparison.Ordinal) && (n.StartsWith("fr-", StringComparison.Ordinal) || n.StartsWith("en-", StringComparison.Ordinal) || n.Contains("place-names", StringComparison.Ordinal) || n.Contains("interior-places", StringComparison.Ordinal) || n.Contains("map-registry", StringComparison.Ordinal) || n.Contains("scope-data", StringComparison.Ordinal) || n.Contains("item-catalog", StringComparison.Ordinal) || n.Contains("trainer-teams", StringComparison.Ordinal) || n.Contains("place-people", StringComparison.Ordinal)));
-                    if (take) zip.CreateEntryFromFile(f, "assets/" + n, CompressionLevel.Optimal);
+                    var take = n.EndsWith(".js", StringComparison.Ordinal)
+                        || (n.EndsWith(".json", StringComparison.Ordinal) && (!n.StartsWith("gen", StringComparison.Ordinal) || n.StartsWith("gen1-", StringComparison.Ordinal) || n.StartsWith("gen3-kanto", StringComparison.Ordinal)));
+                    if (take) zip.CreateEntryFromFile(f, "assets/" + n, CompressionLevel.Fastest);
                 }
             var e = zip.CreateEntry("liste-assets.txt");
             using var w = new StreamWriter(e.Open());
