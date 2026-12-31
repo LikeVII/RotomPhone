@@ -79,30 +79,45 @@ public static class OfflineSite
         return path;
     }
 
-    /// <summary>A small zip with only the texts (data tables of Kanto gen 1 and gen 3, language files) so they can be translated.</summary>
-    public static async Task<string> ExportTextsAsync()
+    /// <summary>The newest two copies of every script and text table (Kanto gen 1 and gen 3 only), cut into zips small enough to send.</summary>
+    public static async Task<List<string>> ExportTextsAsync()
     {
-        var path = Path.Combine(FileSystem.CacheDirectory, "textes-kanto-2.zip");
-        if (File.Exists(path)) File.Delete(path);
+        var parts = new List<string>();
         await Task.Run(() =>
         {
+            foreach (var old in Directory.EnumerateFiles(FileSystem.CacheDirectory, "textes-kanto-*.zip")) { try { File.Delete(old); } catch (IOException) { /* left */ } }
             var assets = Path.Combine(Root, "assets");
-            using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
-            var names = new List<string>();
-            if (Directory.Exists(assets))
-                foreach (var f in Directory.EnumerateFiles(assets, "*", SearchOption.TopDirectoryOnly))
+            if (!Directory.Exists(assets)) return;
+            var files = new List<FileInfo>();
+            foreach (var f in Directory.EnumerateFiles(assets, "*", SearchOption.TopDirectoryOnly))
+            {
+                var n = Path.GetFileName(f);
+                var ok = n.EndsWith(".js", StringComparison.Ordinal)
+                    || (n.EndsWith(".json", StringComparison.Ordinal) && (!n.StartsWith("gen", StringComparison.Ordinal) || n.StartsWith("gen1-", StringComparison.Ordinal) || n.StartsWith("gen3-kanto", StringComparison.Ordinal)));
+                if (ok) files.Add(new FileInfo(f));
+            }
+            static string Family(string n) => Regex.Replace(n, @"-[A-Za-z0-9_\-]{8}(\.[a-z]+)$", "$1");
+            var keep = files.GroupBy(f => Family(f.Name)).SelectMany(g => g.OrderByDescending(f => f.LastWriteTimeUtc).Take(2)).OrderBy(f => f.Name).ToList();
+            ZipArchive? zip = null; long used = 0; var idx = 0;
+            try
+            {
+                foreach (var f in keep)
                 {
-                    var n = Path.GetFileName(f);
-                    names.Add(n);
-                    var take = n.EndsWith(".js", StringComparison.Ordinal)
-                        || (n.EndsWith(".json", StringComparison.Ordinal) && (!n.StartsWith("gen", StringComparison.Ordinal) || n.StartsWith("gen1-", StringComparison.Ordinal) || n.StartsWith("gen3-kanto", StringComparison.Ordinal)));
-                    if (take) zip.CreateEntryFromFile(f, "assets/" + n, CompressionLevel.Fastest);
+                    if (zip is null || used > 45_000_000)
+                    {
+                        zip?.Dispose();
+                        var path = Path.Combine(FileSystem.CacheDirectory, $"textes-kanto-{++idx}.zip");
+                        parts.Add(path);
+                        zip = ZipFile.Open(path, ZipArchiveMode.Create);
+                        used = 0;
+                    }
+                    zip.CreateEntryFromFile(f.FullName, "assets/" + f.Name, CompressionLevel.Optimal);
+                    used += f.Length;
                 }
-            var e = zip.CreateEntry("liste-assets.txt");
-            using var w = new StreamWriter(e.Open());
-            w.Write(string.Join("\n", names));
+            }
+            finally { zip?.Dispose(); }
         });
-        return path;
+        return parts;
     }
 
     private static readonly HttpClient Http = MakeHttp();
@@ -331,8 +346,9 @@ public sealed class OfflineSitePage : ContentPage
             try
             {
                 _status.Text = "Préparation des textes…";
-                var zip = await OfflineSite.ExportTextsAsync();
-                await Share.Default.RequestAsync(new ShareFileRequest { Title = "Textes Kanto", File = new ShareFile(zip) });
+                var zips = await OfflineSite.ExportTextsAsync();
+                if (zips.Count == 0) { _status.Text = "Aucun texte à exporter."; return; }
+                await Share.Default.RequestAsync(new ShareMultipleFilesRequest { Title = "Textes Kanto", Files = zips.Select(z => new ShareFile(z)).ToList() });
                 ShowImport();
             }
             catch (Exception ex) { _status.Text = "Export impossible : " + ex.Message; }
