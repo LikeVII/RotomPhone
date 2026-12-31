@@ -79,6 +79,32 @@ public static class OfflineSite
         return path;
     }
 
+    /// <summary>A small zip with only the texts (data tables of Kanto gen 1 and gen 3, language files) so they can be translated.</summary>
+    public static async Task<string> ExportTextsAsync()
+    {
+        var path = Path.Combine(FileSystem.CacheDirectory, "textes-kanto.zip");
+        if (File.Exists(path)) File.Delete(path);
+        await Task.Run(() =>
+        {
+            var assets = Path.Combine(Root, "assets");
+            using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+            var names = new List<string>();
+            if (Directory.Exists(assets))
+                foreach (var f in Directory.EnumerateFiles(assets, "*", SearchOption.TopDirectoryOnly))
+                {
+                    var n = Path.GetFileName(f);
+                    names.Add(n);
+                    var take = (n.EndsWith(".json", StringComparison.Ordinal) && (n.StartsWith("gen1-", StringComparison.Ordinal) || n.StartsWith("gen3-", StringComparison.Ordinal)))
+                        || (n.EndsWith(".js", StringComparison.Ordinal) && (n.StartsWith("fr-", StringComparison.Ordinal) || n.StartsWith("en-", StringComparison.Ordinal) || n.Contains("place-names", StringComparison.Ordinal) || n.Contains("interior-places", StringComparison.Ordinal) || n.Contains("map-registry", StringComparison.Ordinal) || n.Contains("scope-data", StringComparison.Ordinal) || n.Contains("item-catalog", StringComparison.Ordinal) || n.Contains("trainer-teams", StringComparison.Ordinal) || n.Contains("place-people", StringComparison.Ordinal)));
+                    if (take) zip.CreateEntryFromFile(f, "assets/" + n, CompressionLevel.Optimal);
+                }
+            var e = zip.CreateEntry("liste-assets.txt");
+            using var w = new StreamWriter(e.Open());
+            w.Write(string.Join("\n", names));
+        });
+        return path;
+    }
+
     private static readonly HttpClient Http = MakeHttp();
     private static HttpClient MakeHttp()
     {
@@ -239,6 +265,7 @@ public sealed class OfflineSitePage : ContentPage
     private readonly Button _live = new() { BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _pre = new() { Text = "Tout précharger (connexion requise)", BackgroundColor = Color.FromArgb("#7C3AED"), TextColor = Colors.White };
     private readonly Button _collect = new() { Text = "Collecte finale (connexion requise)", BackgroundColor = Color.FromArgb("#7C3AED"), TextColor = Colors.White };
+    private readonly Button _texts = new() { Text = "Exporter les textes Kanto (traduction)", BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _save = new() { Text = "Sauvegarder la copie", BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _erase = new() { Text = "Tout effacer", BackgroundColor = Color.FromArgb("#B91C1C"), TextColor = Colors.White };
     private bool _loaded;
@@ -298,6 +325,19 @@ public sealed class OfflineSitePage : ContentPage
             catch (Exception ex) { _status.Text = "Sauvegarde impossible : " + ex.Message; }
             finally { _save.IsEnabled = true; }
         };
+        _texts.Clicked += async (_, _) =>
+        {
+            _texts.IsEnabled = false;
+            try
+            {
+                _status.Text = "Préparation des textes…";
+                var zip = await OfflineSite.ExportTextsAsync();
+                await Share.Default.RequestAsync(new ShareFileRequest { Title = "Textes Kanto", File = new ShareFile(zip) });
+                ShowImport();
+            }
+            catch (Exception ex) { _status.Text = "Export impossible : " + ex.Message; }
+            finally { _texts.IsEnabled = true; }
+        };
         _pick.Clicked += async (_, _) => await ImportAsync();
         _erase.Clicked += async (_, _) =>
         {
@@ -310,7 +350,7 @@ public sealed class OfflineSitePage : ContentPage
         _import.Add(new VerticalStackLayout
         {
             Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
-            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _collect, _live, _save, _erase, new Label { Text = "Cartes : pokemaps.net, utilisé avec l'accord de son propriétaire.", TextColor = Color.FromArgb("#94A3B8"), FontSize = 12, HorizontalTextAlignment = TextAlignment.Center } },
+            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _collect, _live, _save, _texts, _erase, new Label { Text = "Cartes : pokemaps.net, utilisé avec l'accord de son propriétaire.", TextColor = Color.FromArgb("#94A3B8"), FontSize = 12, HorizontalTextAlignment = TextAlignment.Center } },
         });
 
         var body = new Grid();
