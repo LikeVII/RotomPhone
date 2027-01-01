@@ -154,6 +154,15 @@ public static class OfflineSite
             }
             var plain = Block("p");
             var inTemplate = Block("t").Replace("\\", "\\\\").Replace("`", "\\`").Replace("${", "\\${");
+            // The site only offers French for the maps it lists; Kanto gen 1 is not in that list, so it sends the page back to English.
+            const string listStart = "[\"/maps/b2w2/unova\",\"/maps/bdsp/sinnoh\"";
+            foreach (var file in Directory.EnumerateFiles(assets, "languages-*.js"))
+            {
+                var text = File.ReadAllText(file);
+                var at = text.IndexOf(listStart, StringComparison.Ordinal);
+                if (at < 0 || text.Contains("[\"/maps/rby/kanto\",\"/maps/b2w2/unova\"", StringComparison.Ordinal)) continue;
+                File.WriteAllText(file, text.Remove(at, 1).Insert(at, "[\"/maps/rby/kanto\","));
+            }
             foreach (var file in Directory.EnumerateFiles(assets, "fr-*.js"))
             {
                 var text = File.ReadAllText(file);
