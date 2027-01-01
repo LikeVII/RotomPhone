@@ -120,6 +120,78 @@ public static class OfflineSite
         return parts;
     }
 
+    private static string Begin(string tag) => ",\"~gen1-begin-" + tag + "\":\"\"";
+    private static string End(string tag) => ",\"~gen1-end-" + tag + "\":\"\"";
+
+    private static string StripPatch(string text, string tag)
+    {
+        var b = text.IndexOf(Begin(tag), StringComparison.Ordinal);
+        if (b < 0) return text;
+        var e = text.IndexOf(End(tag), b, StringComparison.Ordinal);
+        return e < 0 ? text : text.Remove(b, e + End(tag).Length - b);
+    }
+
+    /// <summary>
+    /// Adds the French texts of Kanto gen 1 (our own table, shipped with the app) to the site's French term lists, so the map shows them.
+    /// Safe to repeat: the block it inserts is replaced, not duplicated.
+    /// </summary>
+    public static void ApplyFrenchPatch()
+    {
+        try
+        {
+            var assets = Path.Combine(Root, "assets");
+            if (!Directory.Exists(assets)) return;
+            string json;
+            using (var st = FileSystem.OpenAppPackageFileAsync("offline/fr-gen1.json").GetAwaiter().GetResult())
+            using (var rd = new StreamReader(st)) json = rd.ReadToEnd();
+            var table = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? [];
+            var opts = new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+            string Block(string tag)
+            {
+                var sb = new StringBuilder(Begin(tag));
+                foreach (var (k, v) in table) sb.Append(',').Append(System.Text.Json.JsonSerializer.Serialize(k, opts)).Append(':').Append(System.Text.Json.JsonSerializer.Serialize(v, opts));
+                return sb.Append(End(tag)).ToString();
+            }
+            var plain = Block("p");
+            var inTemplate = Block("t").Replace("\\", "\\\\").Replace("`", "\\`").Replace("${", "\\${");
+            foreach (var file in Directory.EnumerateFiles(assets, "fr-*.js"))
+            {
+                var text = File.ReadAllText(file);
+                var original = text;
+                // 1) the table of whole interface strings (a JSON text inside a template literal)
+                var at = text.IndexOf("\"Only location\":\"Seul lieu\"", StringComparison.Ordinal);
+                if (at >= 0)
+                {
+                    var start = text.LastIndexOf("JSON.parse(`", at, StringComparison.Ordinal);
+                    var end = text.IndexOf("`)", at, StringComparison.Ordinal);
+                    if (start >= 0 && end >= 0)
+                    {
+                        start += "JSON.parse(`".Length;
+                        var inner = StripPatch(text[start..end], "t");
+                        var close = inner.LastIndexOf('}');
+                        if (close >= 0) text = text[..start] + inner.Insert(close, inTemplate) + text[end..];
+                    }
+                }
+                // 2) the map terms (a plain object written in the script): find its closing brace from a key known to be inside it
+                text = StripPatch(text, "p");
+                var key = text.IndexOf("\"Aquacorde Town shop 1\":", StringComparison.Ordinal);
+                if (key >= 0)
+                {
+                    var inStr = false;
+                    for (var i = key; i < text.Length; i++)
+                    {
+                        var c = text[i];
+                        if (inStr) { if (c == '\\') i++; else if (c == '"') inStr = false; continue; }
+                        if (c == '"') { inStr = true; continue; }
+                        if (c == '}') { text = text.Insert(i, plain); break; }
+                    }
+                }
+                if (text != original) File.WriteAllText(file, text);
+            }
+        }
+        catch (Exception) { /* the site still works in English for those texts */ }
+    }
+
     private static readonly HttpClient Http = MakeHttp();
     private static HttpClient MakeHttp()
     {
@@ -398,6 +470,12 @@ public sealed class OfflineSitePage : ContentPage
     {
         _loaded = true;
         _import.IsVisible = false;
+        _ = OpenAfterPatchAsync();
+    }
+
+    private async Task OpenAfterPatchAsync()
+    {
+        await Task.Run(OfflineSite.ApplyFrenchPatch);
         _web.Source = StartUrl();
     }
 

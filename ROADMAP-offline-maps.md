@@ -20,3 +20,7 @@ Nothing from the site (tiles, sprites, pages, data) goes into this public repo.
   recompressing pictures, choosing which map packs to import.
 - Risky: editing minified scripts by hand, renaming/removing files the code names (breaks only when that screen is opened),
   changing paths or hashes, taking a newer version of the site (mixes versions).
+
+## Done so far (2027-01-01)
+- Kanto gen 1 French texts: our own table `src/PKForge.App/Resources/Raw/fr-gen1.json` (English text -> French), written into the
+  copy's `fr-*.js` term lists by `OfflineSite.ApplyFrenchPatch()` each time the maps open (safe to repeat; add more rows to extend).
