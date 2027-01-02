@@ -34,6 +34,13 @@ public static class MauiProgram
                 fonts.AddFont("NDS12.ttf", "PixelUI");
                 fonts.AddFont("FOT-UDKakugo.ttf", "RotomUI");
             });
+#if ANDROID
+        // The maps site runs from the person's own offline copy.
+        Microsoft.Maui.Handlers.WebViewHandler.Mapper.AppendToMapping("OfflineSite", (handler, view) =>
+        {
+            if (view is Views.OfflineWebView && handler.PlatformView is global::Android.Webkit.WebView web) Platforms.Android.OfflineSiteClient.Attach(web);
+        });
+#endif
         builder.Services.AddSingleton<ISaveEngine, SaveEngine>();
         builder.Services.AddSingleton<IGameDataService, GameDataService>();
         builder.Services.AddSingleton<TrainerProfileStore>();
