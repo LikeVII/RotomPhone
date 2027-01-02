@@ -22,6 +22,14 @@ public sealed class OfflineSiteClient : WebViewClient
         view.SetWebChromeClient(new OfflineChrome());
     }
 
+    public override void OnPageFinished(global::Android.Webkit.WebView? view, string? url)
+    {
+        base.OnPageFinished(view, url);
+        if (view is null) return;
+        OfflineTweaks.RememberFrom(url);
+        if (OfflineTweaks.Enabled) view.EvaluateJavascript(OfflineTweaks.Script(), null);
+    }
+
     public override WebResourceResponse? ShouldInterceptRequest(global::Android.Webkit.WebView? view, IWebResourceRequest? request)
     {
         var url = request?.Url;

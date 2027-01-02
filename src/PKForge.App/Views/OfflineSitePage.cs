@@ -358,6 +358,7 @@ public sealed class OfflineSitePage : ContentPage
     private readonly Label _status = new() { TextColor = Colors.White, FontSize = 15, HorizontalTextAlignment = TextAlignment.Center };
     private readonly Button _pick = new() { Text = "Importer les zips du site", BackgroundColor = Color.FromArgb("#3B82F6"), TextColor = Colors.White };
     private readonly Button _open = new() { Text = "Ouvrir les cartes", BackgroundColor = Color.FromArgb("#16A34A"), TextColor = Colors.White, IsVisible = false };
+    private readonly Button _tweaks = new() { BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _live = new() { BackgroundColor = Color.FromArgb("#475569"), TextColor = Colors.White };
     private readonly Button _pre = new() { Text = "Tout précharger (connexion requise)", BackgroundColor = Color.FromArgb("#7C3AED"), TextColor = Colors.White };
     private readonly Button _collect = new() { Text = "Collecte finale (connexion requise)", BackgroundColor = Color.FromArgb("#7C3AED"), TextColor = Colors.White };
@@ -396,6 +397,9 @@ public sealed class OfflineSitePage : ContentPage
         void ShowLive() => _live.Text = OfflineSite.LiveFill ? "Quand il manque un fichier : le charger en ligne (activé)" : "Quand il manque un fichier : ne rien charger (hors ligne strict)";
         ShowLive();
         _live.Clicked += (_, _) => { OfflineSite.LiveFill = !OfflineSite.LiveFill; ShowLive(); };
+        void ShowTweaks() => _tweaks.Text = OfflineTweaks.Enabled ? "Affichage simplifié (activé) : touche pour revoir le site d'origine" : "Site d'origine (affichage simplifié désactivé) : touche pour l'activer";
+        ShowTweaks();
+        _tweaks.Clicked += (_, _) => { OfflineTweaks.Enabled = !OfflineTweaks.Enabled; ShowTweaks(); };
         _pre.Clicked += async (_, _) =>
         {
             _pre.IsEnabled = false;
@@ -447,7 +451,7 @@ public sealed class OfflineSitePage : ContentPage
         _import.Add(new VerticalStackLayout
         {
             Spacing = 16, Padding = 24, VerticalOptions = LayoutOptions.Center,
-            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _collect, _live, _save, _texts, _erase, new Label { Text = "Cartes : pokemaps.net, utilisé avec l'accord de son propriétaire.", TextColor = Color.FromArgb("#94A3B8"), FontSize = 12, HorizontalTextAlignment = TextAlignment.Center } },
+            Children = { new Label { Text = "Copie locale du site des cartes", TextColor = Colors.White, FontSize = 20, FontAttributes = FontAttributes.Bold, HorizontalTextAlignment = TextAlignment.Center }, _status, _open, _pick, _collect, _live, _tweaks, _save, _texts, _erase, new Label { Text = "Cartes : pokemaps.net, utilisé avec l'accord de son propriétaire.", TextColor = Color.FromArgb("#94A3B8"), FontSize = 12, HorizontalTextAlignment = TextAlignment.Center } },
         });
 
         var body = new Grid();
@@ -459,10 +463,28 @@ public sealed class OfflineSitePage : ContentPage
         Content = root;
     }
 
+    private bool _watching;
+
+    private void RememberMap()
+    {
+#if ANDROID
+        if (_web.Handler?.PlatformView is global::Android.Webkit.WebView wv) OfflineTweaks.RememberFrom(wv.Url);
+#endif
+    }
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
         if (OfflineSite.Installed) { if (!_loaded) Open(); } else ShowImport();
+        _watching = true;
+        Dispatcher.StartTimer(TimeSpan.FromSeconds(2), () => { RememberMap(); return _watching; });
+    }
+
+    protected override void OnDisappearing()
+    {
+        _watching = false;
+        RememberMap();
+        base.OnDisappearing();
     }
 
     protected override bool OnBackButtonPressed()
@@ -473,7 +495,8 @@ public sealed class OfflineSitePage : ContentPage
 
     // The French pages when the copy has them, else the site's own default language.
     private static string StartUrl() =>
-        File.Exists(Path.Combine(OfflineSite.Root, "fr", "maps", "index.html")) ? "https://pokemaps.net/fr/maps" : "https://pokemaps.net/maps";
+        OfflineTweaks.Enabled ? "https://pokemaps.net" + OfflineTweaks.StartPath()
+        : File.Exists(Path.Combine(OfflineSite.Root, "fr", "maps", "index.html")) ? "https://pokemaps.net/fr/maps" : "https://pokemaps.net/maps";
 
     private void Open()
     {
