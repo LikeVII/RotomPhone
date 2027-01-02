@@ -24,3 +24,11 @@ Nothing from the site (tiles, sprites, pages, data) goes into this public repo.
 ## Done so far (2027-01-01)
 - Kanto gen 1 French texts: our own table `src/PKForge.App/Resources/Raw/fr-gen1.json` (English text -> French), written into the
   copy's `fr-*.js` term lists by `OfflineSite.ApplyFrenchPatch()` each time the maps open (safe to repeat; add more rows to extend).
+
+## Added 2027-01-02 (test run: hide first, delete later)
+- Screen opens straight on a map (Kanto gen 1 first, then the last map seen). Everything hidden lives in `OfflineTweaks`
+  (`HiddenSections`, `Rules`) and is undone by the "Affichage simplifié" switch. At the end: delete what was hidden.
+- Hidden so far: Accueil, Blog, Presse, Aide, Actualités, Nuzlocke Émeraude, Vents et vagues, audits internes.
+- To do: **Natures as its own screen**; **Outils as their own screens** (stat calculator, abbreviations, silhouettes, trade codes...);
+  **ball guide checked against the user's image** (image wins over the site's data); decide on reusing the site's Pokédex data
+  (stats per generation, EV yield, evolution conditions, type matchups) in the app's own Pokédex.
